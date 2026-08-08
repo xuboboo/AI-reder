@@ -1,0 +1,218 @@
+name: pc-software-radar
+
+x-app-common: &app-common
+  build:
+    context: .
+  restart: unless-stopped
+  env_file:
+    - .env
+  environment:
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-radar}:${POSTGRES_PASSWORD:-change-me-now}@db:5432/${POSTGRES_DB:-radar}
+    NATS_URL: nats://${NATS_USER:-radar}:${NATS_PASSWORD:-change-me-nats}@nats:4222
+    NATS_MONITOR_URL: http://nats:8222
+    SNAPSHOT_DIR: /app/data/snapshots
+    IMPORT_DIR: /app/data/imports
+    ARTIFACT_DIR: /app/data/artifacts
+  volumes:
+    - snapshots:/app/data/snapshots
+    - imports:/app/data/imports
+    - artifacts:/app/data/artifacts
+  security_opt:
+    - no-new-privileges:true
+  depends_on:
+    db:
+      condition: service_healthy
+    nats:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-radar}
+      POSTGRES_USER: ${POSTGRES_USER:-radar}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-now}
+    command: ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=256MB", "-c", "effective_cache_size=768MB"]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-radar} -d ${POSTGRES_DB:-radar}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
+  nats:
+    image: nats:2.11-alpine
+    restart: unless-stopped
+    command: ["--jetstream", "--store_dir", "/data", "--http_port", "8222", "--max_payload", "8MB", "--user", "${NATS_USER:-radar}", "--pass", "${NATS_PASSWORD:-change-me-nats}"]
+    volumes:
+      - nats_data:/data
+    ports:
+      - "${NATS_BIND_ADDRESS:-127.0.0.1}:${NATS_CLIENT_PORT:-4222}:4222"
+      - "${NATS_MONITOR_BIND_ADDRESS:-127.0.0.1}:${NATS_MONITOR_PORT:-8222}:8222"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8222/healthz | grep -q ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
+  migrate:
+    <<: *app-common
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *app-common
+    command: ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*' --workers ${API_WORKERS:-2}"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+    ports:
+      # Loopback only: public traffic must go through the Caddy reverse proxy
+      # (TLS termination), never reach the app port directly.
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 10
+
+  task-dispatcher:
+    <<: *app-common
+    command: ["python", "-m", "app.workers.dispatcher"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  import-worker:
+    <<: *app-common
+    command: ["python", "-m", "app.workers.import_worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  bulk-worker:
+    <<: *app-common
+    command: ["python", "-m", "app.workers.bulk_worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  resolver-worker:
+    <<: *app-common
+    command: ["python", "-m", "app.workers.resolver_worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  search-worker:
+    <<: *app-common
+    command: ["python", "-m", "app.workers.search_worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  artifact-worker:
+    <<: *app-common
+    command: ["python", "-m", "app.workers.artifact_worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  monitor-scheduler:
+    <<: *app-common
+    command: ["python", "-m", "app.workers.monitor_scheduler"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  source-health-worker:
+    <<: *app-common
+    command: ["python", "-m", "app.workers.source_health_worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  collector-scheduler:
+    <<: *app-common
+    command: ["python", "-m", "app.scheduler"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-radar}:${POSTGRES_PASSWORD:-change-me-now}@db:5432/${POSTGRES_DB:-radar}
+      NATS_URL: nats://${NATS_USER:-radar}:${NATS_PASSWORD:-change-me-nats}@nats:4222
+      SNAPSHOT_DIR: /app/data/snapshots
+      IMPORT_DIR: /app/data/imports
+      ARTIFACT_DIR: /app/data/artifacts
+      MSSTORE_ENABLED: "false"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  notifier:
+    <<: *app-common
+    command: ["python", "-m", "app.notifier"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  maintenance-worker:
+    <<: *app-common
+    command: ["python", "-m", "app.workers.maintenance"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: ["observability"]
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d"]
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/source-health-alerts.yml:/etc/prometheus/source-health-alerts.yml:ro
+      - ./deploy/quality-alerts.yml:/etc/prometheus/quality-alerts.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2.8-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    environment:
+      RADAR_DOMAIN: ${RADAR_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  postgres_data:
+  nats_data:
+  snapshots:
+  imports:
+  artifacts:
+  prometheus_data:
+  caddy_data:
+  caddy_config:

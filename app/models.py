@@ -1,0 +1,758 @@
+from __future__ import annotations
+
+import enum
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import JSON, Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class CrawlStatus(str, enum.Enum):
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
+class EventType(str, enum.Enum):
+    STORE_FIRST_SEEN = "store_first_seen"
+    STORE_VERSION_CHANGED = "store_version_changed"
+    STORE_METADATA_CHANGED = "store_metadata_changed"
+    STORE_DISAPPEARED = "store_disappeared"
+
+
+class VerificationStatus(str, enum.Enum):
+    CANDIDATE = "candidate"
+    REVIEWING = "reviewing"
+    VERIFIED = "verified"
+    REJECTED = "rejected"
+
+
+class NotificationStatus(str, enum.Enum):
+    PENDING = "pending"
+    SENDING = "sending"
+    RETRY = "retry"
+    SENT = "sent"
+    DEAD = "dead"
+
+
+class UserRole(str, enum.Enum):
+    OWNER = "owner"
+    ADMIN = "admin"
+    VIEWER = "viewer"
+
+
+class MonitorSourceType(str, enum.Enum):
+    AUTO = "auto"
+    CATALOG = "catalog"
+    GITHUB = "github"
+    WINGET = "winget"
+    APPCAST = "appcast"
+    JSON = "json"
+    HTML = "html"
+    MANUAL = "manual"
+
+
+class LibraryItemStatus(str, enum.Enum):
+    ACTIVE = "active"
+    PAUSED = "paused"
+    RESOLVING = "resolving"
+    ERROR = "error"
+
+
+class TaskStatus(str, enum.Enum):
+    QUEUED = "queued"
+    DISPATCHED = "dispatched"
+    RUNNING = "running"
+    RETRY = "retry"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELED = "canceled"
+
+
+class ImportStatus(str, enum.Enum):
+    QUEUED = "queued"
+    PROCESSING = "processing"
+    SUCCEEDED = "succeeded"
+    PARTIAL = "partial"
+    FAILED = "failed"
+
+
+class CheckTrigger(str, enum.Enum):
+    SCHEDULED = "scheduled"
+    MANUAL = "manual"
+    IMPORT = "import"
+    SEARCH = "search"
+
+
+class ChannelType(str, enum.Enum):
+    FEISHU = "feishu"
+    TELEGRAM = "telegram"
+    NTFY = "ntfy"
+    WEBHOOK = "webhook"
+
+
+class SourceHealthStatus(str, enum.Enum):
+    UNKNOWN = "unknown"
+    HEALTHY = "healthy"
+    DEGRADED = "degraded"
+    COOLDOWN = "cooldown"
+    HALF_OPEN = "half_open"
+    BLOCKED = "blocked"
+    DISABLED = "disabled"
+    MAINTENANCE = "maintenance"
+
+
+class SourceProbeType(str, enum.Enum):
+    NETWORK = "network"
+    BUSINESS = "business"
+    COLLECTION = "collection"
+    MANUAL = "manual"
+
+
+class ReviewStatus(str, enum.Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    IGNORED = "ignored"
+    EXPIRED = "expired"
+
+
+class ReviewSeverity(str, enum.Enum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class ArtifactStatus(str, enum.Enum):
+    QUEUED = "queued"
+    DOWNLOADING = "downloading"
+    VERIFIED = "verified"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
+class ServiceHeartbeat(Base):
+    __tablename__ = "service_heartbeats"
+    __table_args__ = (
+        Index("ix_service_heartbeat_name_seen", "service_name", "last_seen_at"),
+        Index("ix_service_heartbeat_seen", "last_seen_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(240), primary_key=True)
+    service_name: Mapped[str] = mapped_column(String(120), index=True)
+    lane: Mapped[str] = mapped_column(String(160), default="default", index=True)
+    hostname: Mapped[str] = mapped_column(String(255))
+    process_id: Mapped[int] = mapped_column(Integer)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class Workspace(Base):
+    __tablename__ = "workspaces"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    name: Mapped[str] = mapped_column(String(200))
+    slug: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    users: Mapped[list[User]] = relationship(back_populates="workspace", cascade="all, delete-orphan")
+    channels: Mapped[list[NotificationChannel]] = relationship(back_populates="workspace", cascade="all, delete-orphan")
+    rules: Mapped[list[WatchRule]] = relationship(back_populates="workspace", cascade="all, delete-orphan")
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(160))
+    password_hash: Mapped[str] = mapped_column(Text)
+    role: Mapped[UserRole] = mapped_column(Enum(UserRole), default=UserRole.VIEWER, index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Incremented on password change so previously issued JWTs are revoked.
+    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="users")
+
+
+class ApiKey(Base):
+    __tablename__ = "api_keys"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    prefix: Mapped[str] = mapped_column(String(16), index=True)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    __table_args__ = (Index("ix_audit_workspace_created", "workspace_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str | None] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True, index=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    action: Mapped[str] = mapped_column(String(120), index=True)
+    resource_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    resource_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class CrawlRun(Base):
+    __tablename__ = "crawl_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    source: Mapped[str] = mapped_column(String(32), index=True)
+    status: Mapped[CrawlStatus] = mapped_column(Enum(CrawlStatus), default=CrawlStatus.RUNNING, index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fetched_count: Mapped[int] = mapped_column(Integer, default=0)
+    new_count: Mapped[int] = mapped_column(Integer, default=0)
+    changed_count: Mapped[int] = mapped_column(Integer, default=0)
+    error_count: Mapped[int] = mapped_column(Integer, default=0)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class SoftwareEntity(Base):
+    __tablename__ = "software_entities"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    canonical_name: Mapped[str] = mapped_column(String(300), index=True)
+    normalized_name: Mapped[str] = mapped_column(String(300), index=True)
+    publisher: Mapped[str | None] = mapped_column(String(300), nullable=True, index=True)
+    verification_status: Mapped[VerificationStatus] = mapped_column(
+        Enum(VerificationStatus), default=VerificationStatus.CANDIDATE, index=True
+    )
+    confidence: Mapped[float] = mapped_column(Float, default=0.1)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+    listings: Mapped[list[StoreListing]] = relationship(back_populates="software")
+
+
+class StoreListing(Base):
+    __tablename__ = "store_listings"
+    __table_args__ = (
+        UniqueConstraint("source", "store_item_id", name="uq_listing_source_item"),
+        Index("ix_listing_source_last_seen", "source", "last_seen_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    software_id: Mapped[str | None] = mapped_column(ForeignKey("software_entities.id"), nullable=True, index=True)
+    source: Mapped[str] = mapped_column(String(32), index=True)
+    store_item_id: Mapped[str] = mapped_column(String(300))
+    name: Mapped[str] = mapped_column(String(500), index=True)
+    normalized_name: Mapped[str] = mapped_column(String(500), index=True)
+    publisher_claimed: Mapped[str | None] = mapped_column(String(500), nullable=True, index=True)
+    version_claimed: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    category: Mapped[str | None] = mapped_column(String(300), nullable=True, index=True)
+    license_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    store_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    detail_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    download_reference: Mapped[str | None] = mapped_column(Text, nullable=True)
+    icon_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    os_claimed: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    content_fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    raw_metadata: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+    software: Mapped[SoftwareEntity | None] = relationship(back_populates="listings")
+    events: Mapped[list[DiscoveryEvent]] = relationship(back_populates="listing")
+    snapshots: Mapped[list[EvidenceSnapshot]] = relationship(back_populates="listing")
+
+
+class DiscoveryEvent(Base):
+    __tablename__ = "discovery_events"
+    __table_args__ = (Index("ix_event_created_type", "created_at", "event_type"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    listing_id: Mapped[str] = mapped_column(ForeignKey("store_listings.id"), index=True)
+    event_type: Mapped[EventType] = mapped_column(Enum(EventType), index=True)
+    old_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    new_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    changed_fields: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    evidence_snapshot_id: Mapped[str | None] = mapped_column(
+        ForeignKey("evidence_snapshots.id"), nullable=True, index=True
+    )
+
+    listing: Mapped[StoreListing] = relationship(back_populates="events")
+
+
+class EvidenceSnapshot(Base):
+    __tablename__ = "evidence_snapshots"
+    __table_args__ = (UniqueConstraint("sha256", name="uq_snapshot_sha256"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    listing_id: Mapped[str | None] = mapped_column(ForeignKey("store_listings.id"), nullable=True, index=True)
+    source: Mapped[str] = mapped_column(String(32), index=True)
+    url: Mapped[str] = mapped_column(Text)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    content_type: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    etag: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    last_modified: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    storage_path: Mapped[str] = mapped_column(Text)
+    response_headers: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+    listing: Mapped[StoreListing | None] = relationship(back_populates="snapshots")
+
+
+class SourceState(Base):
+    __tablename__ = "source_states"
+    __table_args__ = (
+        Index("ix_source_health_status", "health_status"),
+        Index("ix_source_health_probe_due", "health_status", "next_probe_at"),
+        Index("ix_source_health_cooldown", "cooldown_until"),
+    )
+
+    source: Mapped[str] = mapped_column(String(32), primary_key=True)
+    baseline_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    lease_owner: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+
+    health_status: Mapped[SourceHealthStatus] = mapped_column(
+        Enum(SourceHealthStatus), default=SourceHealthStatus.UNKNOWN, index=True
+    )
+    status_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_probe_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    last_probe_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_failure_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    http_available: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    parser_available: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    robots_allowed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    last_probe_records: Mapped[int] = mapped_column(Integer, default=0)
+    health_score: Mapped[float] = mapped_column(Float, default=100.0)
+
+    cooldown_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cooldown_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    cooldown_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    retry_after_raw: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    consecutive_rate_limits: Mapped[int] = mapped_column(Integer, default=0)
+    consecutive_successes: Mapped[int] = mapped_column(Integer, default=0)
+    half_open_remaining: Mapped[int] = mapped_column(Integer, default=0)
+    recovery_stage: Mapped[int] = mapped_column(Integer, default=0)
+
+    base_rpm_limit: Mapped[float] = mapped_column(Float, default=4.0)
+    current_rpm_limit: Mapped[float] = mapped_column(Float, default=4.0)
+    base_concurrency: Mapped[int] = mapped_column(Integer, default=1)
+    current_concurrency: Mapped[int] = mapped_column(Integer, default=1)
+    policy_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    manually_overridden: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    next_probe_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    probe_lease_owner: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    probe_lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_transition_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SourceExclusion(Base):
+    """Collector filter list: (source, store_item_id) pairs that must never be
+    ingested again (e.g. entries deleted as permanently delisted). Collectors
+    drop matching items before upsert, so they cannot re-enter the catalog."""
+
+    __tablename__ = "source_exclusions"
+    __table_args__ = (UniqueConstraint("source", "store_item_id", name="uq_source_exclusion"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    source: Mapped[str] = mapped_column(String(32), index=True)
+    store_item_id: Mapped[str] = mapped_column(String(64))
+    reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class SourceHealthSample(Base):
+    __tablename__ = "source_health_samples"
+    __table_args__ = (
+        Index("ix_source_health_sample_source_created", "source", "created_at"),
+        Index("ix_source_health_sample_success_created", "success", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    source: Mapped[str] = mapped_column(ForeignKey("source_states.source", ondelete="CASCADE"), index=True)
+    probe_type: Mapped[SourceProbeType] = mapped_column(Enum(SourceProbeType), index=True)
+    health_status: Mapped[SourceHealthStatus] = mapped_column(Enum(SourceHealthStatus), index=True)
+    success: Mapped[bool] = mapped_column(Boolean, index=True)
+    http_available: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    parser_available: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    parsed_records: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class SourceHealthEvent(Base):
+    __tablename__ = "source_health_events"
+    __table_args__ = (Index("ix_source_health_event_source_created", "source", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    source: Mapped[str] = mapped_column(ForeignKey("source_states.source", ondelete="CASCADE"), index=True)
+    old_status: Mapped[SourceHealthStatus | None] = mapped_column(Enum(SourceHealthStatus), nullable=True)
+    new_status: Mapped[SourceHealthStatus] = mapped_column(Enum(SourceHealthStatus), index=True)
+    reason: Mapped[str] = mapped_column(String(500))
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class NotificationChannel(Base):
+    __tablename__ = "notification_channels"
+    __table_args__ = (UniqueConstraint("workspace_id", "name", name="uq_channel_workspace_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    channel_type: Mapped[ChannelType] = mapped_column(Enum(ChannelType), index=True)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    config_encrypted: Mapped[str] = mapped_column(Text)
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_test_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="channels")
+
+
+class WatchRule(Base):
+    __tablename__ = "watch_rules"
+    __table_args__ = (UniqueConstraint("workspace_id", "name", name="uq_rule_workspace_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    event_types: Mapped[list[str]] = mapped_column(JSON, default=list)
+    sources: Mapped[list[str]] = mapped_column(JSON, default=list)
+    keywords: Mapped[list[str]] = mapped_column(JSON, default=list)
+    categories: Mapped[list[str]] = mapped_column(JSON, default=list)
+    channel_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="rules")
+
+
+class NotificationOutbox(Base):
+    __tablename__ = "notification_outbox"
+    __table_args__ = (
+        UniqueConstraint("event_id", "workspace_id", "channel_key", name="uq_notification_event_target"),
+        Index("ix_notification_due", "status", "next_attempt_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    event_id: Mapped[str | None] = mapped_column(ForeignKey("discovery_events.id"), nullable=True, index=True)
+    workspace_id: Mapped[str | None] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True, index=True)
+    channel_id: Mapped[str | None] = mapped_column(ForeignKey("notification_channels.id", ondelete="SET NULL"), nullable=True, index=True)
+    channel_key: Mapped[str] = mapped_column(String(120), index=True)
+    channel: Mapped[str] = mapped_column(String(32), index=True)
+    status: Mapped[NotificationStatus] = mapped_column(
+        Enum(NotificationStatus), default=NotificationStatus.PENDING, index=True
+    )
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    response_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+    event: Mapped[DiscoveryEvent | None] = relationship()
+    notification_channel: Mapped[NotificationChannel | None] = relationship()
+
+
+class SoftwareLibraryItem(Base):
+    __tablename__ = "software_library_items"
+    __table_args__ = (
+        Index("ix_library_workspace_next", "workspace_id", "is_enabled", "next_check_at"),
+        Index("ix_library_workspace_name", "workspace_id", "normalized_name"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    software_id: Mapped[str | None] = mapped_column(ForeignKey("software_entities.id", ondelete="SET NULL"), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(500), index=True)
+    normalized_name: Mapped[str] = mapped_column(String(500), index=True)
+    publisher: Mapped[str | None] = mapped_column(String(500), nullable=True, index=True)
+    aliases: Mapped[list[str]] = mapped_column(JSON, default=list)
+    tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    official_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_type: Mapped[MonitorSourceType] = mapped_column(Enum(MonitorSourceType), default=MonitorSourceType.AUTO, index=True)
+    source_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    current_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    normalized_version: Mapped[str | None] = mapped_column(String(200), nullable=True, index=True)
+    version_channel: Mapped[str] = mapped_column(String(40), default="stable", index=True)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    evidence_count: Mapped[int] = mapped_column(Integer, default=0)
+    check_interval_minutes: Mapped[int] = mapped_column(Integer, default=360)
+    priority: Mapped[int] = mapped_column(Integer, default=50, index=True)
+    status: Mapped[LibraryItemStatus] = mapped_column(Enum(LibraryItemStatus), default=LibraryItemStatus.ACTIVE, index=True)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    notify_on_update: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_check_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    check_lease_owner: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    check_lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ImportBatch(Base):
+    __tablename__ = "import_batches"
+    __table_args__ = (Index("ix_import_workspace_created", "workspace_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(500))
+    storage_path: Mapped[str] = mapped_column(Text)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[ImportStatus] = mapped_column(Enum(ImportStatus), default=ImportStatus.QUEUED, index=True)
+    total_rows: Mapped[int] = mapped_column(Integer, default=0)
+    valid_rows: Mapped[int] = mapped_column(Integer, default=0)
+    imported_rows: Mapped[int] = mapped_column(Integer, default=0)
+    updated_rows: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_rows: Mapped[int] = mapped_column(Integer, default=0)
+    error_rows: Mapped[int] = mapped_column(Integer, default=0)
+    errors_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    options_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TaskRecord(Base):
+    __tablename__ = "task_records"
+    __table_args__ = (
+        UniqueConstraint("dedupe_key", name="uq_task_dedupe_key"),
+        Index("ix_task_dispatch", "status", "not_before", "priority"),
+        Index("ix_task_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str | None] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True, index=True)
+    task_type: Mapped[str] = mapped_column(String(120), index=True)
+    subject: Mapped[str] = mapped_column(String(160), index=True)
+    dedupe_key: Mapped[str] = mapped_column(String(300))
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    result_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    status: Mapped[TaskStatus] = mapped_column(Enum(TaskStatus), default=TaskStatus.QUEUED, index=True)
+    priority: Mapped[int] = mapped_column(Integer, default=50, index=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=8)
+    not_before: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    lease_owner: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MonitoringCheck(Base):
+    __tablename__ = "monitoring_checks"
+    __table_args__ = (Index("ix_check_item_created", "library_item_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    library_item_id: Mapped[str] = mapped_column(ForeignKey("software_library_items.id", ondelete="CASCADE"), index=True)
+    task_id: Mapped[str | None] = mapped_column(ForeignKey("task_records.id", ondelete="SET NULL"), nullable=True, index=True)
+    trigger: Mapped[CheckTrigger] = mapped_column(Enum(CheckTrigger), default=CheckTrigger.SCHEDULED, index=True)
+    status: Mapped[TaskStatus] = mapped_column(Enum(TaskStatus), default=TaskStatus.RUNNING, index=True)
+    old_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    selected_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    changed: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    algorithm_version: Mapped[str] = mapped_column(String(80), default="evidence-fusion-v1")
+    evidence_summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class VersionObservation(Base):
+    __tablename__ = "version_observations"
+    __table_args__ = (
+        Index("ix_observation_item_fetched", "library_item_id", "fetched_at"),
+        Index("ix_observation_version", "normalized_version", "source_type"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    library_item_id: Mapped[str] = mapped_column(ForeignKey("software_library_items.id", ondelete="CASCADE"), index=True)
+    check_id: Mapped[str] = mapped_column(ForeignKey("monitoring_checks.id", ondelete="CASCADE"), index=True)
+    source_type: Mapped[str] = mapped_column(String(80), index=True)
+    source_name: Mapped[str] = mapped_column(String(200))
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    observed_version: Mapped[str] = mapped_column(String(200))
+    normalized_version: Mapped[str] = mapped_column(String(200), index=True)
+    channel: Mapped[str] = mapped_column(String(40), default="stable", index=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    source_trust: Mapped[float] = mapped_column(Float, default=0.0)
+    identity_score: Mapped[float] = mapped_column(Float, default=0.0)
+    freshness_score: Mapped[float] = mapped_column(Float, default=0.0)
+    consensus_score: Mapped[float] = mapped_column(Float, default=0.0)
+    final_score: Mapped[float] = mapped_column(Float, default=0.0, index=True)
+    is_selected: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    evidence_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+
+
+class MonitorEvent(Base):
+    __tablename__ = "monitor_events"
+    __table_args__ = (Index("ix_monitor_event_workspace_created", "workspace_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    library_item_id: Mapped[str] = mapped_column(ForeignKey("software_library_items.id", ondelete="CASCADE"), index=True)
+    check_id: Mapped[str] = mapped_column(ForeignKey("monitoring_checks.id", ondelete="CASCADE"), index=True)
+    event_type: Mapped[str] = mapped_column(String(80), default="library_version_changed", index=True)
+    old_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    new_version: Mapped[str] = mapped_column(String(200))
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class SearchRequest(Base):
+    __tablename__ = "search_requests"
+    __table_args__ = (Index("ix_search_workspace_created", "workspace_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    query: Mapped[str] = mapped_column(String(500), index=True)
+    publisher: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    official_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_type: Mapped[MonitorSourceType] = mapped_column(Enum(MonitorSourceType), default=MonitorSourceType.AUTO)
+    source_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[TaskStatus] = mapped_column(Enum(TaskStatus), default=TaskStatus.QUEUED, index=True)
+    result_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UpdateReviewCase(Base):
+    __tablename__ = "update_review_cases"
+    __table_args__ = (
+        Index("ix_review_workspace_status_created", "workspace_id", "status", "created_at"),
+        Index("ix_review_item_created", "library_item_id", "created_at"),
+        UniqueConstraint("check_id", name="uq_review_check"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    library_item_id: Mapped[str] = mapped_column(ForeignKey("software_library_items.id", ondelete="CASCADE"), index=True)
+    check_id: Mapped[str] = mapped_column(ForeignKey("monitoring_checks.id", ondelete="CASCADE"), index=True)
+    status: Mapped[ReviewStatus] = mapped_column(Enum(ReviewStatus), default=ReviewStatus.PENDING, index=True)
+    severity: Mapped[ReviewSeverity] = mapped_column(Enum(ReviewSeverity), default=ReviewSeverity.MEDIUM, index=True)
+    risk_score: Mapped[float] = mapped_column(Float, default=0.0, index=True)
+    current_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    proposed_version: Mapped[str] = mapped_column(String(200))
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    selected_source_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    selected_source_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    selected_source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reasons_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    evidence_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+
+
+class ArtifactVerification(Base):
+    __tablename__ = "artifact_verifications"
+    __table_args__ = (
+        Index("ix_artifact_workspace_created", "workspace_id", "created_at"),
+        Index("ix_artifact_status_created", "status", "created_at"),
+        UniqueConstraint("workspace_id", "url", "expected_sha256", name="uq_artifact_target_digest"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    library_item_id: Mapped[str | None] = mapped_column(ForeignKey("software_library_items.id", ondelete="SET NULL"), nullable=True, index=True)
+    review_case_id: Mapped[str | None] = mapped_column(ForeignKey("update_review_cases.id", ondelete="SET NULL"), nullable=True, index=True)
+    task_id: Mapped[str | None] = mapped_column(ForeignKey("task_records.id", ondelete="SET NULL"), nullable=True, index=True)
+    url: Mapped[str] = mapped_column(Text)
+    filename: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    expected_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    content_type: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    status: Mapped[ArtifactStatus] = mapped_column(Enum(ArtifactStatus), default=ArtifactStatus.QUEUED, index=True)
+    signature_status: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    signer_subject: Mapped[str | None] = mapped_column(String(500), nullable=True, index=True)
+    certificate_thumbprint: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    file_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    product_name: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    publisher_match: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class LoginAttempt(Base):
+    """Shared (DB-backed) login failure ledger so rate limiting works across
+    multiple API workers, unlike an in-process dict."""
+
+    __tablename__ = "login_attempts"
+    __table_args__ = (Index("ix_login_attempt_key_created", "client_ip", "email", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    client_ip: Mapped[str] = mapped_column(String(64), index=True)
+    email: Mapped[str] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

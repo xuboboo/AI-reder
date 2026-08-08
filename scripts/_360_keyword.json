@@ -1,0 +1,195 @@
+[
+  {
+    "softid": 72,
+    "softname": "酷狗音乐",
+    "desc": "就是歌多",
+    "date": "2026-08-06",
+    "version": "20.1.41",
+    "size": "117.59 MB",
+    "logo": "//p0.ssl.qhimg.com/dm/72_72_100/t111116d7b782ec5dff0e926e41.png",
+    "poll": 8.7,
+    "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260723/72_abfdaa31a223eb240c26a7fa89e02474.exe",
+    "soft_os": [
+      "Win10",
+      "Win7",
+      "Win8",
+      "Win8.1"
+    ],
+    "snapshot": "//p3.ssl.qhimg.com/t111116d7b7307722cdb648250e.png",
+    "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup酷狗音乐_72_9510044.exe"
+  },
+  {
+    "softid": 600000232,
+    "softname": "熊猫DJ音乐",
+    "desc": "超全的音乐分类，满足你不同的需求",
+    "date": "2026-08-06",
+    "version": "2.6.8",
+    "size": "101.39 MB",
+    "logo": "https://p2.qhimg.com/dm/72_72_100/t11eec6e52f36ecea8788883b34.png",
+    "poll": 8.4,
+    "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260410/600000232_5006c65d2341473c1538d8c66bd03cf8.exe",
+    "soft_os": [
+      "Win10",
+      "Win7",
+      "Win8",
+      "Win8.1",
+      "WinXp",
+      "Vista"
+    ],
+    "snapshot": "//p2.ssl.qhimg.com/t11eec6e52f034df24299cdcd30.png",
+    "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup熊猫DJ音乐_600000232_9510044.exe"
+  },
+  {
+    "softid": 2000003885,
+    "softname": "酷狗音乐XP版",
+    "desc": "酷狗音乐XP版",
+    "date": "2022-04-22",
+    "version": "9.2.73.24322",
+    "size": "56.49 MB",
+    "logo": "https://p3.qhimg.com/t11eec6e52fb8cd1d8205647ded.png",
+    "poll": 8.4,
+    "soft_download": "http://big.softdl.360tpcdn.com/auto/20220422/2000003885_c3b26d24918632bf9aaafc9ffb0bf45c.exe",
+    "soft_os": [
+      "WinXp"
+    ],
+    "snapshot": "//p0.ssl.qhimg.com/t01c14a750264bbd10e.jpg",
+    "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup酷狗音乐XP版_2000003885_9510044.exe"
+  },
+  {
+    "softid": 600002696,
+    "softname": "网易云音乐",
+    "desc": "音乐的力量",
+    "date": "2026-08-06",
+    "version": "3.1.28",
+    "size": "152.97 MB",
+    "logo": "https://p5.qhimg.com/dm/72_72_100/t11eec6e52fe82be914722f8de8.png",
+    "poll": 7.7,
+    "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260422/600002696_9b512c70a2223f9cd3dad2ad949bb2df.exe",
+    "soft_os": [
+      "Win10"
+    ],
+    "snapshot": "https://p1.qhimg.com/t11eec6e52f07fde9215f35eeda.png",
+    "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup网易云音乐_600002696_9510044.exe"
+  },
+  {
+    "softid": 103758249,
+    "softname": "酷狗铃声制作",
+    "desc": "一个“手机铃声制作”的小工具",
+    "date": "2014-01-10",
+    "version": "1.1.0.0",
+    "size": "2.9 MB",
+    "logo": "//p0.ssl.qhimg.com/d/_open360/logo48nb/103166731_48.png",
+    "poll": 4.6,
+    "soft_download": "http://softdl.360tpcdn.com/kugou_lingsheng/kugou_lingsheng_1.1.exe",
+    "soft_os": [
+      "Win10",
+      "Win7",
+      "Win8",
+      "Win8.1",
+      "WinXp",
+      "Win2003",
+      "Vista"
+    ],
+    "snapshot": "//p5.ssl.qhimg.com/d/_open360/bigimage/103166731_1.jpg",
+    "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup酷狗铃声制作_103758249_9510044.exe"
+  },
+  {
+    "softid": 1900040821,
+    "softname": "酷狗直播伴侣",
+    "desc": "酷狗直播，是酷狗音乐的直播平台，提供歌手、主播的视频直播，打造歌手明星的演唱会直播、数亿粉丝的聊天交友互动、高清流畅的直播体验，是一个音乐直播平台。酷狗直播，就是歌手多。",
+    "date": "2022-08-15",
+    "version": "6.48.12.13",
+    "size": "244.4 MB",
+    "logo": "//p2.ssl.qhimg.com/t018972a4a766016498.png",
+    "poll": 6,
+    "soft_download": "http://applabs.bssdlbig.kugou.com/FxBanZouSetup6.48.12.13.exe",
+    "soft_os": [
+      "Win10",
+      "Win7",
+      "Win8",
+      "Win8.1",
+      "WinXp"
+    ],
+    "snapshot": "//p3.ssl.qhimg.com/t011f9bf82764b8e2fb.png",
+    "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup酷狗直播伴侣_1900040821_9510044.exe"
+  },
+  {
+    "softid": 600005105,
+    "softname": "酷狗直播",
+    "desc": "音乐直播互动平台，提供在线K歌、才艺表演及实时互动服务，用户可观看音乐人直播并参与弹幕聊天与虚拟礼物打赏。",
+    "date": "2026-05-22",
+    "version": "3.1.0.0",
+    "size": "20.57 MB",
+    "logo": "https://p7.qhimg.com/dm/72_72_100/t11eec6e52f0dfbb6e57caf2c80.png",
+    "poll": 0,
+    "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260522/600005105_02ef63aaa3dec05e5823788fb8e89647.exe",
+    "soft_os": [
+      "Win10",
+      "Win7",
+      "Win8",
+      "Win8.1"
+    ],
+    "snapshot": null,
+    "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup酷狗直播_600005105_9510044.exe"
+  },
+  {
+    "softid": 600009730,
+    "softname": "酷狗铃声制作专家",
+    "desc": "铃声制作与编辑工具，支持从本地音乐中截取片段、添加淡入淡出效果并混音，帮助用户快速生成个性化手机铃声。",
+    "date": "2026-06-09",
+    "version": "7.6.8.2",
+    "size": "3.63 MB",
+    "logo": "https://p8.qhimg.com/dm/72_72_100/t117b8a8b07310107ac1e0fba0d.png",
+    "poll": 6,
+    "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260609/600009730_c19c77975a0b7da47ea0707abf9f9a8c.exe",
+    "soft_os": [
+      "Win10",
+      "Win7",
+      "Win8",
+      "Win8.1"
+    ],
+    "snapshot": null,
+    "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup酷狗铃声制作专家_600009730_9510044.exe"
+  },
+  {
+    "softid": 600010636,
+    "softname": "KUGOU HiFi",
+    "desc": "高保真音乐播放与音质优化应用，提供无损音频解码、母带级音源及多种音效增强技术，适配外接声卡与专业耳机，满足高品质听音需求。",
+    "date": "2026-06-12",
+    "version": "1.0.03.19604",
+    "size": "24.07 MB",
+    "logo": "https://p2.qhimg.com/dm/72_72_100/t11eec6e52f987e8d061f6c872c.png",
+    "poll": 0,
+    "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260612/600010636_f5b540c143ea423473f5181849afd666.exe",
+    "soft_os": [
+      "Win10",
+      "Win7",
+      "Win8",
+      "Win8.1"
+    ],
+    "snapshot": null,
+    "safe_download": "https://softdl6.360tpcdn.com/pcrj/setupKUGOU HiFi_600010636_9510044.exe"
+  },
+  {
+    "softid": 600001433,
+    "softname": "纳米AI-超级搜索智能体",
+    "desc": "新一代超级搜索，直达专家级交付结果，具备自主思考、任务规划与执行能力，提供最优搜索结果与体验的超级搜索智能体",
+    "date": "2026-08-06",
+    "version": "1.3.1574.64",
+    "size": "282.82 MB",
+    "logo": "https://p0.qhimg.com/dm/72_72_100/t11eec6e52f800688f7f35e6ef1.png",
+    "poll": 7.1,
+    "soft_download": "https://down.360safe.com/se/360namiai_setup_x64.exe",
+    "soft_os": [
+      "Win10",
+      "Win7",
+      "Win8",
+      "Win8.1",
+      "WinXp",
+      "Win2003",
+      "Vista"
+    ],
+    "snapshot": "https://p3.qhimg.com/t11eec6e52f610dc70eb7bf0261.png",
+    "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup纳米AI-超级搜索智能体_600001433_9510044.exe"
+  }
+]

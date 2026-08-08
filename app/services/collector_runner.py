@@ -1,0 +1,520 @@
+from __future__ import annotations
+
+import logging
+import os
+import socket
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from packaging.version import InvalidVersion, Version
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.collectors import COLLECTOR_TYPES
+from app.collectors.base import CollectedItem, CollectorError
+from app.config import get_settings
+from app.db import SessionLocal
+from app.models import (
+    CrawlRun,
+    CrawlStatus,
+    DiscoveryEvent,
+    EventType,
+    EvidenceSnapshot,
+    SourceExclusion,
+    SourceState,
+    SourceProbeType,
+    StoreListing,
+)
+from app.algorithms.versions import clean_version, version_is_newer
+from app.services.entity_resolution import resolve_or_create_software
+from app.services.normalization import clean_text, normalize_name, stable_fingerprint
+from app.services.notifications import enqueue_event_notifications
+from app.services.snapshots import store_snapshot
+from app.services.runtime_monitoring import ensure_utc
+from app.services.source_health import (
+    ensure_source_state,
+    prepare_source_run,
+    record_source_failure,
+    record_source_success,
+)
+
+logger = logging.getLogger(__name__)
+settings = get_settings()
+
+TRACKED_FIELDS = [
+    "name",
+    "publisher_claimed",
+    "version_claimed",
+    "category",
+    "license_type",
+    "store_date",
+    "detail_url",
+    "download_reference",
+    "icon_url",
+    "os_claimed",
+    "description",
+]
+
+
+@dataclass(slots=True)
+class UpsertOutcome:
+    status: str
+    notification_count: int = 0
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        # os.kill(pid, 0) terminates processes on Windows; probe via OpenProcess instead.
+        import ctypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return False
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _lease_owner_alive(lease_owner: str | None) -> bool:
+    """Lease owners look like 'hostname:pid:token'. A lease whose owner process on
+    this host is dead must not block collection until its natural expiry."""
+    if not lease_owner:
+        return False
+    parts = lease_owner.split(":")
+    if len(parts) < 2:
+        return True
+    host, pid_text = parts[0], parts[1]
+    if host != socket.gethostname():
+        return True  # remote owner: only the expiry can decide
+    try:
+        return _pid_alive(int(pid_text))
+    except ValueError:
+        return True
+
+
+def _item_payload(item: CollectedItem) -> dict[str, Any]:
+    version = clean_text(item.version_claimed)
+    if version and version.casefold() in {"unknown", "未知", "n/a", "-", "--"}:
+        version = None
+    return {
+        "source": item.source,
+        "store_item_id": item.store_item_id,
+        "name": clean_text(item.name) or item.name,
+        "normalized_name": normalize_name(item.name),
+        "publisher_claimed": clean_text(item.publisher_claimed),
+        "version_claimed": version,
+        "category": clean_text(item.category),
+        "license_type": clean_text(item.license_type),
+        "store_date": item.store_date,
+        "detail_url": item.detail_url,
+        "download_reference": item.download_reference,
+        "icon_url": item.icon_url,
+        "os_claimed": clean_text(item.os_claimed),
+        "description": clean_text(item.description),
+        "raw_metadata": item.raw_metadata,
+    }
+
+
+async def _get_or_create_source_state(session: AsyncSession, source: str) -> SourceState:
+    return await ensure_source_state(session, source, settings)
+
+
+async def run_collector(source: str) -> CrawlRun:
+    collector_type = COLLECTOR_TYPES.get(source)
+    if not collector_type:
+        raise ValueError(f"unknown source: {source}")
+
+    lease_owner = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+    traffic_policy: dict[str, Any] = {}
+    async with SessionLocal() as session:
+        state, permit = await prepare_source_run(session, source, settings=settings)
+        now = utcnow()
+        if not permit.allowed:
+            run = CrawlRun(
+                source=source,
+                status=CrawlStatus.SKIPPED,
+                finished_at=now,
+                message=f"source health gate: {permit.reason}",
+                metadata_json={
+                    "health_status": state.health_status.value,
+                    "retry_at": permit.retry_at.isoformat() if permit.retry_at else None,
+                    "cooldown_until": state.cooldown_until.isoformat() if state.cooldown_until else None,
+                },
+            )
+            session.add(run)
+            await session.commit()
+            await session.refresh(run)
+            return run
+        traffic_policy = permit.traffic_policy
+        # SQLite may return naive datetimes; normalize before comparing with aware utcnow().
+        lease_expires = ensure_utc(state.lease_expires_at)
+        blocked_by_lease = (
+            lease_expires is not None
+            and lease_expires > now
+            and state.lease_owner != lease_owner
+            and _lease_owner_alive(state.lease_owner)
+        )
+        if blocked_by_lease:
+            run = CrawlRun(
+                source=source,
+                status=CrawlStatus.SKIPPED,
+                finished_at=now,
+                message=f"source is already being collected by {state.lease_owner}",
+                metadata_json={"lease_owner": state.lease_owner, "health_status": state.health_status.value},
+            )
+            session.add(run)
+            await session.commit()
+            await session.refresh(run)
+            return run
+        state.lease_owner = lease_owner
+        state.lease_expires_at = now + timedelta(minutes=45)
+        baseline_ready = state.baseline_completed_at is not None
+        run = CrawlRun(
+            source=source,
+            status=CrawlStatus.RUNNING,
+            metadata_json={
+                "baseline_ready_at_start": baseline_ready,
+                "notification_count": 0,
+                "lease_owner": lease_owner,
+                "traffic_policy": traffic_policy,
+                "health_status_at_start": state.health_status.value,
+            },
+        )
+        session.add(run)
+        await session.commit()
+        await session.refresh(run)
+        # Keep a plain id: once this session closes, the ORM instance detaches and
+        # attribute access (even run.id) would raise DetachedInstanceError.
+        run_id = run.id
+
+    started = utcnow()
+    try:
+        # Catalog ids for this source let collectors focus incremental discovery
+        # (e.g. sitemap backfill) on items that are genuinely new.
+        async with SessionLocal() as session:
+            existing_rows = await session.execute(
+                select(StoreListing.store_item_id).where(StoreListing.source == source)
+            )
+            known_ids = {row[0] for row in existing_rows}
+            # Permanently excluded items are dropped before upsert so they can
+            # never re-enter the catalog after deletion (e.g. verified-delisted
+            # software removed in bulk).
+            exclusion_rows = await session.execute(
+                select(SourceExclusion.store_item_id).where(SourceExclusion.source == source)
+            )
+            excluded_ids = {row[0] for row in exclusion_rows}
+        async with collector_type(traffic_policy=traffic_policy, known_ids=known_ids) as collector:
+            items = await collector.collect()
+        if not items:
+            raise CollectorError("business collector parsed no software records")
+        async with SessionLocal() as session:
+            run = await session.get(CrawlRun, run_id)
+            assert run is not None
+            state = await _get_or_create_source_state(session, source)
+            baseline_ready = state.baseline_completed_at is not None
+            run.fetched_count = len(items)
+            notification_count = 0
+            skipped_excluded = 0
+            for item in items:
+                if item.store_item_id in excluded_ids:
+                    skipped_excluded += 1
+                    continue
+                # Commit per item: long multi-thousand-row transactions collide with
+                # other workers' writes on SQLite, and one poisoned flush would
+                # otherwise discard the whole batch.
+                try:
+                    outcome = await _upsert_item(session, item, notify=baseline_ready)
+                    await session.commit()
+                    notification_count += outcome.notification_count
+                    if outcome.status == "new":
+                        run.new_count += 1
+                    elif outcome.status == "changed":
+                        run.changed_count += 1
+                except Exception:
+                    logger.exception("failed to process %s:%s", item.source, item.store_item_id)
+                    await session.rollback()
+                    run.error_count += 1
+            if skipped_excluded:
+                logger.info("collector %s skipped %d excluded items", source, skipped_excluded)
+
+            completed_at = utcnow()
+            successful = run.error_count == 0
+            run.status = CrawlStatus.SUCCEEDED if successful else CrawlStatus.FAILED
+            run.finished_at = completed_at
+            state.last_run_id = run.id
+            if successful:
+                state.last_success_at = completed_at
+                await record_source_success(
+                    session,
+                    state,
+                    probe_type=SourceProbeType.COLLECTION,
+                    http_status=200,
+                    latency_ms=(completed_at - started).total_seconds() * 1000,
+                    parsed_records=len(items),
+                    parser_available=True,
+                    settings=settings,
+                    metadata={"crawl_run_id": run.id, "item_errors": run.error_count},
+                )
+            else:
+                await record_source_failure(
+                    session,
+                    state,
+                    CollectorError(f"collector completed with {run.error_count} item processing errors"),
+                    probe_type=SourceProbeType.COLLECTION,
+                    latency_ms=(completed_at - started).total_seconds() * 1000,
+                    settings=settings,
+                    metadata={"crawl_run_id": run.id, "fetched_count": len(items)},
+                )
+
+            baseline_created = False
+            if successful and state.baseline_completed_at is None and len(items) > 0:
+                state.baseline_completed_at = completed_at
+                baseline_created = True
+
+            metadata = dict(run.metadata_json or {})
+            metadata["notification_count"] = notification_count
+            metadata["excluded_count"] = skipped_excluded
+            metadata["baseline_created"] = baseline_created
+            metadata["health_status_at_end"] = state.health_status.value
+            metadata["health_score"] = state.health_score
+            run.metadata_json = metadata
+            if baseline_created:
+                run.message = "baseline created; notifications begin on the next successful crawl"
+            elif successful:
+                run.message = f"completed; queued {notification_count} notifications"
+            else:
+                run.message = "completed with item errors; source health degraded"
+            if state.lease_owner == lease_owner:
+                state.lease_owner = None
+                state.lease_expires_at = None
+            await session.commit()
+            await session.refresh(run)
+            return run
+    except Exception as exc:
+        logger.exception("collector %s failed", source)
+        async with SessionLocal() as session:
+            run = await session.get(CrawlRun, run_id)
+            assert run is not None
+            run.status = CrawlStatus.FAILED
+            run.error_count += 1
+            run.finished_at = utcnow()
+            run.message = str(exc)[:2000]
+            state = await _get_or_create_source_state(session, source)
+            state.last_run_id = run.id
+            await record_source_failure(
+                session,
+                state,
+                exc,
+                probe_type=SourceProbeType.COLLECTION,
+                latency_ms=(utcnow() - started).total_seconds() * 1000,
+                settings=settings,
+                metadata={"crawl_run_id": run.id},
+            )
+            if state.lease_owner == lease_owner:
+                state.lease_owner = None
+                state.lease_expires_at = None
+            metadata = dict(run.metadata_json or {})
+            metadata["health_status_at_end"] = state.health_status.value
+            metadata["cooldown_until"] = state.cooldown_until.isoformat() if state.cooldown_until else None
+            run.metadata_json = metadata
+            await session.commit()
+            await session.refresh(run)
+            return run
+
+
+async def _is_known_oscillation(
+    session: AsyncSession, listing_id: str, a: str | None, b: str | None
+) -> bool:
+    """True when the version change is a store format reshuffle, not a real
+    update. Two independent evidence paths:
+
+    1. Exact reverse pair: (new, old) already appears in this listing's event
+       history — the store bounces between two display forms (13.4.6.0 <->
+       13.7, 4.34.0.8979 <-> 4.34, 2019-04-02 <-> 2019.3).
+    2. Shorthand-form evidence: the shorter of (a, b) has previously appeared
+       in history as a prefix of a longer form (11.178 vs 11.178.5334.0) —
+       catches the first bounce back to the full form even when the earlier
+       downgrade never produced an event (e.g. baseline-period backfills).
+
+    A first-time bump (1.0 -> 1.0.1 with no longer form ever seen) has neither
+    evidence path and still counts as a real update.
+    """
+    if not a or not b:
+        return False
+    na, nb = _version_norm(a), _version_norm(b)
+    if not na or not nb or na == nb:
+        return False
+    rows = await session.execute(
+        select(DiscoveryEvent.old_version, DiscoveryEvent.new_version).where(
+            DiscoveryEvent.listing_id == listing_id,
+        )
+    )
+    pairs: list[tuple[str, str]] = []
+    for old, new in rows:
+        no, nn = _version_norm(old), _version_norm(new)
+        pairs.append((no, nn))
+        if nn == nb and no == na:
+            return True
+
+    # Shorthand-form evidence via release components.
+    try:
+        ra, rb = Version(na).release, Version(nb).release
+    except InvalidVersion:
+        return False
+    short, long = (ra, rb) if len(ra) <= len(rb) else (rb, ra)
+    if len(short) >= len(long):
+        return False
+    seen: set[tuple[int, ...]] = set()
+    for no, nn in pairs:
+        for value in (no, nn):
+            if not value:
+                continue
+            try:
+                seen.add(Version(value).release)
+            except InvalidVersion:
+                continue
+    return any(len(v) > len(short) and v[: len(short)] == short for v in seen)
+
+
+def _version_norm(value: str | None) -> str:
+    return (clean_version(value) or "").casefold()
+
+
+async def _upsert_item(session: AsyncSession, item: CollectedItem, notify: bool) -> UpsertOutcome:
+    now = utcnow()
+    payload = _item_payload(item)
+    fingerprint = stable_fingerprint(payload)
+    listing = await session.scalar(
+        select(StoreListing).where(
+            StoreListing.source == item.source,
+            StoreListing.store_item_id == item.store_item_id,
+        )
+    )
+
+    snapshot: EvidenceSnapshot | None = None
+    if item.evidence_body is not None:
+        stored = store_snapshot(
+            item.source,
+            item.evidence_body,
+            suffix=".txt" if (item.evidence_content_type or "").startswith("text/plain") else ".html",
+        )
+        snapshot = await session.scalar(select(EvidenceSnapshot).where(EvidenceSnapshot.sha256 == stored.sha256))
+        if snapshot is None:
+            snapshot = EvidenceSnapshot(
+                source=item.source,
+                url=item.evidence_url or item.detail_url or "unknown://",
+                fetched_at=now,
+                http_status=item.evidence_status,
+                content_type=item.evidence_content_type,
+                etag=item.evidence_headers.get("etag"),
+                last_modified=item.evidence_headers.get("last-modified"),
+                sha256=stored.sha256,
+                storage_path=stored.path,
+                response_headers={
+                    key: value
+                    for key, value in item.evidence_headers.items()
+                    if key.lower() in {"etag", "last-modified", "content-type", "date", "cache-control"}
+                },
+            )
+            session.add(snapshot)
+            await session.flush()
+
+    if listing is None:
+        software = await resolve_or_create_software(
+            session,
+            name=payload["name"],
+            publisher=payload["publisher_claimed"],
+        )
+        listing = StoreListing(
+            **payload,
+            software_id=software.id,
+            content_fingerprint=fingerprint,
+            first_seen_at=now,
+            last_seen_at=now,
+            is_active=True,
+        )
+        session.add(listing)
+        await session.flush()
+        if snapshot:
+            snapshot.listing_id = listing.id
+        if not notify:
+            await session.flush()
+            return UpsertOutcome("new")
+        event = DiscoveryEvent(
+            listing_id=listing.id,
+            event_type=EventType.STORE_FIRST_SEEN,
+            old_version=None,
+            new_version=listing.version_claimed,
+            changed_fields=list(TRACKED_FIELDS),
+            evidence_snapshot_id=snapshot.id if snapshot else None,
+        )
+        session.add(event)
+        await session.flush()
+        notification_count = await enqueue_event_notifications(session, event, listing, settings)
+        return UpsertOutcome("new", notification_count)
+
+    if snapshot and snapshot.listing_id is None:
+        snapshot.listing_id = listing.id
+
+    listing.last_seen_at = now
+    listing.is_active = True
+    if listing.content_fingerprint == fingerprint:
+        await session.flush()
+        return UpsertOutcome("unchanged")
+
+    old_version = listing.version_claimed
+    changed_fields: list[str] = []
+    for field in TRACKED_FIELDS:
+        new_value = payload[field]
+        # None means "not observed this run" (e.g. baoku list pages carry no
+        # version); never clobber an existing value with missing data.
+        if new_value is None and getattr(listing, field) is not None:
+            continue
+        if getattr(listing, field) != new_value:
+            changed_fields.append(field)
+            setattr(listing, field, new_value)
+    listing.normalized_name = payload["normalized_name"]
+    listing.raw_metadata = payload["raw_metadata"]
+    listing.content_fingerprint = fingerprint
+    if not changed_fields:
+        return UpsertOutcome("unchanged")
+
+    # A version string change is only a real "update" when the new value is
+    # actually newer. Downgrades and format reshuffles (e.g. 4.34.0.8979 ->
+    # 4.34) must surface as metadata change, not as a new version.
+    version_changed = (
+        "version_claimed" in changed_fields
+        and old_version != listing.version_claimed
+        and version_is_newer(listing.version_claimed, old_version)
+        and not await _is_known_oscillation(
+            session, listing.id, old_version, listing.version_claimed
+        )
+    )
+    if not notify:
+        await session.flush()
+        return UpsertOutcome("changed")
+    event = DiscoveryEvent(
+        listing_id=listing.id,
+        event_type=EventType.STORE_VERSION_CHANGED if version_changed else EventType.STORE_METADATA_CHANGED,
+        old_version=old_version,
+        new_version=listing.version_claimed,
+        changed_fields=changed_fields,
+        evidence_snapshot_id=snapshot.id if snapshot else None,
+    )
+    session.add(event)
+    await session.flush()
+    notification_count = await enqueue_event_notifications(session, event, listing, settings)
+    return UpsertOutcome("changed", notification_count)

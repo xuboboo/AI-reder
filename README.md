@@ -1,0 +1,34 @@
+# PC Software Radar 6.0
+
+A self-hosted, multi-workspace PC software discovery, version-monitoring, evidence, review and notification platform.
+
+It supports:
+
+- Excel/CSV software-library imports;
+- scheduled and manual version checks;
+- provenance-aware version search and multi-source evidence fusion;
+- Tencent/360 catalog discovery and Microsoft Store checks through a Windows WinGet worker;
+- source cooling, shared circuit breaking and business probes;
+- an explainable update-risk gate and administrator review queue;
+- static artifact download, SHA-256 verification and Windows Authenticode metadata checks without executing installers;
+- HMAC-SHA256 signed webhooks with timestamp and delivery identifiers;
+- reliable notifications, runtime monitoring, audit logs and a PostgreSQL + NATS JetStream distributed task architecture.
+
+No payment, billing, order, subscription-plan or commercial checkout logic is included.
+
+Start here: [README.zh-CN.md](README.zh-CN.md)
+
+```bash
+cp .env.example .env
+# Replace every CHANGE_ME value
+docker compose up -d --build
+```
+
+Open `http://127.0.0.1:8000`.
+
+New V6 documentation:
+
+- `docs/QUALITY_AND_ARTIFACTS.md`
+- `docs/WEBHOOK_SECURITY.md`
+- `docs/RUNTIME_MONITORING.md`
+- `docs/SOURCE_HEALTH.md`

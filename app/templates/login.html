@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b1020">
+  <title>登录 · {{ app_name }}</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="shortcut icon" href="/favicon.ico">
+  <link rel="apple-touch-icon" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="login-body">
+  <main class="login-shell">
+    <section class="login-visual">
+      <div class="login-brand"><div class="brand-mark"><span></span><span></span><span></span></div><strong>Radar</strong></div>
+      <div class="radar-visual" aria-hidden="true"><div class="radar-ring r1"></div><div class="radar-ring r2"></div><div class="radar-ring r3"></div><div class="radar-sweep"></div><i class="dot d1"></i><i class="dot d2"></i><i class="dot d3"></i></div>
+      <div class="login-copy"><span class="eyebrow">官方软件情报</span><h1>不错过任何一款<br>新软件和版本更新。</h1><p>跨软件商店发现、增量对比、证据留存与可靠通知，一套系统完成。</p></div>
+      <div class="feature-pills"><span>新软件发现</span><span>版本变化</span><span>可靠通知</span><span>审计追踪</span></div>
+    </section>
+    <section class="login-panel">
+      <form class="login-card" id="login-form">
+        <div><span class="eyebrow">欢迎回来</span><h2>登录工作区</h2><p>使用管理员账号进入软件雷达。</p></div>
+        <label>邮箱<input type="email" name="email" value="{{ default_email }}" autocomplete="username" required></label>
+        <label>密码<div class="password-field"><input type="password" name="password" autocomplete="current-password" required minlength="8"><button type="button" id="toggle-password">显示</button></div></label>
+        <div class="login-error" id="login-error" hidden></div>
+        <button class="button primary login-submit" type="submit"><span>登录</span><i></i></button>
+      </form>
+      <footer>Copyright©2026 会火AI. All Rights Reserved</footer>
+    </section>
+  </main>
+  <script src="/static/login.js"></script>
+</body>
+</html>

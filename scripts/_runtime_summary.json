@@ -1,0 +1,65 @@
+{
+  "overall_status": "healthy",
+  "alerts": [],
+  "missing_core_services": [],
+  "healthy_instance_count": 15,
+  "stale_instance_count": 0,
+  "healthy_services": [
+    "api",
+    "artifact-windows-worker",
+    "artifact-worker",
+    "bulk-worker",
+    "collector-scheduler",
+    "import-worker",
+    "maintenance-worker",
+    "monitor-default-worker",
+    "monitor-scheduler",
+    "monitor-windows-worker",
+    "notifier",
+    "search-default-worker",
+    "search-windows-worker",
+    "source-health-worker",
+    "task-dispatcher"
+  ],
+  "all_service_names": [
+    "api",
+    "artifact-windows-worker",
+    "artifact-worker",
+    "bulk-worker",
+    "collector-scheduler",
+    "import-worker",
+    "maintenance-worker",
+    "monitor-default-worker",
+    "monitor-scheduler",
+    "monitor-windows-worker",
+    "notifier",
+    "search-default-worker",
+    "search-windows-worker",
+    "source-health-worker",
+    "task-dispatcher"
+  ],
+  "tasks_backlog": 0,
+  "tasks_oldest": 0.0,
+  "expired_leases": 0,
+  "nats_available": true,
+  "nats_error": null,
+  "db_available": true,
+  "db_error": null,
+  "source_statuses": [
+    {
+      "source": "msstore",
+      "status": "disabled",
+      "health_score": 0.0
+    },
+    {
+      "source": "qihoo360",
+      "status": "healthy",
+      "health_score": 100.0
+    },
+    {
+      "source": "tencent",
+      "status": "healthy",
+      "health_score": 100.0
+    }
+  ]
+}

@@ -1,0 +1,369 @@
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator
+
+from app.models import (
+    ChannelType,
+    CrawlStatus,
+    EventType,
+    NotificationStatus,
+    SourceHealthStatus,
+    SourceProbeType,
+    UserRole,
+    VerificationStatus,
+)
+
+
+class ORMModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+# Mirrors app.collectors.qihoo360.APPID_RE: real appids are 32-hex or long
+# numeric ids; short featured-slot sids never had a public detail page.
+_APPID_RE = re.compile(r"(?:[0-9a-f]{32}|\d{6,})")
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=200)
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(min_length=8, max_length=200)
+    new_password: str = Field(min_length=10, max_length=200)
+
+
+class UserOut(ORMModel):
+    id: str
+    workspace_id: str
+    email: str
+    display_name: str
+    role: UserRole
+    is_active: bool
+    created_at: datetime
+    last_login_at: datetime | None
+
+
+class WorkspaceOut(ORMModel):
+    id: str
+    name: str
+    slug: str
+    is_active: bool
+    created_at: datetime
+
+
+class MeOut(BaseModel):
+    user: UserOut
+    workspace: WorkspaceOut
+    csrf_token: str
+
+
+class CrawlRunOut(ORMModel):
+    id: str
+    source: str
+    status: CrawlStatus
+    started_at: datetime
+    finished_at: datetime | None
+    fetched_count: int
+    new_count: int
+    changed_count: int
+    error_count: int
+    message: str | None
+    metadata_json: dict[str, Any]
+
+
+class SoftwareOut(ORMModel):
+    id: str
+    canonical_name: str
+    publisher: str | None
+    verification_status: VerificationStatus
+    confidence: float
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+
+class ListingOut(ORMModel):
+    id: str
+    software_id: str | None
+    source: str
+    store_item_id: str
+    name: str
+    publisher_claimed: str | None
+    version_claimed: str | None
+    category: str | None
+    license_type: str | None
+    store_date: datetime | None
+    detail_url: str | None
+    download_reference: str | None
+    icon_url: str | None
+    os_claimed: str | None
+    description: str | None
+    first_seen_at: datetime
+    last_seen_at: datetime
+    is_active: bool
+    raw_metadata: dict[str, Any]
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def detail_url_state(self) -> Literal["live", "dead", "placeholder"]:
+        # live = public detail page present; dead = detail page existed but was
+        # verified 404 (likely delisted); placeholder = featured-slot sids that
+        # never had a public detail page.
+        if self.detail_url:
+            return "live"
+        if self.store_item_id and _APPID_RE.fullmatch(self.store_item_id):
+            return "dead"
+        return "placeholder"
+
+    @field_validator("icon_url")
+    @classmethod
+    def pin_icon_https(cls, value: str | None) -> str | None:
+        # Store feeds occasionally return icon URLs with leading whitespace,
+        # protocol-relative (//cdn…) or plain http:// prefixes; the strict
+        # img-src CSP (self, data:, https:) blocks all of them, so strip and
+        # pin to https at the API boundary (survives even stale cached JS).
+        if not value:
+            return value
+        value = value.strip()
+        if value.startswith("//"):
+            return "https://" + value[2:]
+        if value.startswith("http://"):
+            return "https://" + value[len("http://"):]
+        return value
+
+
+class EventOut(ORMModel):
+    id: str
+    event_type: EventType
+    old_version: str | None
+    new_version: str | None
+    changed_fields: list[str]
+    created_at: datetime
+    listing: ListingOut
+
+
+class SourceStateOut(ORMModel):
+    source: str
+    baseline_completed_at: datetime | None
+    last_success_at: datetime | None
+    last_run_id: str | None
+    consecutive_failures: int
+    health_status: SourceHealthStatus
+    status_changed_at: datetime
+    last_probe_at: datetime | None
+    last_probe_success_at: datetime | None
+    last_failure_at: datetime | None
+    last_http_status: int | None
+    last_latency_ms: float | None
+    last_error: str | None
+    http_available: bool | None
+    parser_available: bool | None
+    robots_allowed: bool | None
+    last_probe_records: int
+    health_score: float
+    cooldown_started_at: datetime | None
+    cooldown_until: datetime | None
+    cooldown_reason: str | None
+    retry_after_raw: str | None
+    consecutive_rate_limits: int
+    consecutive_successes: int
+    half_open_remaining: int
+    recovery_stage: int
+    base_rpm_limit: float
+    current_rpm_limit: float
+    base_concurrency: int
+    current_concurrency: int
+    policy_json: dict[str, Any]
+    manually_overridden: bool
+    next_probe_at: datetime | None
+    last_transition_reason: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SourceHealthSampleOut(ORMModel):
+    id: str
+    source: str
+    probe_type: SourceProbeType
+    health_status: SourceHealthStatus
+    success: bool
+    http_available: bool | None
+    parser_available: bool | None
+    http_status: int | None
+    latency_ms: float | None
+    parsed_records: int
+    error: str | None
+    metadata_json: dict[str, Any]
+    created_at: datetime
+
+
+class SourceHealthEventOut(ORMModel):
+    id: str
+    source: str
+    old_status: SourceHealthStatus | None
+    new_status: SourceHealthStatus
+    reason: str
+    metadata_json: dict[str, Any]
+    created_at: datetime
+
+
+class SourceCooldownIn(BaseModel):
+    minutes: int = Field(default=60, ge=1, le=43200)
+    reason: str = Field(default="管理员手动冷却", min_length=1, max_length=500)
+
+
+class SourceModeIn(BaseModel):
+    reason: str = Field(default="管理员操作", min_length=1, max_length=500)
+
+
+class SourcePolicyUpdate(BaseModel):
+    base_rpm_limit: float | None = Field(default=None, ge=0.1, le=600)
+    base_concurrency: int | None = Field(default=None, ge=1, le=100)
+    failure_threshold: int | None = Field(default=None, ge=1, le=20)
+    success_threshold: int | None = Field(default=None, ge=1, le=20)
+    max_cooldown_seconds: int | None = Field(default=None, ge=60, le=604800)
+
+
+class NotificationOut(ORMModel):
+    id: str
+    event_id: str | None
+    workspace_id: str | None
+    channel_id: str | None
+    channel: str
+    channel_key: str
+    status: NotificationStatus
+    attempt_count: int
+    next_attempt_at: datetime
+    created_at: datetime
+    sent_at: datetime | None
+    last_error: str | None
+    response_code: int | None
+    payload_json: dict[str, Any]
+
+
+class DashboardStats(BaseModel):
+    total_software: int
+    total_listings: int
+    new_today: int
+    updates_today: int
+    events_7d: int
+    notifications_pending: int
+    notification_success_rate: float
+    active_sources: int
+    source_total: int
+    trend: list[dict[str, Any]]
+    source_breakdown: list[dict[str, Any]]
+    top_categories: list[dict[str, Any]]
+
+
+class NotificationChannelCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    channel_type: ChannelType
+    is_enabled: bool = True
+    config: dict[str, Any]
+
+
+class NotificationChannelUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    is_enabled: bool | None = None
+    config: dict[str, Any] | None = None
+
+
+class NotificationChannelOut(ORMModel):
+    id: str
+    workspace_id: str
+    name: str
+    channel_type: ChannelType
+    is_enabled: bool
+    last_test_at: datetime | None
+    last_test_status: str | None
+    last_error: str | None
+    created_at: datetime
+    updated_at: datetime
+    config_hint: dict[str, Any] = Field(default_factory=dict)
+
+
+class WatchRuleCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    is_enabled: bool = True
+    event_types: list[str] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+    categories: list[str] = Field(default_factory=list)
+    channel_ids: list[str] = Field(default_factory=list)
+
+
+class WatchRuleUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    is_enabled: bool | None = None
+    event_types: list[str] | None = None
+    sources: list[str] | None = None
+    keywords: list[str] | None = None
+    categories: list[str] | None = None
+    channel_ids: list[str] | None = None
+
+
+class WatchRuleOut(ORMModel):
+    id: str
+    workspace_id: str
+    name: str
+    is_enabled: bool
+    event_types: list[str]
+    sources: list[str]
+    keywords: list[str]
+    categories: list[str]
+    channel_ids: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+class TeamUserCreate(BaseModel):
+    email: EmailStr
+    display_name: str = Field(min_length=1, max_length=160)
+    password: str = Field(min_length=10, max_length=200)
+    role: UserRole = UserRole.VIEWER
+
+
+class TeamUserUpdate(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=160)
+    role: UserRole | None = None
+    is_active: bool | None = None
+    password: str | None = Field(default=None, min_length=10, max_length=200)
+
+
+class ApiKeyCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class ApiKeyCreated(BaseModel):
+    id: str
+    name: str
+    prefix: str
+    key: str
+    created_at: datetime
+    expires_at: datetime | None
+
+
+class ApiKeyOut(ORMModel):
+    id: str
+    name: str
+    prefix: str
+    is_active: bool
+    last_used_at: datetime | None
+    expires_at: datetime | None
+    created_at: datetime
+
+
+class AuditLogOut(ORMModel):
+    id: str
+    action: str
+    resource_type: str | None
+    resource_id: str | None
+    ip_address: str | None
+    metadata_json: dict[str, Any]
+    created_at: datetime

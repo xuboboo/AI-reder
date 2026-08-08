@@ -1,0 +1,365 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from datetime import datetime, timezone
+from urllib.parse import urljoin, urlparse
+
+from bs4 import BeautifulSoup, Tag
+from dateutil import parser as date_parser
+
+from app.collectors.base import BaseCollector, CollectedItem, CollectorError, SourceHTTPError
+from app.services.normalization import clean_text, stable_item_id
+
+logger = logging.getLogger(__name__)
+
+DETAIL_RE = re.compile(r"/detail/\d+/detail_(\d+)\.html", re.I)
+SITEMAP_LOC_RE = re.compile(r"<loc>\s*(.*?)\s*</loc>", re.I)
+
+
+class TencentCollector(BaseCollector):
+    source = "tencent"
+
+    @property
+    def request_delay_seconds(self) -> float:
+        return self.settings.tencent_request_delay_seconds
+
+    def parse_list_page(self, html: str, page_url: str) -> tuple[list[CollectedItem], list[str]]:
+        soup = BeautifulSoup(html, "lxml")
+        found: dict[str, CollectedItem] = {}
+
+        for anchor in soup.find_all("a", href=True):
+            detail_url = urljoin(page_url, anchor["href"])
+            match = DETAIL_RE.search(urlparse(detail_url).path)
+            if not match:
+                continue
+            item_id = match.group(1)
+            container = anchor.find_parent(["li", "article", "section", "div"]) or anchor
+            name = self._extract_name(anchor, container)
+            if not name or name in {"立即下载", "普通下载", "详情"}:
+                continue
+            icon = None
+            image = container.find("img") if isinstance(container, Tag) else None
+            if isinstance(image, Tag):
+                icon = (image.get("data-src") or image.get("src") or "").strip() or None
+                if icon:
+                    icon = urljoin(page_url, str(icon))
+            found[item_id] = CollectedItem(
+                source=self.source,
+                store_item_id=item_id,
+                name=name,
+                detail_url=detail_url,
+                icon_url=icon,
+                raw_metadata={"list_page": page_url},
+                evidence_url=page_url,
+            )
+
+        next_pages: list[str] = []
+        current_host = urlparse(page_url).netloc
+        current_match = re.search(r"/(c\d+?)(?:-(\d+))?\.html", urlparse(page_url).path, re.I)
+        current_cat = current_match.group(1) if current_match else None
+        current_page = int(current_match.group(2)) if current_match and current_match.group(2) else 1
+        for anchor in soup.find_all("a", href=True):
+            label = clean_text(anchor.get_text(" ", strip=True)) or ""
+            target = urljoin(page_url, anchor["href"])
+            parsed = urlparse(target)
+            if parsed.netloc != current_host or "/category/" not in parsed.path:
+                continue
+            if (
+                "时间排序" in label
+                or label in {"下一页", "下页", ">", "»"}
+                or re.search(r"(?:-p|[?&]p(?:age)?=)\d+", target, re.I)
+            ):
+                next_pages.append(target)
+                continue
+            # Tencent paginates as /category/c0-2.html (NOT c0-p2.html). If we are
+            # on page N of a category, add page N+1 so the BFS can walk the site.
+            m = re.search(r"/(c\d+?)(?:-(\d+))?\.html", parsed.path, re.I)
+            if m and current_cat and m.group(1) == current_cat and m.group(2):
+                next_page = int(m.group(2))
+                if next_page == current_page + 1:
+                    next_pages.append(target)
+        return list(found.values()), list(dict.fromkeys(next_pages))
+
+    def parse_detail_page(self, html: str, detail_url: str, base: CollectedItem) -> CollectedItem:
+        soup = BeautifulSoup(html, "lxml")
+        full_text = clean_text(soup.get_text("\n", strip=True)) or ""
+
+        title = None
+        for selector, attr in [
+            ('meta[property="og:title"]', "content"),
+            ('meta[name="description"]', "content"),
+            ("h1", None),
+            ("title", None),
+        ]:
+            node = soup.select_one(selector)
+            if not node:
+                continue
+            value = node.get(attr) if attr else node.get_text(" ", strip=True)
+            candidate = clean_text(str(value)) if value else None
+            if candidate:
+                title = re.sub(r"(?:下载|\s*[-_–—]?\s*腾讯软件中心).*$", "", candidate).strip(" \t-_–—")
+                if title:
+                    break
+
+        base.name = title or base.name
+        base.version_claimed = self._match_labeled_value(
+            full_text,
+            [r"版本(?:号)?", r"软件版本"],
+            r"[vV]?\d[\w.+_-]{0,80}",
+        )
+        base.publisher_claimed = self._match_labeled_value(
+            full_text,
+            [r"开发商", r"软件厂商", r"发布者", r"作者"],
+            r"[^\n|]{2,120}",
+        )
+        base.os_claimed = self._match_labeled_value(
+            full_text,
+            [r"操作系统", r"支持系统", r"运行环境"],
+            r"[^\n|]{2,160}",
+        )
+        date_value = self._match_labeled_value(
+            full_text,
+            [r"更新时间", r"更新日期", r"发布日期"],
+            r"20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}日?",
+        )
+        base.store_date = self._parse_date(date_value)
+
+        description_node = (
+            soup.select_one('meta[name="description"]')
+            or soup.select_one('[class*="intro"]')
+            or soup.select_one('[class*="desc"]')
+        )
+        if description_node:
+            if description_node.name == "meta":
+                base.description = clean_text(description_node.get("content"))
+            else:
+                base.description = clean_text(description_node.get_text(" ", strip=True))
+
+        for anchor in soup.find_all("a", href=True):
+            href = urljoin(detail_url, anchor["href"])
+            label = clean_text(anchor.get_text(" ", strip=True)) or ""
+            if (
+                "下载" in label
+                or re.search(r"\.(?:exe|msi|msix|zip)(?:$|\?)", href, re.I)
+                or any(token in href.lower() for token in ("download", "dldir", "softfile"))
+            ):
+                base.download_reference = href
+                break
+
+        base.raw_metadata.update({"detail_parser": "semantic-v1", "detail_text_length": len(full_text)})
+        base.evidence_url = detail_url
+        return base
+
+    async def _discover_from_sitemap(self, candidates: dict[str, CollectedItem]) -> int:
+        """Add detail-page candidates from the official sitemap for ids the
+        category pages (JS-rendered past page 1) never expose. Skips ids already
+        discovered this run and ids already present in the catalog, then applies
+        the per-run detail budget. Returns the number of candidates added."""
+        sitemap_url = (self.settings.tencent_sitemap_url or "").strip()
+        if not sitemap_url:
+            return 0
+        try:
+            response = await self.fetch(sitemap_url)
+        except CollectorError as exc:
+            logger.warning("tencent sitemap fetch failed: %s", exc)
+            return 0
+
+        new_ids: list[int] = []
+        urls: dict[int, str] = {}
+        for loc in SITEMAP_LOC_RE.findall(response.text):
+            match = DETAIL_RE.search(urlparse(loc).path)
+            if not match:
+                continue
+            item_id = match.group(1)
+            if item_id in candidates or item_id in self.known_ids:
+                continue
+            numeric = int(item_id)
+            urls.setdefault(numeric, loc)
+            new_ids.append(numeric)
+
+        added = 0
+        for numeric in sorted(set(new_ids))[: max(0, self.settings.tencent_sitemap_detail_budget)]:
+            item_id = str(numeric)
+            detail_url = urls[numeric].replace("http://", "https://", 1)
+            candidates[item_id] = CollectedItem(
+                source=self.source,
+                store_item_id=item_id,
+                name="",
+                detail_url=detail_url,
+                evidence_url=detail_url,
+                raw_metadata={"discovered_via": "sitemap"},
+            )
+            added += 1
+        return added
+
+    async def collect(self) -> list[CollectedItem]:
+        # Primary channel: luban.m.qq.com getSoftList API. This is what the
+        # site's "load more" uses; it covers the full catalog (36k+) with
+        # name/version/size/desc in one request per 100 items, far beyond the
+        # ~562 page cap of /category/cN-NN.html. Sitemap supplements the rest.
+        candidates: dict[str, CollectedItem] = {}
+        list_evidence: dict[str, tuple[bytes, int, str | None, dict[str, str]]] = {}
+        page_count = 0
+        api_url = "https://luban.m.qq.com/api/public/softReportApi/getSoftList"
+
+        offset = 0
+        total = None
+        while page_count < self.settings.tencent_max_list_pages:
+            url = f"{api_url}?c=0&sort=0&offset={offset}&limit=100&noplugin=0"
+            try:
+                response = await self.fetch(url)
+            except CollectorError as exc:
+                logger.warning("tencent luban api failed offset=%s: %s", offset, exc)
+                break
+            page_count += 1
+            try:
+                data = response.json()
+            except ValueError:
+                logger.warning("tencent luban api non-json at offset=%s", offset)
+                break
+            lst = data.get("list") or []
+            if total is None:
+                total = int(data.get("total") or 0)
+                logger.info("tencent luban total=%s", total)
+            evidence = (response.content, response.status_code, response.headers.get("content-type"), dict(response.headers))
+            for it in lst:
+                sid = str(it.get("s") or "")
+                if not sid:
+                    continue
+                detail_url = str(it.get("detailUrl") or "")
+                if detail_url and not detail_url.startswith("http"):
+                    detail_url = "https://pc.qq.com" + detail_url
+                logo = str(it.get("lg") or "")
+                if logo.startswith("//"):
+                    logo = "https:" + logo
+                item = CollectedItem(
+                    source=self.source,
+                    store_item_id=sid,
+                    name=clean_text(str(it.get("sn") or "")) or "",
+                    version_claimed=clean_text(str(it.get("ver") or "")) or None,
+                    description=clean_text(str(it.get("fe") or "")) or None,
+                    icon_url=logo or None,
+                    detail_url=detail_url or None,
+                    category=str(it.get("c") or ""),
+                    raw_metadata={"luban": True, "size_text": it.get("fs")},
+                    evidence_url=str(response.url),
+                )
+                candidates[sid] = item
+                list_evidence[sid] = evidence
+            offset += len(lst)
+            if not lst or (total is not None and offset >= total):
+                break
+            await asyncio.sleep(0.3)
+
+        sitemap_added = 0  # sitemap disabled: it reintroduces de-listed historical ids
+        if sitemap_added:
+            logger.info("tencent sitemap discovery added=%s total_candidates=%s", sitemap_added, len(candidates))
+
+        # Enrichment budget: items already in the catalog carry a name from the
+        # list page (upsert works without detail); only genuinely new ids need
+        # detail pages, and those are capped per run to fit the lease window.
+        detail_budget = max(200, self.settings.tencent_sitemap_detail_budget)
+        unknown_ids = sorted(sid for sid in candidates if sid not in self.known_ids)
+        unknown_detail = set(unknown_ids[:detail_budget])
+        logger.info(
+            "tencent enrich plan: total=%d known=%d new=%d detail_budget=%d",
+            len(candidates), len(candidates) - len(unknown_ids), len(unknown_ids), detail_budget,
+        )
+
+        semaphore = asyncio.Semaphore(self.effective_concurrency(self.settings.tencent_detail_concurrency))
+
+        def apply_list_fallback(item: CollectedItem) -> CollectedItem:
+            fallback = list_evidence.get(item.store_item_id)
+            if fallback is None:
+                return item
+            body, status, content_type, headers = fallback
+            item.evidence_body, item.evidence_status = body, status
+            item.evidence_content_type, item.evidence_headers = content_type, headers
+            return item
+
+        async def enrich(item: CollectedItem) -> CollectedItem:
+            if not item.detail_url or item.store_item_id not in unknown_detail:
+                return apply_list_fallback(item)
+            # Only trust qq.com hosts for detail enrichment; a compromised or
+            # malicious luban response must not redirect the server anywhere.
+            parsed = urlparse(item.detail_url)
+            hostname = (parsed.hostname or "").lower()
+            if parsed.scheme not in {"http", "https"} or not (hostname == "qq.com" or hostname.endswith(".qq.com")):
+                return apply_list_fallback(item)
+            async with semaphore:
+                try:
+                    response = await self.fetch(item.detail_url)
+                    if len(response.content) > self.settings.resolver_max_response_bytes:
+                        raise CollectorError("detail page exceeds size limit")
+                    item = self.parse_detail_page(response.text, str(response.url), item)
+                    item.evidence_body = response.content
+                    item.evidence_status = response.status_code
+                    item.evidence_content_type = response.headers.get("content-type")
+                    item.evidence_headers = dict(response.headers)
+                except SourceHTTPError as exc:
+                    # A single detail page being rate-limited/blocked must not
+                    # discard the whole crawl: fall back to list data and let
+                    # source-health cooling handle the throttled source.
+                    item = apply_list_fallback(item)
+                    item.raw_metadata["detail_error"] = str(exc)
+                except CollectorError:
+                    item = apply_list_fallback(item)
+                return item
+
+        enriched = await asyncio.gather(*(enrich(item) for item in candidates.values()))
+        # Sitemap-only candidates carry no list-page evidence; drop any whose
+        # detail page did not yield a usable name.
+        return [item for item in enriched if item.name]
+
+    @staticmethod
+    def _extract_name(anchor: Tag, container: Tag) -> str | None:
+        candidates = [
+            anchor.get("title"),
+            anchor.get_text(" ", strip=True),
+        ]
+        image = container.find("img")
+        if isinstance(image, Tag):
+            candidates.extend([image.get("alt"), image.get("title")])
+        for selector in ("h1", "h2", "h3", "h4", '[class*="name"]', '[class*="title"]'):
+            node = container.select_one(selector)
+            if node:
+                candidates.append(node.get_text(" ", strip=True))
+        for value in candidates:
+            cleaned = clean_text(str(value)) if value else None
+            if cleaned and cleaned not in {"立即下载", "普通下载", "详情"} and len(cleaned) <= 200:
+                return cleaned
+        return None
+
+    @staticmethod
+    def _match_labeled_value(text: str, labels: list[str], value_pattern: str) -> str | None:
+        candidates: list[str] = []
+        for label in labels:
+            patterns = [
+                rf"(?:{label})\s*[:：]?\s*(?P<value>{value_pattern})",
+                rf"(?P<value>{value_pattern})\s*(?:{label})",
+            ]
+            for pattern in patterns:
+                for match in re.finditer(pattern, text, re.I):
+                    value = clean_text(match.group("value"))
+                    if value:
+                        candidates.append(value)
+        if any("版本" in label for label in labels):
+            non_dates = [value for value in candidates if not re.fullmatch(r"20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}", value)]
+            if non_dates:
+                return non_dates[0]
+        return candidates[0] if candidates else None
+
+    @staticmethod
+    def _parse_date(value: str | None) -> datetime | None:
+        if not value:
+            return None
+        try:
+            normalized = value.replace("年", "-").replace("月", "-").replace("日", "")
+            parsed = date_parser.parse(normalized, fuzzy=True)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed
+        except (ValueError, OverflowError):
+            return None

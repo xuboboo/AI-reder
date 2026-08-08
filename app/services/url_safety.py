@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import socket
+from urllib.parse import urljoin, urlparse
+
+import httpx
+
+
+class UnsafeSourceUrl(ValueError):
+    pass
+
+
+def _is_blocked_ip(value: str) -> bool:
+    ip = ipaddress.ip_address(value)
+    return not ip.is_global
+
+
+def validate_url_syntax(
+    url: str,
+    *,
+    allowed_ports: set[int] | None = None,
+    allow_private_networks: bool = False,
+) -> tuple[str, int]:
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"}:
+        raise UnsafeSourceUrl("自定义来源仅允许 http/https")
+    if not parsed.hostname or parsed.username or parsed.password:
+        raise UnsafeSourceUrl("自定义来源 URL 缺少有效主机名或包含用户凭据")
+    hostname = parsed.hostname.rstrip(".").casefold()
+    if hostname in {"localhost", "localhost.localdomain"} or hostname.endswith((".localhost", ".local")):
+        raise UnsafeSourceUrl("禁止访问本机或 .local 地址")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    if allowed_ports and port not in allowed_ports:
+        raise UnsafeSourceUrl(f"自定义来源端口 {port} 不在允许列表")
+    try:
+        literal_ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        literal_ip = None
+    if literal_ip is not None and not literal_ip.is_global and not allow_private_networks:
+        raise UnsafeSourceUrl("禁止访问私网、环回、链路本地或保留地址")
+    return hostname, port
+
+
+async def ensure_safe_source_url(
+    url: str,
+    *,
+    allowed_ports: set[int] | None = None,
+    allow_private_networks: bool = False,
+) -> None:
+    hostname, port = validate_url_syntax(
+        url,
+        allowed_ports=allowed_ports,
+        allow_private_networks=allow_private_networks,
+    )
+    try:
+        ipaddress.ip_address(hostname)
+        return
+    except ValueError:
+        pass
+    loop = asyncio.get_running_loop()
+    try:
+        infos = await loop.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise UnsafeSourceUrl(f"无法解析自定义来源域名：{hostname}") from exc
+    addresses = {info[4][0].split("%", 1)[0] for info in infos}
+    if not addresses:
+        raise UnsafeSourceUrl(f"自定义来源域名没有可用地址：{hostname}")
+    if not allow_private_networks:
+        blocked = sorted(address for address in addresses if _is_blocked_ip(address))
+        if blocked:
+            raise UnsafeSourceUrl(f"自定义来源解析到非公网地址：{', '.join(blocked[:3])}")
+
+
+async def safe_get(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    allowed_ports: set[int] | None = None,
+    allow_private_networks: bool = False,
+    max_redirects: int = 5,
+    **kwargs,
+) -> httpx.Response:
+    current = url
+    for redirect_count in range(max_redirects + 1):
+        await ensure_safe_source_url(
+            current,
+            allowed_ports=allowed_ports,
+            allow_private_networks=allow_private_networks,
+        )
+        response = await client.get(current, follow_redirects=False, **kwargs)
+        if response.status_code not in {301, 302, 303, 307, 308}:
+            return response
+        location = response.headers.get("location")
+        if not location:
+            return response
+        if redirect_count >= max_redirects:
+            await response.aclose()
+            raise UnsafeSourceUrl("自定义来源重定向次数过多")
+        current = urljoin(str(response.url), location)
+        await response.aclose()
+    raise UnsafeSourceUrl("自定义来源重定向失败")

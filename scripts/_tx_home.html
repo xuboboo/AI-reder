@@ -1,0 +1,1889 @@
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="renderer" content="webkit" />
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge" />
+  <title>腾讯软件中心-海量软件高速免费下载</title>
+  <meta name="baidu-site-verification" content="jYeTDF4VnI" />
+  <meta name="keywords" content="下载,免费软件,软件下载,免费下载,腾讯软件中心,腾讯电脑管家,手机软件中心,电脑管家,电脑软件中心,最新官方软件下载,安全下载,办公必备软件,装机必备软件,AI专区,AI软件,AI工具,热门游戏,腾讯软件,软件大全" />
+  <meta name="description" content="腾讯软件中心提拱10000+款免费软件下载，全部软件都已经过安全杀毒检测。手机、电脑客户端版应用软件大全，官方正版免费的软件下载中心。" />
+  <script src="/js/vue.min.js"></script>
+  
+<style type="text/css">
+  [v-cloak]{
+    display: none;
+  } 
+  .ellipsis {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .main-contain {
+    margin-top: 20px !important;
+    width: 1200px;
+    margin: 0 auto;
+  }
+
+  /* 精选软件 */
+  .feature-box {
+    width: 1200px;
+    padding: 30px;
+    box-sizing: border-box;
+    background-color: #FFFFFF;
+  }
+
+  .soft-header-title {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    height: 28px;
+    margin-bottom: 20px;
+  }
+
+  .soft-header-title .title {
+    color: #000;
+    font-family: "PingFang SC";
+    font-size: 20px;
+    font-style: normal;
+    font-weight: 600;
+    line-height: normal;
+  }
+
+  .soft-header-title .feature-box-button {
+    color: #1232DA;
+    font-family: Inter;
+    font-size: 14px;
+    font-style: normal;
+    font-weight: 500;
+    line-height: 120%;
+    cursor: pointer;
+    /* 16.8px */
+  }
+
+  .feature-box .soft-box {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+
+  .feature-box .soft-item {
+    display: flex;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    /* flex: 1 1 0; */
+    padding: 12px 20px;
+    align-items: center;
+    justify-content: flex-start;
+    border-radius: 8px;
+    border: 1px solid rgba(0, 0, 0, 0.06);
+    background: #FFF;
+    width: 276px;
+    height: 90px;
+    margin-right: 12px;
+    box-sizing: border-box;
+    margin-top: 20px;
+
+  }
+
+  .feature-box .soft-item:nth-child(4n) {
+    margin-right: 0px;
+  }
+
+  .feature-box .soft-item .soft-img {
+    width: 60px;
+    height: 60px;
+    margin-right: 12px;
+  }
+
+  .feature-box .soft-item .soft-name {
+    display: flex;
+    align-items: center;
+    margin-bottom: 5px;
+    height: 20px;
+    margin-right: 5px;
+  }
+
+  .feature-box .soft-item .tag {
+    display: flex;
+    padding: 1px 4px;
+    justify-content: center;
+    align-items: center;
+    gap: 2px;
+    color: #00AB59;
+    font-family: "PingFang SC";
+    font-size: 10px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: normal;
+    border-radius: 2px;
+    background: rgba(0, 179, 93, 0.10);
+    margin-right: 3px;
+  }
+
+  .feature-box .soft-item .tag img {
+    width: 8px;
+    height: 8px;
+    margin-right: 2px;
+  }
+
+  .feature-box .soft-item .title {
+    color: #181818;
+    font-family: "PingFang SC";
+    font-size: 15px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 20px;
+    max-width: 100px;
+
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-right: 5px;
+    /* 133.333% */
+  }
+
+  .feature-box .soft-item .soft-desc {
+    color: #999;
+    font-family: "PingFang SC";
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: normal;
+    width: 164px;
+  }
+
+  .feature-box .down-button {
+    display: none;
+    position: absolute;
+    right: 12px;
+    top: 30px;
+    color: #FFF;
+    border-radius: 2px;
+    background: #2049EE;
+    text-align: center;
+    font-family: "Microsoft YaHei";
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 22px;
+    width: 53px;
+    height: 22px;
+    /* 142.857% */
+  }
+
+  .down-button:hover {
+    cursor: pointer;
+  }
+
+  /* 必备软件 */
+  .main-soft {
+    display: flex;
+    margin-top: 20px;
+  }
+
+  .main-soft .soft-type {
+    box-sizing: border-box;
+    width: 392px;
+    height: 537px;
+    border-radius: 8px;
+    border: 1.164px solid rgba(255, 154, 68, 0.30);
+    margin-right: 12px;
+  }
+  .main-soft .soft-type:nth-child(2) {
+    box-sizing: border-box;
+    width: 392px;
+    height: 537px;
+    border-radius: 8px;
+    border: 1.164px solid rgba(37, 121, 255, 0.30);
+    margin-right: 12px;
+  }
+  .main-soft .soft-type:nth-child(3) {
+    box-sizing: border-box;
+    width: 392px;
+    height: 537px;
+    border-radius: 8px;
+    border: 1.164px solid rgba(0, 179, 93, 0.30);
+    margin-right: 12px;
+  }
+  .main-soft .work-bg {
+    background: linear-gradient(205deg, rgba(250, 144, 20, 0.10) 0%, rgba(255, 255, 255, 0.30) 48.44%, rgba(255, 255, 255, 0.30) 100%), linear-gradient(180deg, #FFF 0%, #FFF 100%);
+  } 
+  .main-soft .video-bg {
+    background: linear-gradient(205deg, rgba(152, 198, 255, 0.30) 0%, rgba(255, 255, 255, 0.30) 48.44%, rgba(255, 255, 255, 0.30) 100%), linear-gradient(180deg, #FFF 0%, #FFF 100%);
+  }
+  .main-soft .game-bg {
+    background: linear-gradient(205deg, rgba(161, 255, 188, 0.30) 0%, rgba(255, 255, 255, 0.30) 48.44%, rgba(255, 255, 255, 0.30) 100%), linear-gradient(180deg, #FFF 0%, #FFF 100%);
+  }
+  .main-soft .soft-type:nth-child(3n) {
+    margin-right: 0px;
+  }
+
+  .main-soft .soft-type .st-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 20px 20px 0px 20px;
+    margin-bottom: 12px;
+  }
+
+  .main-soft .st-head .work-title {
+    display: flex;
+    align-items: center;
+    justify-self: center;
+    line-height: 20px;
+    height: 20px;
+  }
+
+  .main-soft .st-head .video-title {
+    display: flex;
+    align-items: center;
+    justify-self: center;
+    line-height: 20px;
+    height: 20px;
+    background: linear-gradient(180deg, #1FA1FF 0%, #005BE4 100%);
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .main-soft .st-head .game-title {
+    display: flex;
+    align-items: center;
+    justify-self: center;
+    line-height: 20px;
+    height: 20px;
+    background: linear-gradient(185deg, #05C86A 4.49%, #06A95B 105.69%);
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .main-soft .st-head .title span {
+    color: #FA9014;
+    font-family: "Microsoft YaHei UI";
+    font-size: 20px;
+    font-style: normal;
+    font-weight: 700;
+  }
+  .main-soft .st-head .tag {
+    display: inline-flex;
+    height: 18.116px;
+    padding: 2px 4px;
+    justify-content: center;
+    align-items: center;
+    flex-shrink: 0;
+    border-radius: 2px;
+    font-family: "Microsoft YaHei";
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 120%; /* 14.4px */
+  }
+  .main-soft .st-head .work-tag {
+    color: #FA9014;
+    background: rgba(255, 134, 23, 0.10);
+  }
+
+  .main-soft .st-head .video-tag {
+    color: #1271FF;
+    background: rgba(18, 113, 255, 0.10);
+  } 
+
+  .main-soft .st-head .game-tag {
+    color: #00BE63;
+    background: rgba(0, 190, 99, 0.10);
+  }
+
+  .main-soft .st-soft {
+    height: 416px;
+    width: 100%;
+    margin-bottom: 10px;
+  }
+
+  .main-soft .st-soft .soft-item {
+    width: 100%;
+    box-sizing: border-box;
+    position: relative;
+    display: flex;
+    padding: 10px 30px;
+    align-items: center;
+    justify-content: flex-start;
+    height: 80px;
+  }
+
+  .main-soft .st-soft .soft-item .soft-img {
+    width: 60px;
+    height: 60px;
+    margin-right: 8px;
+  }
+
+  .main-soft .st-soft .soft-item .soft-name {
+    display: flex;
+    align-items: center;
+    margin-bottom: 5px;
+    height: 18px;
+    margin-right: 5px;
+  }
+
+  .main-soft .st-soft .soft-item .title {
+    color: #181818;
+    font-family: "Microsoft YaHei UI";
+    font-size: 15px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 18px;
+    /* 120% */
+  }
+
+  .st-soft .soft-item .soft-desc {
+    color: #999;
+    font-family: "Microsoft YaHei UI";
+    font-size: 13px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 12px;
+    width: 264px;
+  }
+
+  .main-soft .st-soft .soft-item .down-button {
+    display: none;
+    position: absolute;
+    right: 30px;
+    top: 26px;
+    color: #FFF;
+    border-radius: 2px;
+    background: #2049EE;
+    color: #FFF;
+    text-align: center;
+    font-family: "Microsoft YaHei";
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 400;
+    width: 67px;
+    height: 22px;
+    line-height: 22px;
+    cursor: pointer;
+  }
+
+  .main-soft .st-page {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .main-soft .st-page .page {
+    width: 62.4px;
+    height: 31px;
+    flex-shrink: 0;
+    border-radius: 24px;
+    border: 1.164px solid rgba(0, 0, 0, 0.20);
+    color: rgba(0, 0, 0, 0.30);
+    text-align: center;
+    font-family: Inter;
+    font-size: 15px;
+    font-style: normal;
+    font-weight: 500;
+    line-height: 150%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin: 0 8px;
+    /* 22.5px */
+  }
+
+  .main-soft .st-page .after-page-num {
+    color: #000;
+  }
+
+  .main-soft .after-page,
+  .main-soft .pre-page {
+    width: 26px;
+    height: 26px;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+</style>
+<!-- 分类软件 -->
+<style type="text/css">
+  /* 热门分类 */
+  .class-soft .active-class {
+    color: #1D42D6 !important;
+  }
+
+  .class-soft .more-soft {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 30px;
+    background-color: #fff;
+    margin-top: 15px;
+  }
+
+  .class-soft .more-button {
+    cursor: pointer;
+    box-sizing: border-box;
+    width: 100px;
+    padding: 5px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 30px;
+    border-radius: 30px;
+    background: rgba(0, 0, 0, 0.05);
+  }
+
+  .class-soft .cs-soft {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  /* 提取 padding  height */
+  .class-soft .cs-soft .soft-item {
+    /* width: 100%; */
+    box-sizing: border-box;
+    position: relative;
+    display: flex;
+    padding: 16px 20px;
+    align-items: center;
+    justify-content: flex-start;
+    height: 100px;
+    border-radius: 8px;
+    border: 1px solid rgba(0, 0, 0, 0.06);
+    background: #FFF;
+    margin-right: 10px;
+    margin-top: 16px;
+  }
+
+  .class-soft .cs-soft .soft-item:hover,
+  .feature-box .soft-item:hover,
+  .main-soft .soft-item:hover {
+    background-color: #EAF4FF;
+  }
+
+  .class-soft .cs-soft .soft-item:nth-child(5n) {
+    margin-right: 0px;
+  }
+
+  /* 提取margin-right 12px */
+  .class-soft .cs-soft .soft-item .soft-img {
+    width: 60px;
+    height: 60px;
+    margin-right: 12px;
+  }
+
+  /* 提取 height */
+  .class-soft .cs-soft .soft-item .soft-name {
+    display: flex;
+    align-items: center;
+    margin-bottom: 10px;
+    height: 20px;
+  }
+
+  /* 提取 line-height */
+  .class-soft .cs-soft .soft-item .title {
+    color: #181818;
+    font-family: "Microsoft YaHei UI";
+    font-size: 15px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 20px;
+    width: 106px;
+    /* 120% */
+  }
+
+  /* 提取font-size  width*/
+  .cs-soft .soft-item .soft-desc {
+    color: #999;
+    font-family: "Microsoft YaHei UI";
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 400;
+    height: 17px;
+    width: 106px;
+  }
+
+  .class-soft .cs-soft .soft-item .down-button {
+    display: none;
+    position: absolute;
+    box-sizing: border-box;
+    left: 92px;
+    bottom: 20px;
+    color: #FFF;
+    border-radius: 2px;
+    background: #2049EE;
+    color: #FFF;
+    text-align: center;
+    font-family: "Microsoft YaHei";
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 400;
+    width: 70px;
+    height: 22px;
+    line-height: 22px;
+    cursor: pointer;
+  }
+</style>
+<!-- 热门合集 -->
+<style type="text/css">
+  .hot-soft {
+    padding: 30px;
+    background-color: #fff;
+    border-radius: 8px;
+    margin-top: 20px;
+  }
+
+  .hot-list {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+  .hot-list .hot-topic-img {
+    cursor: pointer;
+  }
+  .class-soft {
+    padding: 30px;
+    background-color: #fff;
+  }
+
+  .class-soft .class-list {
+    padding: 10px 0px;
+    display: flex;
+    align-items: flex-start;
+    align-self: stretch;
+  }
+
+  .class-soft .class-list .class-item {
+    display: flex;
+    margin-right: 20px;
+    color: #17171A;
+    font-family: "PingFang SC";
+    font-size: 15px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 18px;
+    cursor: pointer;
+    /* 120% */
+  }
+
+  .class-soft .class-list .class-item:last-child {
+    margin-right: 0px;
+  }
+
+  .class-soft .class-list .class-item:hover {
+    color: #1D42D6;
+  }
+  .mini-app-dialog-mask {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 100vw;
+    height: 100vh;
+    background: rgba(0, 0, 0, 0.5);
+    z-index: 99999;
+  }
+  .mini-app-dialog {
+    position: fixed;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    height: 500px;
+    width: 760px;
+    flex-shrink: 0;
+    border-radius: 5px;
+    background: linear-gradient(180deg, rgba(191, 234, 255, 0.80) 0%, rgba(211, 240, 254, 0.00) 100%), #EDF5FF;
+    padding: 50px 50px 70px 50px;
+    margin: auto;
+    box-sizing: border-box;
+  }
+  .mini-app-dialog .mini-app-close {
+    position: absolute;
+    right: 10px;
+    top: 10px;
+    cursor: pointer;
+  }
+  .mini-app-dialog .mini-app-dialog-content .title{
+    color:  #17171A;
+    text-align: center;
+    font-family: "PingFang SC";
+    font-size: 28px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: normal;
+    margin-bottom: 56px;
+  }
+  .mini-app-dialog .mini-app-dialog-content .mini-app-inner-content {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .mini-app-dialog-content .mini-app-inner-content .step {
+    box-sizing: border-box;
+    display: flex;
+    width: 140px;
+    padding: 21px 6px 14px 5px;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 15px;
+    border-radius: 5px;
+    border: 1px solid #FFF;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.438) 100%);
+;
+;
+  }
+  .mini-app-dialog-content .mini-app-inner-content .step .step-img {
+    width: 80px;
+    height: 80px;
+  }
+  .mini-app-dialog-content .mini-app-inner-content .step .step-desc {
+    color: #000;
+    text-align: center;
+    font-family: "PingFang SC";
+    font-size: 16px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 150%;
+  }
+  .mini-app-dialog-content .mini-down {
+    display: flex;
+    margin: 0 auto;
+    margin-top: 55px;
+    align-items: center;
+    justify-content: center;
+    width: 160px;
+    height: 48px;
+    flex-shrink: 0;
+    border-radius: 2px;
+    border: 1px solid rgba(0, 0, 0, 0.10);
+    background: #2049EE;
+    color:  #FFF;
+    text-align: center;
+    font-family: "PingFang SC";
+    font-size: 16px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 20px; /* 125% */
+    cursor: pointer;
+  }
+</style>
+
+  
+  
+<!--<div pub="suc"></div>-->
+<link rel="dns-prefetch" href="//pc1.gtimg.com" />
+<link rel="dns-prefetch" href="//pc2.gtimg.com" />
+<link rel="dns-prefetch" href="//pc3.gtimg.com" />
+<link rel="dns-prefetch" href="//pc4.gtimg.com" />
+<link rel="icon" href="//pc1.gtimg.com/finance/softweb/fav/favicon_32x32.ico" type="image/x-icon" />
+<link rel="shortcut icon" href="//pc1.gtimg.com/finance/softweb/fav/favicon_32x32.ico" type="image/x-icon" />
+<meta name="baidu-site-verification" content="xyQY6UMyLZ" />
+<meta name="sogou_site_verification" content="2xq3xkmmpm"/>
+<link rel="stylesheet" type="text/css" href="//pc1.gtimg.com/finance/softweb/dist/css/style-69b496d3c9.css" />
+<script type="text/javascript">
+function imgError(that) {
+    that.onerror=null;
+    that.src='//pc3.gtimg.com/softmgr/logo/v3_default.png';
+    return true;
+}
+window.hideList = [6702,6726,12336,13443,18307,18553,18627,18628,21939,22027,22645,23182,90008,91283,91528,91530,91576,91625,92044,92048,92049,92051,92133,92205,92206,92207,92208,92245,92394,92427,92552,92553,92695,92780,92971,92980,93077,150803,160808,161224,161350,161707,161973,162104,162445,162471,162613,162758,162803,162859,162943,162961,162963,163678,164080,164195,164469,164891,181155,360491,360494,18045,161667,162375,180384,150336,181019,22115,180952,150177,150698,10223,6703,181013];
+
+window.channelPkg = {};
+
+
+</script>
+
+<script>
+var _hmt = _hmt || [];
+(function() {
+  var hm = document.createElement("script");
+  hm.src = "//hm.baidu.com/hm.js?c4ea5c1d6d843b14dd8ec8dfb736c36d";
+  var s = document.getElementsByTagName("script")[0];
+  s.parentNode.insertBefore(hm, s);
+})();
+</script>
+
+  
+  
+<style type="text/css">
+  [v-cloak] {
+    display: none;
+  }
+
+  .container_12_new_header {
+    -ms-flex-pack: center;
+    justify-content: center;
+    margin-left: 0;
+    margin-right: 0;
+    width: auto;
+    min-width: 1275px;
+  }
+
+  .container_12_new_header,
+  .container_12_new_header .grid_12_new {
+    -ms-flex-align: center;
+    align-items: center;
+    display: -ms-flexbox;
+    display: flex
+  }
+
+  .container_12_new_header .grid_12_new {
+    -ms-flex-pack: distribute;
+    background: #fff;
+    height: 88px;
+    justify-content: space-around
+  }
+
+  .header-new {
+    background: #fff;
+    position: fixed;
+    top: 0px;
+    left: 0px;
+    z-index: 9999;
+    width: 100%;
+  }
+
+  .logo {
+    background: #fff url(https://pc.qq.com/softmgr_detail/img/logo_new.svg) no-repeat 50%;
+    cursor: pointer;
+    height: 40px;
+    margin-right: 76px;
+    width: 168px
+  }
+
+  .nav-new,
+  .nav-wrap-new {
+    -ms-flex-pack: justify;
+    -ms-flex-align: center;
+    align-items: center;
+    display: -ms-flexbox;
+    display: flex;
+    justify-content: space-between;
+    position: relative;
+  }
+
+  .nav-link-new {
+    box-sizing: border-box;
+    height: 88px;
+    line-height: 88px;
+    margin-right: 76px;
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .nav-link-new .nav-a-new {
+    display: flex;
+    color: #181818;
+    font-family: Microsoft YaHei;
+    font-size: 20px;
+    font-style: normal;
+    font-weight: 400;
+    height: 40px;
+    align-items: center;
+    position: relative;
+  }
+
+  .nav-link-new .nav-a-new:hover {
+    color: #2049ee
+  }
+
+  .nav-link-new .multi {
+    -ms-flex-align: center;
+    align-items: center;
+    display: -ms-flexbox;
+    display: flex
+  }
+
+  .nav-link-new .multi img {
+    margin-left: 8px
+  }
+
+  .nav-link-new .inline {
+    background: #2049ee;
+    bottom: 0;
+    display: none;
+    height: 3px;
+    left: 0;
+    position: absolute;
+    right: 0
+  }
+
+  .nav-cat-wrapper-new {
+    display: none;
+    left: -191px;
+    overflow: hidden;
+    padding-top: 11px;
+    position: absolute;
+    top: 88px;
+    z-index: 10;
+    z-index: 9999
+  }
+
+  .nav-cat-list-new,
+  .nav-cat-wrapper-new {
+    box-shadow: 0 7px 12px 0 rgba(34, 176, 182, .1)
+  }
+
+  .nav-cat-list-new {
+    -ms-flex-align: center;
+    -ms-flex-pack: start;
+    align-items: center;
+    background: #fff;
+    border: 1px solid #f6faff;
+    border-radius: 8px;
+    display: -ms-flexbox;
+    display: flex;
+    -ms-flex-wrap: wrap;
+    flex-wrap: wrap;
+    height: 208px;
+    justify-content: flex-start;
+    padding: 26px 44px 33px 39px;
+    width: 562px
+  }
+
+  .nav-cat-item-new {
+    display: block;
+    float: left;
+    height: 33px;
+    line-height: 33px;
+    margin-right: 28px;
+    width: 90px
+  }
+
+  .nav-cat-item-new:nth-child(5n) {
+    margin-right: 0
+  }
+
+  .nav-cat-a-new {
+    -ms-flex-align: center;
+    -ms-flex-pack: start;
+    align-items: center;
+    color: #39404c;
+    display: -ms-flexbox;
+    display: flex;
+    justify-content: flex-start
+  }
+
+  .nav-cat-a-new:hover {
+    color: #2049ee
+  }
+
+  .nav-cat-a-new img {
+    height: 22px;
+    margin-right: 5px;
+    width: 22px
+  }
+
+  .nav-link-new.active .inline,
+  .nav-link-new:hover .inline {
+    display: block
+  }
+
+  .nav-link-new:hover .nav-cat-wrapper-new {
+    display: block
+  }
+
+  .search-new {
+    -ms-flex-align: center;
+    align-items: center;
+    display: -ms-flexbox;
+    display: flex;
+    font-size: 12px;
+    height: 88px;
+    position: relative;
+    z-index: 1;
+    z-index: 9998
+  }
+
+  .search_icon {
+    height: 22px;
+    left: 20px;
+    position: absolute;
+    top: 33px;
+    width: 22px
+  }
+
+  .input-search-new {
+    background: linear-gradient(90deg, rgba(32, 73, 238, .08), rgba(17, 151, 254, .08));
+    border: 0;
+    border-radius: 24px;
+    box-sizing: border-box;
+    color: #4d4d4d;
+    font-family: Microsoft YaHei;
+    font-size: 14px;
+    font-style: normal;
+    font-weight: 400;
+    height: 42px;
+    line-height: 22px;
+    padding: 10px 20px 10px 50px;
+    position: relative;
+    width: 340px;
+  }
+
+  .search-suggest-new {
+    background: #fff;
+    border: 1px solid #f6faff;
+    border-radius: 5px;
+    box-shadow: 0 7px 12px 0 rgba(34, 176, 182, .1);
+    display: none;
+    left: 0;
+    position: absolute;
+    right: 0;
+    top: 97px;
+    z-index: 1
+  }
+
+  .search-item {
+    -ms-flex-align: center;
+    -ms-flex-item-align: stretch;
+    align-items: center;
+    align-self: stretch;
+    display: -ms-flexbox;
+    display: flex;
+    gap: 10px
+  }
+
+  .search-item:hover {
+    background: #f6faff;
+    color: #2049ee
+  }
+
+  .search-item-a {
+    color: #8f8f8f;
+    display: block;
+    padding: 10px 20px;
+    width: 100%
+  }
+
+  .search-item-a,
+  .search-item-a:hover {
+    font-family: Microsoft YaHei;
+    font-size: 14px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: normal
+  }
+
+  .search-item-a:hover {
+    color: #2049ee
+  }
+
+  .headnav-down-pcmgr {
+    box-sizing: border-box;
+    width: 150px;
+    height: 40px;
+    margin-left: 16px;
+    border-radius: 5px;
+    flex-shrink: 0;
+    background: #2049EE;
+    color: #FFF;
+    font-family: "Microsoft YaHei";
+    font-size: 16px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+</style>
+
+<style type="text/css">
+  li,
+  ol,
+  ul {
+    list-style: none
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    -ms-text-size-adjust: 100%;
+    background: #fff;
+    color: #000;
+    overflow-y: scroll
+  }
+
+  html * {
+    -webkit-text-size-adjust: none;
+    -webkit-tap-highlight-color: rgba(0, 0, 0, 0);
+    outline: 0
+  }
+
+  body,
+  html {
+    background: #F6FAFF;
+    font: 14px/1.5 Helvetica Neue, Helvetica, Arial, PingFang SC, Hiragino Sans GB, Heiti SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif
+  }
+  body {
+    padding-top: 88px !important;
+  }
+  article,
+  aside,
+  blockquote,
+  body,
+  button,
+  code,
+  dd,
+  details,
+  div,
+  dl,
+  dt,
+  fieldset,
+  figcaption,
+  figure,
+  footer,
+  form,
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
+  header,
+  hgroup,
+  hr,
+  input,
+  legend,
+  li,
+  menu,
+  nav,
+  ol,
+  p,
+  pre,
+  section,
+  td,
+  textarea,
+  th,
+  ul {
+    margin: 0;
+    padding: 0
+  }
+
+  a,
+  a:active,
+  a:hover,
+  ins {
+    text-decoration: none
+  }
+
+  .class-top-box {
+    position: absolute;
+    top: -45px;
+    right: 0px;
+    width: 320px;
+    height: 600px;
+  }
+</style>
+
+  
+  
+<style type="text/css">
+.bottom-link {
+  -ms-flex-direction: column;
+  flex-direction: column;
+  position: relative;
+  width: 100%;
+  margin-top: 20px;
+}
+.bottom-link .link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.bottom-link,
+.bottom-link .ui-sortable {
+  -ms-flex-pack: center;
+  -ms-flex-align: center;
+  align-items: center;
+  display: -ms-flexbox;
+  display: flex;
+  justify-content: center
+}
+
+.bottom-link .ui-sortable {
+  -ms-flex-wrap: wrap;
+  flex-wrap: wrap;
+  width: 1200px
+}
+
+.bottom-link .ui-sortable li {
+  -ms-flex-align: center;
+  -ms-flex-pack: center;
+  align-items: center;
+  display: -ms-flexbox;
+  display: flex;
+  justify-content: center;
+  margin-right: 20px;
+  width: 110px
+}
+
+.bottom-link .ui-sortable li:last-child {
+  margin-right: 0
+}
+
+.bottom-link .ui-sortable li a {
+  color: #9d9d9d;
+  cursor: pointer;
+  line-height: 23px
+}
+
+.bottom-link .footer {
+  -ms-flex-pack: center;
+  -ms-flex-align: center;
+  align-items: center;
+  -ms-flex-direction: column;
+  flex-direction: column;
+  font-size: 12px;
+  justify-content: center;
+  line-height: 1.8em;
+  padding: 15px 0;
+  width: 1200px;
+  margin-bottom:80px;
+}
+
+.bottom-link .footer,
+.bottom-link .footer p {
+  display: -ms-flexbox;
+  display: flex
+}
+
+.bottom-link .footer p a {
+  margin: 0 15px;
+  cursor: pointer;
+}
+
+.bottom-link .footer p,
+.bottom-link .footer p a {
+  color: #b2b2b2;
+
+}
+
+.bottom-link .footer p a:hover {
+  text-decoration: underline
+}
+
+#J_back_to_top_div a {
+  -ms-flex-pack: center;
+  background: #fff;
+  border-radius: 8px;
+  bottom: 285px;
+  box-shadow: 0 7px 12px 0 rgba(34, 176, 182, .05);
+  height: 80px;
+  justify-content: center;
+  position: fixed;
+  right: 100px;
+  width: 80px;
+  z-index: 99;
+}
+
+#J_back_to_top_div a,
+.flex-sc {
+  -ms-flex-align: center;
+  align-items: center;
+  display: -ms-flexbox;
+  display: flex
+}
+</style>
+
+  
+    <style type="text/css">
+      .banmgr-box .finfo .notice {
+        font-size: 14px;
+        margin-top: 24px;
+      }
+
+      .banpaid-box {
+        margin: 0 auto;
+        background: url('//pc2.gtimg.com/softmgr/picture/v3/subject/30d4a1c160a9fdb10748f112fcff3a9a.png') no-repeat center 0;
+        background-color: #fe8f46;
+      }
+
+      .banmgr-box {
+        margin: 0 auto;
+        background: url('/img/index-banner-index.png') no-repeat center 0;
+        background-color: linear-gradient(0deg, rgba(0, 194, 255, 0.14) 0%, rgba(0, 194, 255, 0.14) 100%);
+        background-size: cover;
+      }
+
+      .banmgr-box .banmgr-content {
+        height: 400px;
+        margin-top: 38px;
+        position: relative;
+        width: 1100px;
+      }
+
+      .banmgr-box .banmgr-content .fimg {
+        position: absolute;
+        top: 0px;
+        right: 50px;
+      }
+
+      .banmgr-box .banmgr-content .fimg img {
+        width: 395px;
+        height: 304px;
+      }
+
+      .banmgr-box .banmgr-content .other-img {
+        position: absolute;
+        bottom: 55px;
+        right: -35px;
+        z-index: 9;
+      }
+
+      .banmgr-box .banmgr-content .other-img img {
+        height: 170px;
+        width: 173px;
+      }
+
+      .banmgr-box .finfo {
+        margin-left: 30px;
+        color: #fff;
+        cursor: default;
+        position: absolute;
+        left: 0;
+        top: 0;
+      }
+
+      .banmgr-box .finfo .banner-logo {
+        margin-top: 13px;
+        line-height: 48px;
+        height: 48px;
+      }
+
+      .banmgr-box .finfo .title {
+        line-height: 65px;
+        margin-top: 20px;
+        color: #2049EE;
+        font-family: Microsoft YaHei;
+        font-size: 49px;
+        font-weight: 600;
+        line-height: normal;
+      }
+
+      .banmgr-box .finfo .desc {
+        color: #2049EE;
+        font-family: Microsoft YaHei;
+        font-size: 26px;
+        font-style: normal;
+        font-weight: 400;
+        line-height: 35px;
+        margin-top: 10px;
+      }
+
+      .banmgr-box .finfo .btnbox {
+        margin-top: 50px;
+      }
+
+      .banmgr-box .finfo .btn {
+        display: flex;
+        width: 150px;
+        padding: 12px 32px;
+        justify-content: center;
+        align-items: center;
+        gap: 8px;
+        border-radius: 5px;;
+        background: #2049EE;
+        height: 34px;
+        color: #FFF;
+        font-family: "PingFang SC";
+        font-size: 24px;
+        font-style: normal;
+        font-weight: 400;
+        line-height: normal;
+      }
+
+      .banmgr-box .finfo .btn:hover {
+        background: #4164F1;
+      }
+
+      .banmgr-box .finfo .btn:active {
+        background: #1D42D6;
+      }
+
+      .tbr-bigbox {
+        position: relative;
+        width: 100%;
+        height: 400px;
+      }
+
+      .tbr-bigbox .cslide-box {
+        overflow: hidden;
+        width: 100%;
+        height: 400px;
+        position: absolute;
+        left: 0;
+      }
+
+      .tbr-bigbox,
+      .cslide-box .slide-item {
+        overflow: hidden;
+        width: 100%;
+      }
+
+      .cslide-box .slide-item {
+        width: 100%;
+        height: 400px;
+        float: left;
+      }
+    </style>
+</head>
+
+<body>
+  
+<div class="header-new bottom-shadow">
+  <div class="clearfix container_12_new_header">
+    <div class="grid_12_new ">
+      <a href="/" class="logo"></a>
+      <div class="nav-wrap-new">
+        <ul class="nav-new">
+          <li class="nav-link-new t-sy">
+            <a class="nav-a-new" href="/">
+						<div>首页</div><span class="inline"></span>
+						</a>
+          </li>
+          <li class="nav-link-new t-fl">
+            <a class="nav-a-new multi" href="/category/c0.html">
+            	<div>分类<img src="//pc.qq.com/softmgr_detail/img/Vector-blue.svg" /></div>
+            	<div class="inline"></div>
+            </a>
+            <div class="nav-cat-wrapper-new">
+              <ul class="nav-cat-list-new">
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c0.html" data-catid="0"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-qb.svg" />全部</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c7.html" data-catid="7"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-tp.svg" />图片</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c6.html" data-catid="6"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-yy.svg" />音乐</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c14.html" data-catid="14"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-gswy.svg" />股票网银</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c99.html" data-catid="99"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-txzq.svg" />腾讯专区</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c16.html" data-catid="16"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-yx.svg" />游戏</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c9.html" data-catid="9"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-jyml.svg" />解压刻录</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c8.html" data-catid="8"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-aq.svg" />安全</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c17.html" data-catid="17"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-wl.svg" />网络</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c5.html" data-catid="5"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-sp.svg" />视频</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c3.html" data-catid="3"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-llq.svg" />浏览器</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c11.html" data-catid="11"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-qd.svg" />驱动</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c10.html" data-catid="10"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-xt.svg" />系统</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c15.html" data-catid="15"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-jj.svg" />剪辑</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c1.html" data-catid="1"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-lt.svg" />聊天</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c2.html" data-catid="2"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-srf.svg" />输入法</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c13.html" data-catid="13"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-bc.svg" />编程</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c12.html" data-catid="12"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-bg.svg" />办公</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c18.html" data-catid="18"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-zm.svg" />桌面</a></li>
+                <li class="nav-cat-item-new"><a class="nav-cat-a-new" href="/category/c4.html" data-catid="4"><img
+                      src="//pc.qq.com/softmgr_detail/img/cat-xz.svg" />下载</a></li>
+              </ul>
+            </div>
+          </li>
+          <li class="nav-link-new t-yx">
+            <a class="nav-a-new" href="/game.html">
+            <div>游戏</div>
+            <div class="inline"></div>
+            </a>
+          </li>
+          <li class="nav-link-new t-kfpt">
+            <a class="nav-a-new" href="https://guanjia.qq.com/software-platform/login">开放平台<span class="inline"></span></a>
+          </li>
+        </ul>
+      </div>
+      <form class="search-new" id="J_search_form">
+        <img src="//pc.qq.com/softmgr_detail/img/search.svg" class="search_icon" />
+        <label for="keyword">
+          <input type="text" class="input-search-new" id="J_search_input" name="keyword" placeholder="在这里输入你要找的软件"
+            maxlength="20" size="20" autocomplete="off" />
+        </label>
+        <ul class="search-suggest-new" id="J_search_keywords">
+        </ul>
+      </form>
+      <a class="headnav-down-pcmgr" data-hottag="headnav.down.pcmgr" href="https://pm.myapp.com/invc/xfspeed/qqpcmgr/download/QQPCDownload320063.exe" id="headnav-down-pcmgr">
+            <img src="/img/headnav-down.svg">
+            下载电脑管家
+      </a>
+    </div>
+  </div>
+</div>
+
+  
+    <div class="tbr-bigbox">
+      <div class="cslide-box" id="J-big-banner-box">
+        <div class="banmgr-box slide-item" id="J_banmgrbox">
+          <div class="container_12 banmgr-content clearfix">
+            <div class="fl fimg"><img src="/softmgr_detail/img/index-banner-fimg.png"></div>
+            <div class="fl finfo">
+              <div class="banner-logo"> <img src="/img/index-banner-logo.svg"> </div>
+              <div class="title">海量软件下载 管理无忧</div>
+              <div class="desc">一键下载安装|安全无捆绑|更新无插件|卸载无残留</div>
+              <div class="btnbox">
+                <a class="btn" data-hottag="softweb.topmgr.download" target="_blank"
+                  href="//pm.myapp.com/invc/xfspeed/qqpcmgr/download/QQPCDownload320001.exe">下载电脑管家</a>
+              </div>
+            </div>
+            <div class="other-img">
+              <img src="/img/index-banner-other.svg">
+            </div>
+          </div>
+        </div>
+      </div>
+      <ul class="tbr-bigbox-flag" id="J-big-banner-flag"></ul>
+    </div>
+
+    <div id="app" class="main-contain" v-cloak>
+      <mini-app-dialog ref="miniDialog"></mini-app-dialog>
+      <!-- 精选软件 -->
+      <div class="feature-box">
+        <soft-header title="精选软件" :margin-bottom="0">
+          <div class="feature-box-button" @click="changeFeatureSoft">换一换</div>
+        </soft-header>
+        <div class="soft-box">
+          <template v-for="(item, index) in featureSoftList">
+            <soft-item :soft-info="item" :tag-show="!!item.label" button-text="下载" prefix="index.feature.soft"></soft-item>
+          </template>
+        </div>
+      </div>
+      <!-- 必备软件 -->
+      <div class="main-soft">
+        <template v-for="(topicItem, topicIndex) in mainTopics">
+          <div class="soft-type" :class="topicItem.classObj.topicBackground" :key="topicItem.key+topicItem.id">
+            <div class="st-head">
+              <div class="title" :class="topicItem.classObj.topicTitle"><img :src="'/img/st_type_left_'+topicIndex+'.svg'"><span>{{topicItem.title}}</span><img :src="'/img/st_type_right_'+topicIndex+'.svg'">
+              </div>
+              <div v-if="(topicItem.subtitle||'').trim()" class="tag" :class="topicItem.classObj.topicTag" >{{topicItem.subtitle}}</div>
+            </div>
+            <div class="st-soft">
+              <template v-for="(item, index) in topicItem.currentList">
+                <soft-item :soft-info="item" :button-text="topicIndex===2?'电脑上玩':'一键安装'" :key="topicItem.key+item.softId" :prefix="'index.'+topicItem.key" :desc-width="['180px', '264px']" :mini-dialog="topicIndex===2"></soft-item>
+              </template>
+            </div>
+            <div class="st-page">
+              <img :src="mainPageIcon[topicIndex][0]" alt="" class="pre-page" @click="changeMainTopicPage(-1,topicIndex)">
+              <div class="page"><span class="pre-page-num" >{{topicItem.pageNum}}</span>/<span class="after-page-num" >{{topicItem. totalPage}}</span></div>
+              <img :src="mainPageIcon[topicIndex][1]" alt="" class="after-page" @click="changeMainTopicPage(1,topicIndex)">
+            </div>
+          </div>
+        </template>
+      </div>
+      <!-- 热门合集 -->
+      <div class="hot-soft">
+        <soft-header title="热门合集"></soft-header>
+        <div class="hot-list">
+          <template v-for="hotItem in indexHotTopic">
+            <img :src="hotItem.backgroundImg" @click="goHotPic(hotItem.topicId)" class="hot-topic-img">
+          </template>
+        </div>
+      </div>
+      <!-- 热门分类 -->
+      <div class="class-soft">
+        <soft-header title="热门分类" :marginBottom="16"></soft-header>
+        <div class="class-list">
+          <div class="class-item" :class="{'active-class': 0 === currentClassType}" @click="changeSoftClass(0)">全部</div>
+          <template v-for="(item,index) in catTypeList">
+            <div class="class-item" :key="'class-soft-'+item.ClassID"  :class="{'active-class': item.ClassID===currentClassType}" @click="changeSoftClass(item.ClassID)">{{item.ShortName}}</div>
+          </template>
+        </div>
+        <div class="cs-soft">
+          <template v-for="(item,index) in catSoftList">
+            <soft-item :soft-info="item" :desc-width="['0px','106px']" button-text="立即下载" :key="'index.class.soft.'+item.softId" prefix="index.class.soft"></soft-item>
+          </template>
+        </div>
+        <div class="more-soft" v-if="iShowLoad">
+          <div class="more-button" @click="getClassMore()">{{loadMoreText}}<img src="/img/get-more-icon.svg"></div>
+        </div>
+      </div>
+    </div>
+    
+<div class="bottom-link">
+<div class="link container_12">
+    <ul class="ui-sortable grid_12">
+        <li><a title="腾讯网" href="http://www.qq.com/" target="_blank" rel="nofollow"
+                data-hottag="soft.web.link">腾讯网</a></li>
+        <li><a title="电脑管家"
+                href="https://guanjia.qq.com/?ADTAG=official.pcqq.yqlj"
+                target="_blank" rel="nofollow" data-hottag="soft.web.link">腾讯电脑管家</a></li>
+    </ul>
+</div>
+<div id="footer" class="footer">
+    <p>
+        <a target="_blank" href="http://www.tencent.com/zh-cn/index.shtml" rel="nofollow">腾讯公司</a>|
+        <a target="_blank" href="http://www.tencent.com/zh-cn/le/copyrightstatement.shtml"
+            rel="nofollow">版权所有</a>|
+        <a target="_blank" href="http://guanjia.qq.com/market.html" rel="nofollow">市场合作</a>|
+        <a target="_blank" href="https://support.qq.com/product/415334?mod=forumdisplay&fid=84" rel="nofollow">投诉建议</a>|
+        <a target="_blank" href="http://guanjia.qq.com/about/about.html" rel="nofollow">关于管家</a>|
+        <a target="_blank" href="https://beian.mps.gov.cn/#/" rel="nofollow">深公网安备号：44030002000001号</a>|
+        <a target="_blank" href="https://beian.miit.gov.cn/?from_origin=meeting.tencent.com&from_pathname=%2F&from_fromSource=#/Integrated/index" rel="nofollow">粤B2-20090059-5</a>
+    </p>
+    <p class="copyright">Copyright &#169; 1998 - 2017 Tencent. All Rights Reserved. </p>
+</div>
+</div>
+<div id="J_back_to_top_div">
+<a href="javascript:;" class="scrollup_btn sprite sprite-scrollup" id="J_back_to_top"
+    data-hottag="index.footer.top"><img src="//pc.qq.com/softmgr_detail/img/Vector-totop.svg"
+        alt="" /></a>
+</div>
+
+    
+</body>
+
+<!--<div pub="suc"></div>-->
+<script src="/js/protocolcheck.js"></script>
+<script type="text/javascript" src="//pc1.gtimg.com/softmgr/js/pcmgrhttp-1.19.min.js"></script>
+<script type="text/javascript" src="//pc1.gtimg.com/finance/softweb/dist/js/lib-23be167eca.js"></script>
+<script type="text/javascript">
+    var ownStyle = location.protocol + '//pc1.gtimg.com/finance/softweb/dist/css/comment-faf6f6f668.css';
+    seajs.config({
+        base : "//pc1.gtimg.com/finance/softweb/dist/js/",
+        alias: {
+            "mod.common"    : "common-4e04012e8b.js",
+            "mod.category"  : "category-20240507.js",
+            "mod.search"    : "search-9879a4e0ee.js",
+        }
+    });
+</script>
+
+<script>
+var _hmt = _hmt || [];
+(function() {
+  var hm = document.createElement("script");
+  hm.src = "https://hm.baidu.com/hm.js?0e50f682b61a664e36298f4c2ef0886d";
+  var s = document.getElementsByTagName("script")[0]; 
+  s.parentNode.insertBefore(hm, s);
+})();
+</script>
+<script src="https://tam.cdn-go.cn/aegis-sdk/latest/aegis.min.js"></script>
+<script>
+    if (typeof Aegis === 'function') {
+      var aegis = new Aegis({
+        id: /^test.pc.qq.com/.test(window.location.host) ? 'Jj02gsl4Pe7emY3XD2' : 'p0EkvukeQpEzX68orD', // 上报 id
+        reportApiSpeed: true, // 接口测速
+        reportAssetSpeed: true, // 静态资源测速
+        spa: false, // spa 应用页面跳转的时候开启 pv 计算
+      });
+    }
+</script>
+<script src="/softmgr_detail/js/adtagIE.js"></script>
+
+
+<!-- 内容标题组件 -->
+  <script type="text/x-template" id="soft-header">
+  <div class="soft-header-title" :style={marginBottom}>
+    <div class="title">{{title}}</div>
+    <slot></slot>
+  </div>
+</script>
+  <!-- 软件item组件 -->
+  <script type="text/x-template" id="soft-item">
+    <div class="soft-item" @mouseover="changeItemStatus(true)" @mouseout="changeItemStatus(false)" @click="go2Detail(softInfo.detailUrl)">
+      <img class="soft-img" :src="softInfo.logoUrl">
+        <div class="soft-info">
+          <div class="soft-name">
+            <div class="title ellipsis" :style='{maxWidth: getCss.titleWidth}' :title="softInfo.softName" >{{softInfo.softName}}</div>
+            <div class="tag" v-show="!hoverStatus && softInfo.is64bit">{{64}}</div>
+            <div class="tag" v-show="tagShow && !hoverStatus"><img src="/img/index-feature-tag.svg" />{{softInfo.label}}</div>
+          </div>
+          <div class="soft-desc ellipsis" :style="{width: getCss.descWidth}">{{softInfo.feature}}</div>
+        </div>
+        <div class="down-button" :data-hottag="prefix+'.down.'+softInfo.softId" :data-id="softInfo.softId" @click.stop.prevent="openDialog($event)"  :style="{display: getCss.display}">{{ buttonText }}</div>
+    </div>
+</script>
+<script type="text/x-template" id="mini-app-dialog">
+  <div class="mini-app-dialog-mask" v-show="dialogVisible"> 
+    <div class="mini-app-dialog">
+      <img class="mini-app-close" src="/img/dialog-close.svg" @click="changeVisible">
+      <div class="mini-app-dialog-content">
+        <slot>
+          <div class="title">无需下载，电脑端畅玩微信小游戏</div>
+          <div class="mini-app-inner-content">
+            <div class="step"> 
+              <img class="step-img" src="/img/dialog-pcmgr.svg">
+              <span class="step-desc">01.下载电脑管家并打开软件市场 </span>
+            </div>
+            <img class="step-arrow" src="/img/dialog-arrow.svg">
+            <div class="step"> 
+              <img class="step-img"  src="/img/dialog-account.svg">
+              <span class="step-desc">02.微信登录电管账号</span>
+            </div>
+            <img class="step-arrow" src="/img/dialog-arrow.svg">
+            <div class="step"> 
+              <img class="step-img"  src="/img/dialog-game.svg">
+              <span class="step-desc">03.授权电管运行小游戏</span>
+            </div>
+          </div>
+          <div class="mini-down" @click="miniDownPcmgr()"> 立即体验 </div>
+        </slot>
+      </div>
+    </div>
+  </div>
+</script>
+<script src="https://luban.m.qq.com/api/public/software-manager/adtag?t=20260805183022" type="text/javascript"></script>
+  <script type="text/javascript">
+    const getVueHtmlData = function (str) {
+      return JSON.parse(decodeURIComponent(str))
+    }
+    Vue.component('mini-app-dialog',{
+      template: '#mini-app-dialog',
+      props: {},
+      data: function(){
+        return {
+          dialogVisible:false,
+          softId: null,
+          appid: null,
+          apptype: null
+        }
+      },
+      methods: {
+        setSoftId:function({dataID,appid,apptype}){
+          this.softId = dataID
+          this.appid = appid
+          this.apptype = apptype
+        },
+        changeVisible:function() {
+          this.dialogVisible = false
+        },
+        miniDownPcmgr:function(){
+          window.dataReportEvent({ 'click': 'J_qq_download', 'hottag':'index.mini-dialog.'+ this.softId  + (window.adtag ? '.' + window.adtag : '') })
+          const href = 'https://pm.myapp.com/invc/xfspeed/qqpcmgr/download/QQPCDownload320062.exe'
+          window.blobDownloadFile(href, 'qqpcdownload_softid_'+this.softId+'_appid_'+this.appid+'_apptype_'+this.apptype+'_@.exe');
+        }
+      }
+    })
+    Vue.component('soft-header', {
+      template: '#soft-header',
+      props: {
+        title: {
+          type: String,
+          default: ''
+        },
+        marginBottom: {
+          type: Number,
+          default: 20
+        }
+      }
+    })
+    Vue.component('soft-item', {
+      template: '#soft-item',
+      data: function(){
+        return {
+          hoverStatus: false
+        }
+      },
+      computed: {
+        getCss: function() {
+          return {
+            titleWidth: this.hoverStatus ? (this.descWidth[0]==='0px' ? this.descWidth[1] : this.descWidth[0]) : (this.tagShow ? this.descWidth[0] : this.descWidth[1]) ,
+            descWidth: this.hoverStatus ? this.descWidth[0] : this.descWidth[1],
+            display: this.hoverStatus ? 'block' : 'none'
+          }
+        }
+      },
+      props: {
+        softInfo: {
+          type: Object,
+          default: function () {
+            return {}
+          },
+        },
+        descWidth: {
+          type: Array,
+          default: function() {
+            return ['92px', '164px']
+          }
+        },
+        buttonText: {
+          type: String,
+          default: '安装'
+        },
+        tagShow: {
+          type: Boolean,
+          default: false
+        },
+        prefix: {
+          type: String,
+          default: ''
+        },
+        miniDialog: {
+          type: Boolean,
+          default: false
+        }
+      },
+      methods: {
+        changeItemStatus(flag) {
+          this.hoverStatus = flag
+        },
+        go2Detail(url) {
+          window.location.href = url
+        },
+        openDialog(event) {
+          const $this = $(event.target)
+          const { softId:dataID } = this.softInfo
+          var dataHottag = $this.attr('data-hottag') || ''
+          window.dataReportEvent({ 'click': 'J_qq_download', 'hottag': dataHottag + (window.adtag ? '.' + window.adtag : '') })
+          if(this.miniDialog && this.$root.$refs['miniDialog']) {
+            const _this = this.$root.$refs['miniDialog']
+            _initAdtagJs.getAppid({dataID}, ({appid,apptype}) => {
+              var appHref = '/parent=user3002 /action=launch_applet /softdetailid='+dataID+' /appid='+appid+' /apptype='+apptype+' '
+              const pcmgrDownHref = 'qmsoft://' + window.btoa(unescape(encodeURIComponent(appHref)))
+              _initAdtagJs.doProtocolCheck(pcmgrDownHref, () => {
+                _this.dialogVisible = true
+                _this.setSoftId({dataID,appid,apptype})
+              },
+              () => {
+                window.location.href = pcmgrDownHref
+                _this.dialogVisible = true
+                _this.setSoftId({dataID,appid,apptype})
+              })
+            })
+            return
+          }
+          var href = $this.attr('href') || ''
+          return _initAdtagJs.openDownDialog({ dataID, dataHottag, href })
+        }
+      }
+    })
+    const { catTypeList,catSoft = {}, main_game_topic, main_video_topic, main_work_topic, feature_topic, indexHotTopic} = {"catTypeList":[{"ClassID":16,"ClassName":"游戏休闲","ShortName":"游戏","CssClass":"game","SeoTitle":"【游戏软件下载】2026年最新游戏软件大全 - 腾讯软件中心官网","SeoKeywords":"游戏软件下载、2026年、游戏软件大全、游戏软件排行榜、游戏软件哪个好、游戏软件推荐、游戏软件免费下载","SeoDescription":"腾讯游戏软件下载中心推荐2026年最新游戏软件高速免费下载，提供多维度游戏软件排行榜和游戏哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":5,"ClassName":"视频播放","ShortName":"视频","CssClass":"video","SeoTitle":"【视频软件下载】2026年最新视频软件大全 - 腾讯软件中心官网","SeoKeywords":"视频软件下载、2026年、视频软件大全、视频软件排行榜、视频软件哪个好、视频软件推荐、视频软件免费下载","SeoDescription":"腾讯视频软件下载中心推荐2026年最新视频软件高速免费下载，提供多维度视频软件排行榜和视频哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":3,"ClassName":"浏览器","ShortName":"浏览器","CssClass":"browser","SeoTitle":"【浏览器软件下载】2026年最新浏览器软件大全 - 腾讯软件中心官网","SeoKeywords":"浏览器软件下载、2026年、浏览器软件大全、浏览器软件排行榜、浏览器软件哪个好、浏览器软件推荐、浏览器软件免费下载","SeoDescription":"腾讯浏览器软件下载中心推荐2026年最新浏览器软件高速免费下载，提供多维度浏览器软件排行榜和浏览器哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":1,"ClassName":"联络沟通","ShortName":"聊天","CssClass":"chat","SeoTitle":"【聊天软件下载】2026年最新聊天软件大全 - 腾讯软件中心官网","SeoKeywords":"聊天软件下载、2026年、聊天软件大全、聊天软件排行榜、聊天软件哪个好、聊天软件推荐、聊天软件免费下载","SeoDescription":"腾讯聊天软件下载中心推荐2026年最新聊天软件高速免费下载，提供多维度聊天软件排行榜和聊天哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":2,"ClassName":"输入法","ShortName":"输入法","CssClass":"input","SeoTitle":"【输入法软件下载】2026年最新输入法软件大全 - 腾讯软件中心官网","SeoKeywords":"输入法软件下载、2026年、输入法软件大全、输入法软件排行榜、输入法软件哪个好、输入法软件推荐、输入法软件免费下载","SeoDescription":"腾讯输入法软件下载中心推荐2026年最新输入法软件高速免费下载，提供多维度输入法软件排行榜和输入法哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":4,"ClassName":"网络下载","ShortName":"下载","CssClass":"download","SeoTitle":"【下载软件下载】2026年最新下载软件大全 - 腾讯软件中心官网","SeoKeywords":"下载软件下载、2026年、下载软件大全、下载软件排行榜、下载软件哪个好、下载软件推荐、下载软件免费下载","SeoDescription":"腾讯下载软件下载中心推荐2026年最新下载软件高速免费下载，提供多维度下载软件排行榜和下载哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":6,"ClassName":"音频播放","ShortName":"音乐","CssClass":"music","SeoTitle":"【音乐软件下载】2026年最新音乐软件大全 - 腾讯软件中心官网","SeoKeywords":"音乐软件下载、2026年、音乐软件大全、音乐软件排行榜、音乐软件哪个好、音乐软件推荐、音乐软件免费下载","SeoDescription":"腾讯音乐软件下载中心推荐2026年最新音乐软件高速免费下载，提供多维度音乐软件排行榜和音乐哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":7,"ClassName":"图片工具","ShortName":"图片","CssClass":"image","SeoTitle":"【图片软件下载】2026年最新图片软件大全 - 腾讯软件中心官网","SeoKeywords":"图片软件下载、2026年、图片软件大全、图片软件排行榜、图片软件哪个好、图片软件推荐、图片软件免费下载","SeoDescription":"腾讯图片软件下载中心推荐2026年最新图片软件高速免费下载，提供多维度图片软件排行榜和图片哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":8,"ClassName":"安全防护","ShortName":"安全","CssClass":"safe","SeoTitle":"【安全软件下载】2026年最新安全软件大全 - 腾讯软件中心官网","SeoKeywords":"安全软件下载、2026年、安全软件大全、安全软件排行榜、安全软件哪个好、安全软件推荐、安全软件免费下载","SeoDescription":"腾讯安全软件下载中心推荐2026年最新安全软件高速免费下载，提供多维度安全软件排行榜和安全哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":9,"ClassName":"压缩刻录","ShortName":"解压刻录","CssClass":"zip","SeoTitle":"【解压刻录软件下载】2026年最新解压刻录软件大全 - 腾讯软件中心官网","SeoKeywords":"解压刻录软件下载、2026年、解压刻录软件大全、解压刻录软件排行榜、解压刻录软件哪个好、解压刻录软件推荐、解压刻录软件免费下载","SeoDescription":"腾讯解压刻录软件下载中心推荐2026年最新解压刻录软件高速免费下载，提供多维度解压刻录软件排行榜和解压刻录哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":10,"ClassName":"系统工具","ShortName":"系统","CssClass":"system","SeoTitle":"【系统软件下载】2026年最新系统软件大全 - 腾讯软件中心官网","SeoKeywords":"系统软件下载、2026年、系统软件大全、系统软件排行榜、系统软件哪个好、系统软件推荐、系统软件免费下载","SeoDescription":"腾讯系统软件下载中心推荐2026年最新系统软件高速免费下载，提供多维度系统软件排行榜和系统哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":11,"ClassName":"驱动补丁","ShortName":"驱动","CssClass":"driver","SeoTitle":"【驱动软件下载】2026年最新驱动软件大全 - 腾讯软件中心官网","SeoKeywords":"驱动软件下载、2026年、驱动软件大全、驱动软件排行榜、驱动软件哪个好、驱动软件推荐、驱动软件免费下载","SeoDescription":"腾讯驱动软件下载中心推荐2026年最新驱动软件高速免费下载，提供多维度驱动软件排行榜和驱动哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":12,"ClassName":"办公学习","ShortName":"办公","CssClass":"office","SeoTitle":"【办公软件下载】2026年最新办公软件大全 - 腾讯软件中心官网","SeoKeywords":"办公软件下载、2026年、办公软件大全、办公软件排行榜、办公软件哪个好、办公软件推荐、办公软件免费下载","SeoDescription":"腾讯办公软件下载中心推荐2026年最新办公软件高速免费下载，提供多维度办公软件排行榜和办公哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":13,"ClassName":"开发工具","ShortName":"编程","CssClass":"code","SeoTitle":"【编程软件下载】2026年最新编程软件大全 - 腾讯软件中心官网","SeoKeywords":"编程软件下载、2026年、编程软件大全、编程软件排行榜、编程软件哪个好、编程软件推荐、编程软件免费下载","SeoDescription":"腾讯编程软件下载中心推荐2026年最新编程软件高速免费下载，提供多维度编程软件排行榜和编程哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":14,"ClassName":"股票网银","ShortName":"股票网银","CssClass":"stock","SeoTitle":"【股票网银软件下载】2026年最新股票网银软件大全 - 腾讯软件中心官网","SeoKeywords":"股票网银软件下载、2026年、股票网银软件大全、股票网银软件排行榜、股票网银软件哪个好、股票网银软件推荐、股票网银软件免费下载","SeoDescription":"腾讯股票网银软件下载中心推荐2026年最新股票网银软件高速免费下载，提供多维度股票网银软件排行榜和股票网银哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":15,"ClassName":"多媒体编辑","ShortName":"剪辑","CssClass":"film","SeoTitle":"【剪辑软件下载】2026年最新剪辑软件大全 - 腾讯软件中心官网","SeoKeywords":"剪辑软件下载、2026年、剪辑软件大全、剪辑软件排行榜、剪辑软件哪个好、剪辑软件推荐、剪辑软件免费下载","SeoDescription":"腾讯剪辑软件下载中心推荐2026年最新剪辑软件高速免费下载，提供多维度剪辑软件排行榜和剪辑哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":17,"ClassName":"网络应用","ShortName":"网络","CssClass":"network","SeoTitle":"【网络软件下载】2026年最新网络软件大全 - 腾讯软件中心官网","SeoKeywords":"网络软件下载、2026年、网络软件大全、网络软件排行榜、网络软件哪个好、网络软件推荐、网络软件免费下载","SeoDescription":"腾讯网络软件下载中心推荐2026年最新网络软件高速免费下载，提供多维度网络软件排行榜和网络哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"},{"ClassID":18,"ClassName":"桌面主题","ShortName":"桌面","CssClass":"desktop","SeoTitle":"【桌面软件下载】2026年最新桌面软件大全 - 腾讯软件中心官网","SeoKeywords":"桌面软件下载、2026年、桌面软件大全、桌面软件排行榜、桌面软件哪个好、桌面软件推荐、桌面软件免费下载","SeoDescription":"腾讯桌面软件下载中心推荐2026年最新桌面软件高速免费下载，提供多维度桌面软件排行榜和桌面哪个好等参考信息。全部软件都已经过安全杀毒检测，安全放心。"}],"catSoft":{"total":36437,"offset":0,"limit":30,"list":[{"s":56131,"c":17,"p":0,"sn":"WorkBuddy","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/55196_48_1774258330.png","ver":"5.2","fs":"485.70 MB","url":"","star":0,"ux":null,"tx":0,"fe":"腾讯版小龙虾，AI 办公伙伴","detailUrl":"/detail/11/detail_56131.html"},{"s":57758,"c":12,"p":0,"sn":"DClaw AI智能助手","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/57758_48_1780300251.png","ver":"1.3","fs":"236.38 MB","url":"","star":0,"ux":null,"tx":0,"fe":"龙虾您养了么","detailUrl":"/detail/18/detail_57758.html"},{"s":36661,"c":12,"p":0,"sn":"元宝","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/36661_48_1775012081.png","ver":"2.79","fs":"51.63 MB","url":"","star":0,"ux":null,"tx":0,"fe":"元宝电脑版·AI智能新体验","detailUrl":"/detail/1/detail_36661.html"},{"s":35986,"c":5,"p":0,"sn":"抖音","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/24239_48_1643272830.png","ver":"8.3","fs":"229.83 MB","url":"","star":0,"ux":null,"tx":0,"fe":"记录美好生活","detailUrl":"/detail/6/detail_35986.html"},{"s":36157,"c":12,"p":0,"sn":"UU远程","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/36157_48_1735809609.png","ver":"4.34","fs":"85.54 MB","url":"","star":0,"ux":null,"tx":0,"fe":"真4K、真免费、真好用","detailUrl":"/detail/17/detail_36157.html"},{"s":12,"c":5,"p":0,"sn":"腾讯视频","num":17,"lg":"//pc3.gtimg.com/softmgr/logo/48/12_48_1481853731.png","ver":"11.177","fs":"101.68 MB","url":"","star":61,"ux":null,"tx":0,"fe":"下载腾讯视频客户端，体验3倍流畅播放","detailUrl":"/detail/12/detail_12.html"},{"s":11488,"c":1,"p":0,"sn":"微信","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/11488_48_1616464914.png","ver":"4.1","fs":"238.64 MB","url":"","star":70,"ux":null,"tx":1,"fe":"让沟通更方便","detailUrl":"/detail/8/detail_11488.html"},{"s":57289,"c":3,"p":0,"sn":"Tabbit浏览器","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/57289_48_1777455773.png","ver":"1.7","fs":"138.12 MB","url":"","star":0,"ux":null,"tx":0,"fe":"集浏览、搜索、对话与智能执行于一体","detailUrl":"/detail/9/detail_57289.html"},{"s":32414,"c":4,"p":0,"sn":"百度网盘","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/56606_48_1551408704.png","ver":"8.6","fs":"548.02 MB","url":"","star":0,"ux":null,"tx":0,"fe":"8亿用户信赖的个人云存储产品","detailUrl":"/detail/14/detail_32414.html"},{"s":34002,"c":5,"p":0,"sn":"爱奇艺","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/34002_48_1736759257.png","ver":"14.7","fs":"215.59 MB","url":"","star":0,"ux":null,"tx":0,"fe":"《这一秒过火》爱极恨绝","detailUrl":"/detail/2/detail_34002.html"},{"s":34613,"c":5,"p":0,"sn":"优酷PC客户端","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/34613_48_1708593692.png","ver":"9.2","fs":"261.77 MB","url":"","star":0,"ux":null,"tx":0,"fe":"优酷Windows客户端，聚焦精品内容","detailUrl":"/detail/13/detail_34613.html"},{"s":34920,"c":3,"p":0,"sn":"QQ浏览器","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/351_48_1390531994.png","ver":"21.6","fs":"285.24 MB","url":"","star":0,"ux":null,"tx":0,"fe":"搭载CHROMIUM内核的极速AI浏览器，办公学习更高效，精选工具一把抓","detailUrl":"/detail/0/detail_34920.html"},{"s":57712,"c":17,"p":0,"sn":"腾讯新闻","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/36273_48_1730881145.png","ver":"2.3","fs":"93.34 MB","url":"","star":0,"ux":null,"tx":0,"fe":"精选1w家媒体，提供优质精品资讯服务","detailUrl":"/detail/12/detail_57712.html"},{"s":1215,"c":12,"p":0,"sn":"WPS Office","num":15,"lg":"//pc3.gtimg.com/softmgr/logo/48/1215_48_1616120568.png","ver":"12.1","fs":"300.53 MB","url":"","star":65,"ux":null,"tx":0,"fe":"All in One 一站式办公服务平台","detailUrl":"/detail/15/detail_1215.html"},{"s":26218,"c":12,"p":0,"sn":"腾讯会议","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/26218_48_1579089719.png","ver":"3.44","fs":"279.94 MB","url":"","star":80,"ux":null,"tx":1,"fe":"便捷易用、稳定可靠的高清云会议","detailUrl":"/detail/18/detail_26218.html"},{"s":59515,"c":4,"p":0,"sn":"迅雷","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/59515_48_1784195445.png","ver":"12.4","fs":"172.32 MB","url":"","star":0,"ux":null,"tx":0,"fe":"全能下载神器，畅享极速体验","detailUrl":"/detail/15/detail_59515.html"},{"s":59518,"c":17,"p":0,"sn":"腾讯相册管家","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/59518_48_1784258777.png","ver":"1.0","fs":"306.26 MB","url":"","star":0,"ux":null,"tx":0,"fe":"手机相册自动传电脑 一键释放手机空间","detailUrl":"/detail/18/detail_59518.html"},{"s":27026,"c":15,"p":0,"sn":"剪映专业版","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/27026_48_1612511688.png","ver":"11.1","fs":"581.81 MB","url":"","star":78,"ux":null,"tx":0,"fe":"全能易用，让视频创作更简单","detailUrl":"/detail/6/detail_27026.html"},{"s":35094,"c":1,"p":0,"sn":"QQ","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/32306_48_1688524177.png","ver":"9.9","fs":"297.87 MB","url":"","star":0,"ux":null,"tx":0,"fe":"新不止步 乐不设限 全新升级","detailUrl":"/detail/14/detail_35094.html"},{"s":34631,"c":7,"p":0,"sn":"像素蛋糕图像处理软件","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/34631_48_1700708612.png","ver":"8.4","fs":"1.87 GB","url":"","star":0,"ux":null,"tx":0,"fe":"AI修图软件，商业级精修品质","detailUrl":"/detail/11/detail_34631.html"},{"s":35636,"c":3,"p":0,"sn":"夸克","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/35636_48_1783504899.png","ver":"7.0","fs":"333.18 MB","url":"","star":0,"ux":null,"tx":0,"fe":"夸克浏览器学习、工作、生活的高效拍档","detailUrl":"/detail/16/detail_35636.html"},{"s":10,"c":6,"p":0,"sn":"QQ音乐","num":5,"lg":"//pc3.gtimg.com/softmgr/logo/48/10_48_1539156989.png","ver":"22.41","fs":"94.21 MB","url":"","star":85,"ux":null,"tx":0,"fe":"天天新歌精选、即时在线收听的免费音乐播放器","detailUrl":"/detail/10/detail_10.html"},{"s":59826,"c":18,"p":0,"sn":"腾讯小鹅桌面","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/59826_48_1784906930.png","ver":"5.0","fs":"118.12 MB","url":"","star":0,"ux":null,"tx":0,"fe":"腾讯官方桌面美化软件，免费4K壁纸一键换","detailUrl":"/detail/6/detail_59826.html"},{"s":57733,"c":3,"p":0,"sn":"ZERO浏览器","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/57733_48_1779335525.png","ver":"1.0","fs":"185.32 MB","url":"","star":0,"ux":null,"tx":0,"fe":"极简轻量化的浏览器","detailUrl":"/detail/13/detail_57733.html"},{"s":60142,"c":16,"p":0,"sn":"热血江湖：觉醒","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/60142_48_1785383759.png","ver":"1.0","fs":"48.89 MB","url":"","star":0,"ux":null,"tx":0,"fe":"官方正版下载，经典归来，江湖再启！","detailUrl":"/detail/2/detail_60142.html"},{"s":36513,"c":16,"p":0,"sn":"燕云十六声","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/36513_48_1735201123.png","ver":"1.9","fs":"248.52 MB","url":"","star":0,"ux":null,"tx":0,"fe":"开放世界武侠新游，不卖数值，登录领时装！","detailUrl":"/detail/13/detail_36513.html"},{"s":36520,"c":18,"p":0,"sn":"元壁纸","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/36520_48_1735548151.png","ver":"2.8","fs":"72.57 MB","url":"","star":0,"ux":null,"tx":0,"fe":"绝版动态壁纸，国产Wallpaper","detailUrl":"/detail/0/detail_36520.html"},{"s":36855,"c":17,"p":0,"sn":"淘宝桌面版","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/36855_48_1773286568.png","ver":"2.5","fs":"139.21 MB","url":"","star":0,"ux":null,"tx":0,"fe":"淘宝桌面版，用电脑逛淘宝更方便","detailUrl":"/detail/15/detail_36855.html"},{"s":2661,"c":3,"p":0,"sn":"谷歌浏览器 稳定版","num":99,"lg":"//pc3.gtimg.com/softmgr/logo/48/2661_48_1450768944.png","ver":"150.0","fs":"382.38 MB","url":"","star":82,"ux":null,"tx":0,"fe":"简单易用、稳定性好。","detailUrl":"/detail/1/detail_2661.html"},{"s":21258,"c":3,"p":0,"sn":"谷歌浏览器 稳定版","num":1000000,"lg":"//pc3.gtimg.com/softmgr/logo/48/21258_48_1450768968.png","ver":"150.0","fs":"466.61 MB","url":"","star":81,"ux":null,"tx":0,"fe":"采用64位独立进程，性能好","detailUrl":"/detail/18/detail_21258.html"}]},"indexHotTopic":[{"bannerImg":"/img/topic-banner-tx.svg","backgroundImg":"/img/index-hot-tx.svg","topicId":167,"bannerBg":"/img/topic-banner-tx-bg.svg"},{"bannerImg":"/img/topic-banner-zjbb.svg","backgroundImg":"/img/index-hot-zjbb.svg","topicId":168,"bannerBg":"/img/topic-banner-zjbb-bg.svg"},{"bannerImg":"/img/topic-banner-ai.svg","backgroundImg":"/img/index-hot-ai.svg","topicId":169,"bannerBg":"/img/topic-banner-ai-bg.svg"},{"bannerImg":"/img/topic-banner-wmdzw.svg","backgroundImg":"/img/index-hot-wmdzw.svg","topicId":170,"bannerBg":"/img/topic-banner-wmdzw-bg.svg"},{"bannerImg":"/img/topic-banner-ylxf.png","backgroundImg":"/img/index-hot-ylxf.svg","topicId":171,"bannerBg":"/img/topic-banner-ylxf-bg.svg"}],"feature_topic":{"id":149,"subtitle":" ","out_img1":"","out_img2":"","in_img":"","weight":1,"filter_installed":1,"button_style":1,"button_jump":0,"media_type":0,"is_white":0,"soft_list":[{"softId":56131,"softName":"WorkBuddy","feature":"AI 办公提效必备","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/55196_48_1774258330.png","detailUrl":"/detail/11/detail_56131.html","label":"腾讯自研龙虾","is64bit":false},{"softId":32414,"softName":"百度网盘","feature":"文件智能备份","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/56606_48_1551408704.png","detailUrl":"/detail/14/detail_32414.html","label":"超级会员日","is64bit":false},{"softId":36661,"softName":" 元宝","feature":"AI搜索｜图表处理","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36661_48_1740816629.png","detailUrl":"/detail/1/detail_36661.html","label":"","is64bit":false},{"softId":11488,"softName":"微信","feature":"聊天 | 是一个生活方式","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/11488_48_1616464914.png","detailUrl":"/detail/8/detail_11488.html","label":"","is64bit":true},{"softId":35094,"softName":"QQ","feature":"新不止步 乐不设限","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/32306_48_1688524177.png","detailUrl":"/detail/14/detail_35094.html","label":"全新QQ9版本","is64bit":true},{"softId":57289,"softName":"Tabbit浏览器","feature":"海量AI Skill直接用","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/57289_48_1777455773.png","detailUrl":"/detail/9/detail_57289.html","label":"new","is64bit":true},{"softId":36157,"softName":"UU远程","feature":"26年口碑夯爆的免费远控","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36157_48_1735809609.png","detailUrl":"/detail/17/detail_36157.html","label":"","is64bit":true},{"softId":55189,"softName":"洛克王国：世界","feature":"精灵大世界定义之作","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/55189_48_1774229556.png","detailUrl":"/detail/9/detail_55189.html","label":"","is64bit":false},{"softId":36793,"softName":"王者荣耀世界","feature":"王者世界多人冒险游戏","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36793_48_1745571301.png","detailUrl":"/detail/13/detail_36793.html","label":"","is64bit":false},{"softId":60142,"softName":"热血江湖：觉醒","feature":"官方正版下载，经典归来，江湖再启！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/60142_48_1785383759.png","detailUrl":"/detail/2/detail_60142.html","label":"new","is64bit":false},{"softId":36513,"softName":"燕云十六声","feature":"开放世界武侠新游，不卖数值，登录领时装！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36513_48_1735201123.png","detailUrl":"/detail/13/detail_36513.html","label":"","is64bit":false},{"softId":44045,"softName":"天尊传奇","feature":"九职业超快感传奇","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/44045_48_1765372019.png","detailUrl":"/detail/5/detail_44045.html","label":"","is64bit":false},{"softId":35636,"softName":"夸克","feature":"学习工作的高效拍档","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/35636_48_1711454147.png","detailUrl":"/detail/16/detail_35636.html","label":"","is64bit":false},{"softId":1215,"softName":"WPS Office","feature":"办公 | 一站式办公平台","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/1215_48_1616120568.png","detailUrl":"/detail/15/detail_1215.html","label":"","is64bit":false},{"softId":57758,"softName":"DClaw AI智能助手","feature":"龙虾您养了么","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/57758_48_1780300251.png","detailUrl":"/detail/18/detail_57758.html","label":"new","is64bit":true},{"softId":12,"softName":"腾讯视频","feature":"视频 | 3倍流畅播放","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/12_48_1481853731.png","detailUrl":"/detail/12/detail_12.html","label":"《这一秒过火》开播","is64bit":false},{"softId":34002,"softName":"爱奇艺","feature":"海量正版高清视频在线看","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/4507_48_1658133596.png","detailUrl":"/detail/2/detail_34002.html","label":"《灵魂摆渡》开播","is64bit":false},{"softId":36855,"softName":"淘宝桌面版","feature":"用电脑逛淘宝更方便","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36849_48_1747736000.png","detailUrl":"/detail/15/detail_36855.html","label":"","is64bit":false},{"softId":36854,"softName":"ima-腾讯AI工作台","feature":"AI问答AI知识库","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36696_48_1742353895.png","detailUrl":"/detail/14/detail_36854.html","label":"","is64bit":false},{"softId":34631,"softName":"像素蛋糕图像处理软件","feature":"商业级精修品质","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/34631_48_1700708612.png","detailUrl":"/detail/11/detail_34631.html","label":"","is64bit":true},{"softId":36700,"softName":"腾讯桌面整理AI内测版","feature":"智能分类桌面软件","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36700_48_1742549415.png","detailUrl":"/detail/0/detail_36700.html","label":"AI内测版上线","is64bit":false},{"softId":35986,"softName":"抖音","feature":"抖音记录美好生活","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/24239_48_1643272830.png","detailUrl":"/detail/6/detail_35986.html","label":"","is64bit":false},{"softId":31268,"softName":"白蛇传奇","feature":"1.76版传奇 复古高爆养生服","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/31268_48_1684374200.png","detailUrl":"/detail/8/detail_31268.html","label":"","is64bit":false},{"softId":8033,"softName":"QQ游戏","feature":"相伴20年快乐在身边","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/8033_48_1636961278.png","detailUrl":"/detail/13/detail_8033.html","label":"海量福利任领","is64bit":false},{"softId":2052,"softName":"迅游网游加速器","feature":"游戏加速新纪元！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/2052_48_1658134595.png","detailUrl":"/detail/12/detail_2052.html","label":"","is64bit":false},{"softId":26684,"softName":"zip解压缩","feature":"zip解压缩是新一代解压缩工具软件","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26684_48_1693217067.png","detailUrl":"/detail/4/detail_26684.html","label":"","is64bit":false},{"softId":34920,"softName":"QQ浏览器","feature":"精选工具一把抓","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/351_48_1390531994.png","detailUrl":"/detail/0/detail_34920.html","label":"","is64bit":true},{"softId":22418,"softName":"酷家乐","feature":"像搭积木一样设计建房","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/22418_48_1493881341.png","detailUrl":"/detail/18/detail_22418.html","label":"","is64bit":true},{"softId":47737,"softName":"明日方舟：终末地","feature":"「寻遗散记」全新版本开启！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/47737_48_1768812576.png","detailUrl":"/detail/17/detail_47737.html","label":"新版本","is64bit":false},{"softId":49206,"softName":"搜狗拼音输入法","feature":"具有智能AI，词库丰富的拼音输入法","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/200_48_1751255078.png","detailUrl":"/detail/6/detail_49206.html","label":"","is64bit":false},{"softId":59515,"softName":"迅雷","feature":"全能下载神器，畅享极速体验","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/59515_48_1784195445.png","detailUrl":"/detail/15/detail_59515.html","label":"","is64bit":false},{"softId":47740,"softName":"千问","feature":"AI问答写作翻译代码PT创作文档处理","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/47740_48_1768878525.png","detailUrl":"/detail/0/detail_47740.html","label":"","is64bit":false},{"softId":57712,"softName":"腾讯新闻","feature":"精选1w家媒体，提供优质精品资讯服务","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36273_48_1730881145.png","detailUrl":"/detail/12/detail_57712.html","label":"","is64bit":false},{"softId":32197,"softName":"win解压缩","feature":"一款自主研发的解压、压缩、装机必备工具","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/32197_48_1688094686.png","detailUrl":"/detail/17/detail_32197.html","label":"","is64bit":false},{"softId":31865,"softName":"芒果TV","feature":"芒果TV视频App，天生青春","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/31865_48_1686555263.png","detailUrl":"/detail/5/detail_31865.html","label":"","is64bit":false},{"softId":22554,"softName":"企业微信","feature":"办公 | 让每个企业都有自己的微信","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/22554_48_1591253397.png","detailUrl":"/detail/14/detail_22554.html","label":"","is64bit":false},{"softId":9601,"softName":"酷我音乐","feature":"音乐 | 千万曲库无损音质","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/9601_48_1694679603.png","detailUrl":"/detail/1/detail_9601.html","label":"","is64bit":false},{"softId":36031,"softName":"腾讯文档","feature":"可多人协作的在线文档","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/25147_48_1657616812.png","detailUrl":"/detail/11/detail_36031.html","label":"简历助手","is64bit":false},{"softId":22748,"softName":"迅雷12","feature":"网络下载 | 多端访问 ","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/22748_48_1685603207.png","detailUrl":"/detail/8/detail_22748.html","label":"免费迅雷云盘","is64bit":false},{"softId":21435,"softName":"迅捷PDF转换器","feature":"迅捷pdf转换器支持office格式相互转换","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/21435_48_1562141518.png","detailUrl":"/detail/15/detail_21435.html","label":"","is64bit":false},{"softId":26434,"softName":"嗨格式录屏大师","feature":"一键高清录屏，空间占用小清晰度高","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26434_48_1590488212.png","detailUrl":"/detail/14/detail_26434.html","label":"","is64bit":false},{"softId":26127,"softName":"欢乐斗地主（QQ游戏版）","feature":"经典棋牌 创新不断","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26127_48_1698994829.png","detailUrl":"/detail/7/detail_26127.html","label":"","is64bit":false},{"softId":26128,"softName":"欢乐麻将全集（QQ游戏版）","feature":"年终赛事本周强势开启！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26128_48_1698912992.png","detailUrl":"/detail/8/detail_26128.html","label":"","is64bit":false},{"softId":32412,"softName":"浩辰CAD看图王","feature":"轻量级查看dwg图纸的CAD看图工具","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/24359_48_1537339994.png","detailUrl":"/detail/12/detail_32412.html","label":"","is64bit":false},{"softId":57754,"softName":"网易千千壁纸","feature":"海量4k壁纸可互动超好玩，让桌面动起来","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/57754_48_1779962114.png","detailUrl":"/detail/14/detail_57754.html","label":"","is64bit":false},{"softId":35537,"softName":"稿定设计","feature":"多场景在线商业视觉设计⼯具及内容平台","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/35537_48_1710491403.png","detailUrl":"/detail/17/detail_35537.html","label":"","is64bit":false},{"softId":35825,"softName":"QQ游戏斗地主","feature":"经典斗地主，缺豆你就来！原汁原味，百玩不腻。","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/35825_48_1717489047.png","detailUrl":"/detail/5/detail_35825.html","label":"","is64bit":false},{"softId":35807,"softName":"PDF阅读转换器","feature":"PDF大师编辑阅读转换器高效办公随心编辑","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/35807_48_1716370874.png","detailUrl":"/detail/7/detail_35807.html","label":"","is64bit":false},{"softId":36072,"softName":"office  365","feature":"基于微软Office套件的云端办公室","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36072_48_1723538261.png","detailUrl":"/detail/12/detail_36072.html","label":"","is64bit":false},{"softId":26948,"softName":"元气桌面","feature":"30万+动静态壁纸，一键美化电脑桌面","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26948_48_1710490134.png","detailUrl":"/detail/8/detail_26948.html","label":"","is64bit":false},{"softId":36118,"softName":"精灵壁纸","feature":"海量动态壁纸，一键美化桌面","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36118_48_1724662424.png","detailUrl":"/detail/18/detail_36118.html","label":"","is64bit":false},{"softId":33329,"softName":"三角洲行动","feature":"全新赛季“蝶变时刻”","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/33329_48_1727057024.png","detailUrl":"/detail/9/detail_33329.html","label":"新赛季","is64bit":false},{"softId":36267,"softName":"逍遥模拟器","feature":"安卓模拟器，一键无限多开","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36267_48_1730712579.png","detailUrl":"/detail/7/detail_36267.html","label":"","is64bit":false},{"softId":36464,"softName":"Office安装助手","feature":"Office 办公套件一键安装","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36464_48_1734340518.png","detailUrl":"/detail/4/detail_36464.html","label":"","is64bit":false},{"softId":22184,"softName":"王者荣耀","feature":"5V5公平对战游戏，智能施法畅快五杀","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/22184_48_1579164774.png","detailUrl":"/detail/4/detail_22184.html","label":"","is64bit":false},{"softId":49428,"softName":"CAD看图极速版","feature":"极速看图,支持30种CAD格式秒开预览","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/49428_48_1772436020.png","detailUrl":"/detail/8/detail_49428.html","label":"","is64bit":true},{"softId":36512,"softName":"PDF转换编辑器","feature":"支持PDF阅读编辑，多格式转换","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36512_48_1735025711.png","detailUrl":"/detail/12/detail_36512.html","label":"","is64bit":true},{"softId":36571,"softName":"向日葵远程控制","feature":"一款简单好用且流畅的远程控制软件","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36571_48_1737462668.png","detailUrl":"/detail/11/detail_36571.html","label":"","is64bit":true},{"softId":36685,"softName":"虎先锋DLL修复软件","feature":"DirectX/DLL修复正版软件","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36685_48_1741679369.png","detailUrl":"/detail/5/detail_36685.html","label":"","is64bit":false},{"softId":36843,"softName":"万能打印机驱动","feature":"一键修复驱动程序的软件","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36843_48_1747214611.png","detailUrl":"/detail/3/detail_36843.html","label":"","is64bit":false},{"softId":36848,"softName":"转转大师数据修复软件","feature":"文件数据异常损坏一键修复","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36745_48_1744170547.png","detailUrl":"/detail/8/detail_36848.html","label":"","is64bit":false},{"softId":36856,"softName":"虎先锋打印机驱动大师","feature":"一款打印机驱动修复神器","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36856_48_1747991681.png","detailUrl":"/detail/16/detail_36856.html","label":"","is64bit":false},{"softId":36891,"softName":"迅捷DLL修复助手","feature":"一款专业的DLL文件修复工具","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36891_48_1749460370.png","detailUrl":"/detail/11/detail_36891.html","label":"","is64bit":false},{"softId":36942,"softName":"实况足球在线","feature":"正版《实况足球Online》正式公测","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36942_48_1751619858.png","detailUrl":"/detail/2/detail_36942.html","label":"","is64bit":false},{"softId":36276,"softName":"CAD看图王-小番茄","feature":"支持2D/3D查看、编辑、多种格式转换","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36276_48_1731053309.png","detailUrl":"/detail/16/detail_36276.html","label":"","is64bit":false},{"softId":37263,"softName":"打印机驱动修复大师","feature":"全面扫描打印机驱动和各类异常问题","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/37263_48_1755510352.png","detailUrl":"/detail/3/detail_37263.html","label":"","is64bit":false},{"softId":37266,"softName":"流放之路：降临（云游戏版）","feature":"全球畅销的刷宝ARPG革新之作","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/37266_48_1755848353.png","detailUrl":"/detail/6/detail_37266.html","label":"不删档测试开启","is64bit":false},{"softId":32176,"softName":"无畏契约","feature":"夜市活动开启","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/32176_48_1688957309.png","detailUrl":"/detail/16/detail_32176.html","label":"","is64bit":false},{"softId":37275,"softName":"热血江湖·归来","feature":"热血江湖，焕新上线！热血依旧，三端互通！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/37275_48_1756287196.png","detailUrl":"/detail/15/detail_37275.html","label":"新游上线","is64bit":false},{"softId":36990,"softName":"旋风DLL修复工具","feature":"旋风DLL修复工具，一键修复DLL异常","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36990_48_1754290513.png","detailUrl":"/detail/10/detail_36990.html","label":"","is64bit":true},{"softId":36065,"softName":"梦幻西游：时空","feature":"全球超一亿玩家都在玩的国民级回合制游戏","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36065_48_1743579731.png","detailUrl":"/detail/5/detail_36065.html","label":"","is64bit":false},{"softId":40042,"softName":"录屏宝","feature":"一款专业的录屏工具","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/40042_48_1760607696.png","detailUrl":"/detail/2/detail_40042.html","label":"","is64bit":false},{"softId":36520,"softName":"元壁纸","feature":"绝版动态壁纸，国产Wallpaper","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36520_48_1735548151.png","detailUrl":"/detail/0/detail_36520.html","label":"","is64bit":false},{"softId":6120,"softName":"英雄联盟","feature":"全新臻彩上线","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/6120_48_1502678732.png","detailUrl":"/detail/0/detail_6120.html","label":"新版本","is64bit":false},{"softId":34493,"softName":"幂果万能播放器","feature":"简洁却不简单的视频播放软件","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/34493_48_1699857511.png","detailUrl":"/detail/13/detail_34493.html","label":"","is64bit":true},{"softId":26685,"softName":"录屏君","feature":"屏幕录制工具","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26685_48_1599037901.png","detailUrl":"/detail/5/detail_26685.html","label":"","is64bit":false},{"softId":40048,"softName":"A录屏","feature":"一款简单好用的录屏工具","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/40048_48_1760607887.png","detailUrl":"/detail/8/detail_40048.html","label":"","is64bit":false},{"softId":35836,"softName":"迅雷加速器","feature":"首月免费使用！超低延迟加速器！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/35836_48_1718087510.png","detailUrl":"/detail/16/detail_35836.html","label":"","is64bit":false},{"softId":41452,"softName":"龙族：卡塞尔之门","feature":"龙族官方正版授权的卡牌RPG游戏","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/41452_48_1762264911.png","detailUrl":"/detail/12/detail_41452.html","label":"","is64bit":false},{"softId":41451,"softName":"时光杂货店","feature":"开店有套路，重生当首富","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/41451_48_1762264643.png","detailUrl":"/detail/11/detail_41451.html","label":"","is64bit":false},{"softId":42353,"softName":"9377游戏大厅","feature":"国内top游戏平台","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/42353_48_1764331340.png","detailUrl":"/detail/13/detail_42353.html","label":"new","is64bit":false},{"softId":36939,"softName":"TT语音","feature":"以游戏开黑为主的社交语音平台","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36939_48_1751275076.png","detailUrl":"/detail/19/detail_36939.html","label":"","is64bit":false},{"softId":46158,"softName":"打印机万能驱动","feature":"快速检测并修复打印机故障，一键安装驱动","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/46158_48_1767596872.png","detailUrl":"/detail/18/detail_46158.html","label":"","is64bit":false},{"softId":47327,"softName":"战双帕弥什","feature":"末世科幻题材的3D动作游戏","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/47327_48_1768383390.png","detailUrl":"/detail/7/detail_47327.html","label":"","is64bit":false},{"softId":32416,"softName":"雷神加速器","feature":"超级稳定/超低延迟/0丢包/不用可暂停","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/24660_48_1619686923.png","detailUrl":"/detail/16/detail_32416.html","label":"","is64bit":false},{"softId":46866,"softName":"逆战：未来","feature":"琳琅天上PVE射击爽游新作","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/46866_48_1767924789.png","detailUrl":"/detail/6/detail_46866.html","label":"","is64bit":false},{"softId":36515,"softName":"帝王霸业","feature":"高端版本，骨灰骨灰回归","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36515_48_1761041137.png","detailUrl":"/detail/15/detail_36515.html","label":"","is64bit":false},{"softId":49195,"softName":"WinR解压缩","feature":"涵盖各种格式的文件压缩跟解压缩功能","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/49195_48_1770195332.png","detailUrl":"/detail/15/detail_49195.html","label":"","is64bit":false},{"softId":53883,"softName":"豆包","feature":"你的桌面 AI 助手，助力每日工作学习","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/53883_48_1773656944.png","detailUrl":"/detail/3/detail_53883.html","label":"","is64bit":false},{"softId":56453,"softName":"三国：天下归心","feature":"Z世代新国战SLG手游","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/56453_48_1776160354.png","detailUrl":"/detail/13/detail_56453.html","label":"new","is64bit":false},{"softId":57733,"softName":"ZERO浏览器","feature":"极简轻量化的浏览器","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/57733_48_1779335525.png","detailUrl":"/detail/13/detail_57733.html","label":"","is64bit":false},{"softId":33215,"softName":"白蛇传奇","feature":"装备全靠打，散人传奇","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/33215_48_1692085604.png","detailUrl":"/detail/15/detail_33215.html","label":"","is64bit":false},{"softId":57086,"softName":"异环","feature":"超自然都市开放世界RPG","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/57086_48_1776839231.png","detailUrl":"/detail/6/detail_57086.html","label":"","is64bit":false},{"softId":27026,"softName":"剪映专业版","feature":"全能易用，让视频创作更简单","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/27026_48_1612511688.png","detailUrl":"/detail/6/detail_27026.html","label":"","is64bit":true},{"softId":59401,"softName":"神圣契约","feature":"全新高爆三国传奇，5000%爆率","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/59401_48_1783475937.png","detailUrl":"/detail/1/detail_59401.html","label":"","is64bit":false},{"softId":59829,"softName":"灵妖劫（QQ游戏版）","feature":"仙子仙尊修仙模拟器情缘社交修真游戏","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/59829_48_1785124603.png","detailUrl":"/detail/9/detail_59829.html","label":"","is64bit":false},{"softId":59828,"softName":"魔魂之刃（QQ游戏版）","feature":"超变超超超变","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/59828_48_1785124247.png","detailUrl":"/detail/8/detail_59828.html","label":"","is64bit":false},{"softId":59718,"softName":"DS一键部署大师","feature":"自动化本地部署DeepSeek","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/59718_48_1784701551.png","detailUrl":"/detail/18/detail_59718.html","label":"","is64bit":false},{"softId":59825,"softName":"QQ炫舞2","feature":"一款3D音乐舞蹈战斗网游","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/59825_48_1784884979.png","detailUrl":"/detail/5/detail_59825.html","label":"","is64bit":false}],"key":"feature_topic","total":99,"totalPage":20,"pageNum":1,"pageSize":5,"currentList":[{"softId":56131,"softName":"WorkBuddy","feature":"AI 办公提效必备","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/55196_48_1774258330.png","detailUrl":"/detail/11/detail_56131.html","label":"腾讯自研龙虾","is64bit":false},{"softId":32414,"softName":"百度网盘","feature":"文件智能备份","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/56606_48_1551408704.png","detailUrl":"/detail/14/detail_32414.html","label":"超级会员日","is64bit":false},{"softId":36661,"softName":" 元宝","feature":"AI搜索｜图表处理","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36661_48_1740816629.png","detailUrl":"/detail/1/detail_36661.html","label":"","is64bit":false},{"softId":11488,"softName":"微信","feature":"聊天 | 是一个生活方式","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/11488_48_1616464914.png","detailUrl":"/detail/8/detail_11488.html","label":"","is64bit":true},{"softId":35094,"softName":"QQ","feature":"新不止步 乐不设限","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/32306_48_1688524177.png","detailUrl":"/detail/14/detail_35094.html","label":"全新QQ9版本","is64bit":true}]},"main_work_topic":{"id":122,"title":"办公必备","subtitle":" 90%好评高效工作","out_img1":"","out_img2":"","in_img":"","weight":40,"filter_installed":0,"button_style":0,"button_jump":0,"media_type":0,"is_white":0,"soft_list":[{"softId":56131,"softName":"WorkBuddy","feature":"AI 办公提效必备","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/55196_48_1774258330.png","detailUrl":"/detail/11/detail_56131.html","label":"","is64bit":false},{"softId":32414,"softName":"百度网盘","feature":"AI笔记丨智能修图丨视频笔记","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/56606_48_1551408704.png","detailUrl":"/detail/14/detail_32414.html","label":"","is64bit":false},{"softId":36661,"softName":" 元宝","feature":"腾讯旗下全能AI助手","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36661_48_1742199896.png","detailUrl":"/detail/1/detail_36661.html","label":"","is64bit":false},{"softId":35636,"softName":"夸克","feature":"学习工作生活的高效拍档","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/35636_48_1731576439.png","detailUrl":"/detail/16/detail_35636.html","label":"","is64bit":false},{"softId":59515,"softName":"迅雷","feature":"全能下载神器，畅享极速体验","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/59515_48_1784195445.png","detailUrl":"/detail/15/detail_59515.html","label":"","is64bit":false},{"softId":35797,"softName":"QQ浏览器","feature":"新增压缩功能，超强内核轻松解压","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/351_48_1390531994.png","detailUrl":"/detail/17/detail_35797.html","label":"","is64bit":true},{"softId":32627,"softName":"迅读PDF大师","feature":"超轻巧的免费PDF阅读器","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/23895_48_1664160470.ico","detailUrl":"/detail/7/detail_32627.html","label":"","is64bit":false},{"softId":43068,"softName":"CodeBuddy.AI","feature":"对话生成应用，人人都是创造者","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/43068_48_1764842441.png","detailUrl":"/detail/8/detail_43068.html","label":"","is64bit":false},{"softId":1215,"softName":"WPS Office","feature":"All in One 一站式办公服务平台","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/1215_48_1616120568.png","detailUrl":"/detail/15/detail_1215.html","label":"","is64bit":false},{"softId":36854,"softName":"ima-腾讯AI工作台","feature":"会思考的知识库，搜读写新体验","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36696_48_1742353895.png","detailUrl":"/detail/14/detail_36854.html","label":"","is64bit":false},{"softId":26412,"softName":"腾讯会议","feature":"便捷易用、稳定可靠的高清云会议","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26412_48_1588992869.png","detailUrl":"/detail/12/detail_26412.html","label":"","is64bit":false},{"softId":49206,"softName":"搜狗拼音输入法","feature":"具有智能AI，词库丰富的拼音输入法","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/200_48_1751255078.png","detailUrl":"/detail/6/detail_49206.html","label":"","is64bit":false},{"softId":47740,"softName":"千问","feature":"千问-阿里 AI 助手","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/47740_48_1768878525.png","detailUrl":"/detail/0/detail_47740.html","label":"","is64bit":false},{"softId":22554,"softName":"企业微信","feature":"让每个企业都有自己的微信","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/22554_48_1591253397.png","detailUrl":"/detail/14/detail_22554.html","label":"","is64bit":false},{"softId":36700,"softName":"腾讯桌面整理AI内测版","feature":"一键快速整理桌面文件","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36700_48_1743078161.png","detailUrl":"/detail/0/detail_36700.html","label":"","is64bit":false},{"softId":26980,"softName":"钉钉","feature":"阿里巴巴旗下免费移动办公平台","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26980_48_1610695420.png","detailUrl":"/detail/0/detail_26980.html","label":"","is64bit":false},{"softId":26684,"softName":"zip解压缩","feature":"zip解压缩是新一代解压缩工具软件","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26684_48_1693217067.png","detailUrl":"/detail/4/detail_26684.html","label":"","is64bit":false},{"softId":36031,"softName":"腾讯文档","feature":"可多人协作的在线文档","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/25147_48_1657616812.png","detailUrl":"/detail/11/detail_36031.html","label":"","is64bit":false},{"softId":32197,"softName":"win解压缩","feature":"一款自主研发的解压、压缩、装机必备工具","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/32197_48_1688094686.png","detailUrl":"/detail/17/detail_32197.html","label":"","is64bit":false},{"softId":32412,"softName":"浩辰CAD看图王","feature":"轻量级查看dwg图纸的CAD看图工具","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/24359_48_1537339994.png","detailUrl":"/detail/12/detail_32412.html","label":"","is64bit":false},{"softId":37263,"softName":"打印机驱动修复大师","feature":"全面扫描打印机驱动和各类异常问题","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/37263_48_1755510352.png","detailUrl":"/detail/3/detail_37263.html","label":"","is64bit":false},{"softId":42063,"softName":"打印机驱动大师","feature":"一款专业的打印机驱动安装修复工具","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/42063_48_1763553594.png","detailUrl":"/detail/3/detail_42063.html","label":"","is64bit":false},{"softId":59718,"softName":"DS一键部署大师","feature":"自动化本地部署DeepSeek","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/59718_48_1784701551.png","detailUrl":"/detail/18/detail_59718.html","label":"","is64bit":false},{"softId":36512,"softName":"PDF转换编辑器","feature":"支持PDF阅读编辑，多格式转换","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36512_48_1735025711.png","detailUrl":"/detail/12/detail_36512.html","label":"","is64bit":true},{"softId":36843,"softName":"万能打印机驱动","feature":"一键修复驱动程序的软件","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36843_48_1747214611.png","detailUrl":"/detail/3/detail_36843.html","label":"","is64bit":false},{"softId":36856,"softName":"虎先锋打印机驱动大师","feature":"一款打印机驱动修复神器","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36856_48_1747991681.png","detailUrl":"/detail/16/detail_36856.html","label":"","is64bit":false},{"softId":49195,"softName":"WinR解压缩","feature":"涵盖各种格式的文件压缩跟解压缩功能","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/49195_48_1770195332.png","detailUrl":"/detail/15/detail_49195.html","label":"","is64bit":false},{"softId":49428,"softName":"CAD看图极速版","feature":"极速看图,支持30种CAD格式秒开预览","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/49428_48_1772436020.png","detailUrl":"/detail/8/detail_49428.html","label":"","is64bit":true},{"softId":57733,"softName":"ZERO浏览器","feature":"极简轻量化的浏览器","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/57733_48_1779335525.png","detailUrl":"/detail/13/detail_57733.html","label":"","is64bit":false},{"softId":36464,"softName":"Office安装助手","feature":"Office 办公套件一键安装","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36464_48_1734340518.png","detailUrl":"/detail/4/detail_36464.html","label":"","is64bit":false},{"softId":36276,"softName":"CAD看图王-小番茄","feature":"支持2D/3D查看、编辑、多种格式转换","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36276_48_1731053309.png","detailUrl":"/detail/16/detail_36276.html","label":"","is64bit":false},{"softId":36072,"softName":"office  365","feature":"基于微软Office套件的云端办公室","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36072_48_1723538261.png","detailUrl":"/detail/12/detail_36072.html","label":"","is64bit":false},{"softId":25235,"softName":"极光PDF","feature":"极光PDF,轻松搞定PDF阅读编辑、转换","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/25235_48_1698223669.png","detailUrl":"/detail/15/detail_25235.html","label":"","is64bit":false},{"softId":32874,"softName":"CAD迷你画图","feature":"小巧轻快、而又简洁易用的cad画图工具","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26214_48_1578975081.png","detailUrl":"/detail/14/detail_32874.html","label":"","is64bit":false},{"softId":36891,"softName":"迅捷DLL修复助手","feature":"一款专业的DLL文件修复工具","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36891_48_1749460370.png","detailUrl":"/detail/11/detail_36891.html","label":"","is64bit":false},{"softId":36990,"softName":"旋风DLL修复工具","feature":"旋风DLL修复工具，一键修复DLL异常","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36990_48_1754290513.png","detailUrl":"/detail/10/detail_36990.html","label":"","is64bit":true},{"softId":36087,"softName":"CAD迷你看图","feature":"小巧玲珑的CAD,看图画图,功能强大","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26212_48_1578970363.png","detailUrl":"/detail/7/detail_36087.html","label":"","is64bit":false},{"softId":26353,"softName":"飞书","feature":"办公平台","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26353_48_1638428667.png","detailUrl":"/detail/13/detail_26353.html","label":"","is64bit":false}],"key":"main_work_topic","total":38,"totalPage":8,"pageNum":1,"pageSize":5,"currentList":[{"softId":56131,"softName":"WorkBuddy","feature":"AI 办公提效必备","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/55196_48_1774258330.png","detailUrl":"/detail/11/detail_56131.html","label":"","is64bit":false},{"softId":32414,"softName":"百度网盘","feature":"AI笔记丨智能修图丨视频笔记","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/56606_48_1551408704.png","detailUrl":"/detail/14/detail_32414.html","label":"","is64bit":false},{"softId":36661,"softName":" 元宝","feature":"腾讯旗下全能AI助手","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/36661_48_1742199896.png","detailUrl":"/detail/1/detail_36661.html","label":"","is64bit":false},{"softId":35636,"softName":"夸克","feature":"学习工作生活的高效拍档","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/35636_48_1731576439.png","detailUrl":"/detail/16/detail_35636.html","label":"","is64bit":false},{"softId":59515,"softName":"迅雷","feature":"全能下载神器，畅享极速体验","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/59515_48_1784195445.png","detailUrl":"/detail/15/detail_59515.html","label":"","is64bit":false}],"classObj":{"topicTitle":"work-title","topicBackground":"work-bg","topicTag":"work-tag"}},"main_video_topic":{"id":120,"title":"追剧必备","subtitle":" 热播好剧热门专辑","out_img1":"","out_img2":"","in_img":"","weight":60,"filter_installed":0,"button_style":0,"button_jump":0,"media_type":0,"is_white":0,"soft_list":[{"softId":12,"softName":"腾讯视频","feature":"莫离丨白日提灯丨剑来2丨枭起青壤丨山河枕","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/12_48_1481853731.png","detailUrl":"/detail/12/detail_12.html","label":"","is64bit":false},{"softId":34002,"softName":"爱奇艺","feature":"灵魂摆渡 | 八千里路云和月 | 危险关系 | 逐你好1983 | 逐玉 | 烟火少年 | 生命树 | 轧戏 | 罚罪2 | 唐诡奇谭","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/4507_48_1658133596.png","detailUrl":"/detail/2/detail_34002.html","label":"","is64bit":false},{"softId":34613,"softName":"优酷PC客户端","feature":"乡村爱情18丨守护者们丨掌心丨异人之下2","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/56622_48_1684224480.png","detailUrl":"/detail/13/detail_34613.html","label":"","is64bit":false},{"softId":35986,"softName":"抖音","feature":"记录美好生活","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/24239_48_1643272830.png","detailUrl":"/detail/6/detail_35986.html","label":"","is64bit":false},{"softId":31865,"softName":"芒果TV","feature":"水龙吟 | 花儿与少年7","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/31865_48_1686555263.png","detailUrl":"/detail/5/detail_31865.html","label":"","is64bit":false},{"softId":27026,"softName":"剪映专业版","feature":"全能易用，让视频创作更简单","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/27026_48_1612511688.png","detailUrl":"/detail/6/detail_27026.html","label":"","is64bit":true},{"softId":10,"softName":"QQ音乐","feature":"天天新歌精选、即时在线收听","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/10_48_1539156989.png","detailUrl":"/detail/10/detail_10.html","label":"","is64bit":false},{"softId":11167,"softName":"网易云音乐","feature":"一款专注于发现与分享的音乐产品","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/11167_48_1483600915.png","detailUrl":"/detail/7/detail_11167.html","label":"","is64bit":false},{"softId":4514,"softName":"酷狗音乐","feature":"酷狗音乐，就是歌多","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/4514_48_1686904220.png","detailUrl":"/detail/14/detail_4514.html","label":"","is64bit":false},{"softId":25139,"softName":"哔哩哔哩","feature":"你想看的都在这里！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/25139_48_1652672836.png","detailUrl":"/detail/19/detail_25139.html","label":"","is64bit":true},{"softId":25602,"softName":"西瓜视频","feature":"点亮对生活的好奇心","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/25602_48_1655794025.png","detailUrl":"/detail/2/detail_25602.html","label":"","is64bit":false},{"softId":501,"softName":"暴风影音","feature":"集本地和在线播放为一体","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/501_48_1495854553.png","detailUrl":"/detail/1/detail_501.html","label":"","is64bit":false},{"softId":26167,"softName":"喜马拉雅","feature":"领VIP免费听，直播功能新上线","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26167_48_1576573821.png","detailUrl":"/detail/7/detail_26167.html","label":"","is64bit":false},{"softId":8,"softName":"QQ影音","feature":"更小、更快、更流畅","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/8_48_1560156252.png","detailUrl":"/detail/8/detail_8.html","label":"","is64bit":false},{"softId":22432,"softName":"全民K歌","feature":"海量曲库，等你来唱","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/22432_48_1453952085.png","detailUrl":"/detail/12/detail_22432.html","label":"","is64bit":false},{"softId":569,"softName":"VLC Media Player","feature":"一款优秀的视频播放软件","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/569_48.png","detailUrl":"/detail/9/detail_569.html","label":"","is64bit":true},{"softId":10455,"softName":"虾米音乐","feature":"发现音乐，遇见惊喜","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/10455_48_1552358320.png","detailUrl":"/detail/15/detail_10455.html","label":"","is64bit":false},{"softId":519,"softName":"PotPlayer","feature":"全面支持高清影片流畅播放","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/519_48_1492137107.png","detailUrl":"/detail/19/detail_519.html","label":"","is64bit":false},{"softId":1511,"softName":"格式工厂","feature":"支持多格式的多媒体处理软件","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/1511_48.png","detailUrl":"/detail/11/detail_1511.html","label":"","is64bit":true}],"key":"main_video_topic","total":19,"totalPage":4,"pageNum":1,"pageSize":5,"currentList":[{"softId":12,"softName":"腾讯视频","feature":"莫离丨白日提灯丨剑来2丨枭起青壤丨山河枕","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/12_48_1481853731.png","detailUrl":"/detail/12/detail_12.html","label":"","is64bit":false},{"softId":34002,"softName":"爱奇艺","feature":"灵魂摆渡 | 八千里路云和月 | 危险关系 | 逐你好1983 | 逐玉 | 烟火少年 | 生命树 | 轧戏 | 罚罪2 | 唐诡奇谭","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/4507_48_1658133596.png","detailUrl":"/detail/2/detail_34002.html","label":"","is64bit":false},{"softId":34613,"softName":"优酷PC客户端","feature":"乡村爱情18丨守护者们丨掌心丨异人之下2","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/56622_48_1684224480.png","detailUrl":"/detail/13/detail_34613.html","label":"","is64bit":false},{"softId":35986,"softName":"抖音","feature":"记录美好生活","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/24239_48_1643272830.png","detailUrl":"/detail/6/detail_35986.html","label":"","is64bit":false},{"softId":31865,"softName":"芒果TV","feature":"水龙吟 | 花儿与少年7","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/31865_48_1686555263.png","detailUrl":"/detail/5/detail_31865.html","label":"","is64bit":false}],"classObj":{"topicTitle":"video-title","topicBackground":"video-bg","topicTag":"video-tag"}},"main_game_topic":{"id":28,"title":"微信小程序","subtitle":" ","out_img1":"https://webcdn.m.qq.com/4cfdb70095ed3afbad8b947541a5d915.png","out_img2":"","in_img":"https://webcdn.m.qq.com/40f08c04a1983ab6633e907e37ddd1fc.png","weight":5,"soft_list":[{"softId":28270,"softName":"地铁跑酷","feature":"经典3D跑酷，随开随跑，畅享极速！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/undefined_48_1678346039.png","detailUrl":"/detail/10/detail_28270.html","is64bit":false},{"softId":26942,"softName":"欢乐斗地主","feature":"随时随地斗地主！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/undefined_48_1686542153.png","detailUrl":"/detail/2/detail_26942.html","is64bit":false},{"softId":30349,"softName":"躺平发育","feature":"门不倒，人不跑，看看你能撑几秒？","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/undefined_48_1692602395.png","detailUrl":"/detail/9/detail_30349.html","is64bit":false},{"softId":29950,"softName":"JJ象棋","feature":"专业象棋对战平台，以棋会友，棋逢对手！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/undefined_48_1678935000.png","detailUrl":"/detail/10/detail_29950.html","is64bit":false},{"softId":26943,"softName":"腾讯欢乐麻将","feature":"《腾讯欢乐麻将》是腾讯公司出品的一款3D麻将游戏，游戏玩法多样，包含全国各地现有的麻将玩法，包含四川血战麻将、贵阳捉鸡麻将等一系列热门麻将玩法，游戏玩家很多，不愁找不到牌友，还可以和好友开房玩。","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26943_48_1673859993.png","detailUrl":"/detail/3/detail_26943.html","is64bit":false},{"softId":29190,"softName":"植物大战恐龙","feature":"恐龙大战僵尸正版游戏！驾驶僵尸收割机，召唤佣兵，勇闯植物大战僵尸恐龙2梦幻岛，预测植物大战丧尸2冒险未来，投资植物医生小植商城","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/undefined_48_1692602265.png","detailUrl":"/detail/10/detail_29190.html","is64bit":false},{"softId":35696,"softName":"道天录","feature":"轻松修仙做掌门，水墨国风宗门经营修仙游戏","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/undefined_48_1713426089.png","detailUrl":"/detail/16/detail_35696.html","is64bit":false},{"softId":29003,"softName":"扫雷世界","feature":"最强大脑同款扫雷游戏！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/29003_48_1677742995.png","detailUrl":"/detail/3/detail_29003.html","is64bit":false},{"softId":28789,"softName":"多乐够级","feature":"多乐游戏精品打造，山东人的经典手机够级。","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/28789_48_1677486224.png","detailUrl":"/detail/9/detail_28789.html","is64bit":false},{"softId":27740,"softName":"象棋对战","feature":"思维能力大比拼，快来看看谁更厉害！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/27740_48_1673951084.png","detailUrl":"/detail/0/detail_27740.html","is64bit":false},{"softId":27008,"softName":"塔防精灵","feature":"创新自走棋塔防，实时对战！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/undefined_48_1678346073.png","detailUrl":"/detail/8/detail_27008.html","is64bit":false},{"softId":28460,"softName":"全民象棋","feature":"全民象棋，楚河汉界相隔，万马千军纷争！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/28460_48_1676960884.png","detailUrl":"/detail/0/detail_28460.html","is64bit":false},{"softId":29209,"softName":"火柴人大对决","feature":"惊险对决，快来炫出你的骚操作！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/29209_48_1678156961.png","detailUrl":"/detail/9/detail_29209.html","is64bit":false},{"softId":27010,"softName":"全民学霸（微信小游戏）","feature":"在吗？喊你来当校长","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/27010_48_1675239102.png","detailUrl":"/detail/10/detail_27010.html","is64bit":false},{"softId":30261,"softName":"边锋掼蛋（微信小游戏）","feature":"天冷别打颤，快来打掼蛋！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/undefined_48_1679542258.png","detailUrl":"/detail/1/detail_30261.html","is64bit":false},{"softId":29227,"softName":"随机冲突土豆英雄（微信小游戏）","feature":"口袋塔防，随时开战！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/29227_48_1678157138.png","detailUrl":"/detail/7/detail_29227.html","is64bit":false},{"softId":27764,"softName":"热血王座（微信小游戏）","feature":"高爆复古打金传奇，散人玩家的天堂！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/27764_48_1673951007.png","detailUrl":"/detail/4/detail_27764.html","is64bit":false},{"softId":29157,"softName":"空当接龙经典（微信小游戏）","feature":"空当接龙移动卡牌 整理卡牌位置","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/29157_48_1678072647.png","detailUrl":"/detail/17/detail_29157.html","is64bit":false},{"softId":27745,"softName":"JJ麻将（微信小游戏）","feature":"红中血流玩法全新上线，快来体验！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/27745_48_1673950899.png","detailUrl":"/detail/5/detail_27745.html","is64bit":false},{"softId":29184,"softName":"蜘蛛纸牌经典休闲（微信小游戏）","feature":"移动卡牌，整理卡牌","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/29184_48_1678072871.png","detailUrl":"/detail/4/detail_29184.html","is64bit":false},{"softId":28791,"softName":"五子小棋（微信小游戏）","feature":"五子棋双人对战,排位赛,支持好友对战闯关,人机对战,每日闯关等,棋艺小王者,欢迎你来挖掘","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/28791_48_1677486237.png","detailUrl":"/detail/11/detail_28791.html","is64bit":false},{"softId":28268,"softName":"我扫雷贼6（微信小游戏）","feature":"更好玩的扫雷游戏来了,快来试一试!","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/28268_48_1676346614.png","detailUrl":"/detail/8/detail_28268.html","is64bit":false},{"softId":27139,"softName":"肥鹅健身房（微信小游戏）","feature":"来打造属于你的肥鹅健身房！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/27139_48_1675239202.png","detailUrl":"/detail/19/detail_27139.html","is64bit":false},{"softId":28605,"softName":"全民找茬II（微信小游戏）","feature":"这是一个经典的找茬游戏，唯美精致的图中，看似一样但又有多处不同，发挥你的侦探细胞找到不同，通过一个个难关。","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/28605_48_1677034183.png","detailUrl":"/detail/5/detail_28605.html","is64bit":false},{"softId":27752,"softName":"疯狂消消消（微信小游戏）","feature":"甜甜蜜蜜的合成休闲游戏","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/27752_48_1673951343.png","detailUrl":"/detail/12/detail_27752.html","is64bit":false},{"softId":28243,"softName":"多彩贪吃蛇（微信小游戏）","feature":"多彩贪吃蛇，多彩贪吃蛇对决经典游戏。","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/28243_48_1676346476.png","detailUrl":"/detail/3/detail_28243.html","is64bit":false},{"softId":29088,"softName":"天天数独 Sudoku（微信小游戏）","feature":"经典数独游戏，开始愉快的打发时间吧！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/29088_48_1678072079.png","detailUrl":"/detail/8/detail_29088.html","is64bit":false},{"softId":27818,"softName":"多乐升级（微信小游戏）","feature":"好玩的升级游戏，快来感受双升拖拉机的魅力","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/27818_48_1673951068.png","detailUrl":"/detail/18/detail_27818.html","is64bit":false},{"softId":26906,"softName":"英雄杀（微信小游戏）","feature":"英雄杀小游戏是一款经典策略卡牌游戏，在延续了英雄杀经典对战和身份玩法的同时，首创了Roguelike与策略卡牌相结合的挑战模式玩法，带来更多策略更加丰富的有趣体验！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/undefined_48_1678777653.png","detailUrl":"/detail/6/detail_26906.html","is64bit":false}],"key":"main_game_topic","total":29,"totalPage":6,"pageNum":1,"pageSize":5,"currentList":[{"softId":28270,"softName":"地铁跑酷","feature":"经典3D跑酷，随开随跑，畅享极速！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/undefined_48_1678346039.png","detailUrl":"/detail/10/detail_28270.html","is64bit":false},{"softId":26942,"softName":"欢乐斗地主","feature":"随时随地斗地主！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/undefined_48_1686542153.png","detailUrl":"/detail/2/detail_26942.html","is64bit":false},{"softId":30349,"softName":"躺平发育","feature":"门不倒，人不跑，看看你能撑几秒？","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/undefined_48_1692602395.png","detailUrl":"/detail/9/detail_30349.html","is64bit":false},{"softId":29950,"softName":"JJ象棋","feature":"专业象棋对战平台，以棋会友，棋逢对手！","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/undefined_48_1678935000.png","detailUrl":"/detail/10/detail_29950.html","is64bit":false},{"softId":26943,"softName":"腾讯欢乐麻将","feature":"《腾讯欢乐麻将》是腾讯公司出品的一款3D麻将游戏，游戏玩法多样，包含全国各地现有的麻将玩法，包含四川血战麻将、贵阳捉鸡麻将等一系列热门麻将玩法，游戏玩家很多，不愁找不到牌友，还可以和好友开房玩。","logoUrl":"//pc3.gtimg.com/softmgr/logo/48/26943_48_1673859993.png","detailUrl":"/detail/3/detail_26943.html","is64bit":false}],"classObj":{"topicTitle":"game-title","topicBackground":"game-bg","topicTag":"game-tag"}}}
+    const defaultPageIcon = ['/img/pre-page-gray.svg', '/img/after-page.svg']
+    var app = new Vue({
+      el: '#app',
+      data: {
+        indexHotTopic,
+        mainTopics: [main_work_topic,main_video_topic,main_game_topic],
+        feature_topic,
+        catTypeList: catTypeList,
+        catSoft: Object.assign({ c: 0, offset:0, limit:30, list:[], total:0}, catSoft) ,
+        getSoftListByTypeUrl : /^pc.qq.com/.test(window.location.host) ? 'https://luban.m.qq.com/api/public/softReportApi/getSoftList' : 'https://luban.sparta.html5.qq.com/api/public/softReportApi/getSoftList',
+        isLoadMore: false,
+        featurePage: 1,
+        mainPageIcon: [[...defaultPageIcon],[...defaultPageIcon],[...defaultPageIcon]]
+      },
+      mounted() {
+        _initAdtagJs.initDialog({floatUrl:'https://pm.myapp.com/invc/xfspeed/qqpcmgr/download/QQPCDownload320064.exe'})
+      },
+      computed: {
+        mainGameSoftList: function() {
+          return this.main_game_topic.soft_list || []
+        },
+        mainvideoSoftList: function() {
+          return this.main_video_topic.soft_list || []
+        },
+        mainWorkSoftList: function() {
+          return this.main_work_topic.soft_list || []
+        },
+        featureSoftList: function() {
+          return this.feature_topic.soft_list.slice((this.featurePage-1)*8, this.featurePage*8) || []
+        },
+        catSoftList: function() {
+          const {list} = this.catSoft
+          return list.map(item => {
+            const {sn, detailUrl, lg, url, s, c, fe} = item
+            return {
+              softId: s,
+              classId: c,
+              logoUrl: lg,
+              softName: sn,
+              detailUrl: detailUrl,
+              feature: fe
+            }
+          })
+        },
+        currentClassType: function() {
+          return this.catSoft.c
+        },
+        loadMoreText: function() {
+          return this.isLoadMore ? '加载中...' : '加载更多'
+        },
+        iShowLoad: function() {
+          return this.catSoft.list.length < this.catSoft.total
+        }
+      },
+      methods: {
+        goHotPic: function(topicId) {
+          window.location.href = '/hot_topic/topic_'+topicId+'.html'
+        },
+        changeMainTopicPage(num,topicIndex) {
+          const currentTopic = this.mainTopics[topicIndex]
+          const {totalPage, pageNum, pageSize} = currentTopic
+          if((pageNum < totalPage && num > 0) || (pageNum > 1 && num < 0)){
+            currentTopic.pageNum = pageNum + (num)
+            if(currentTopic.pageNum === 1) {
+              this.mainPageIcon[topicIndex][0] = '/img/pre-page-gray.svg'
+            }else if(currentTopic.pageNum === totalPage) {
+              this.mainPageIcon[topicIndex][1] = '/img/after-page-gray.svg'
+            }else {
+              this.mainPageIcon[topicIndex][0] = '/img/pre-page.svg'
+              this.mainPageIcon[topicIndex][1] = '/img/after-page.svg'
+            }
+            currentTopic.currentList = currentTopic.soft_list.slice(( currentTopic.pageNum-1)*pageSize,currentTopic.pageNum*pageSize)
+          }
+        },
+        changeSoftClass(type){
+          if(type === this.currentClassType) {
+            return
+          }
+          this.catSoft.c = type
+          this.catSoft.offset = 0
+          this.getClassMore(true)
+        },
+        changeFeatureSoft() {
+        if(this.featurePage * 8 >= this.feature_topic.soft_list.length) {
+          this.featurePage = 1
+          return
+        }
+          this.featurePage++
+        },
+        getClassMore(reFresh=false) {
+          if(this.isLoadMore) {
+            return
+          }
+          var params = {c:  this.catSoft.c, sort: 0, offset: reFresh ? this.catSoft.offset : (this.catSoft.offset + this.catSoft.limit), limit: this.catSoft.limit}
+          this.isLoadMore = true
+          $.ajax({
+            type: 'GET',
+            url: this.getSoftListByTypeUrl,
+            data: params,
+            cache: true,
+            success: function (data) {
+              this.catSoft.list =reFresh ? data.list :this.catSoft.list.concat(data.list)
+              this.catSoft.offset = data.offset
+              this.catSoft.total = data.total
+              this.isLoadMore = false
+            }.bind(this),
+            error: function (err) {
+              this.isLoadMore = false
+            }.bind(this)
+          });
+        }
+      }
+    })
+  </script>
+<script type="text/javascript">
+  $(function () {
+    seajs.use(["mod.common"], function (commonObj, indexObj) {
+      commonObj.init();
+    });
+  });</script>
+  <script src="https://webcdn.m.qq.com/pcmgr/js/blobdownloadfile.js"></script>
+</html>

@@ -1,0 +1,50 @@
+function confirmDialog({ title = '确认操作', message = '', confirmText = '确认', danger = true } = {}) {
+  return new Promise(resolve => {
+    const dialog = $('#confirm-modal');
+    const form = $('#confirm-form');
+    if (!dialog || !form || typeof dialog.showModal !== 'function') {
+      resolve(window.confirm(message || title));
+      return;
+    }
+    $('#confirm-title').textContent = title;
+    $('#confirm-message').textContent = message;
+    const accept = $('#confirm-accept');
+    accept.textContent = confirmText;
+    accept.className = danger ? 'button danger' : 'button primary';
+    accept.value = 'confirm';
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      form.removeEventListener('submit', onSubmit);
+      resolve(Boolean(ok));
+    };
+    const onSubmit = (event) => {
+      // Cancel is type=button; only the danger/primary accept submits.
+      if (isCancelDialogSubmit(event)) return;
+      // method=dialog closes natively; settle from submitter value.
+      const ok = String(event.submitter?.value || '') === 'confirm';
+      finish(ok);
+    };
+    form.addEventListener('submit', onSubmit);
+    dialog.addEventListener('close', () => finish(dialog.returnValue === 'confirm'), { once: true });
+    try {
+      if (dialog.open) dialog.close('cancel');
+      dialog.returnValue = '';
+      dialog.showModal();
+    } catch {
+      finish(window.confirm(message || title));
+    }
+  });
+}
+
+async function handleDelegatedAction(event) {
+  const btn = event.target.closest('[data-action]');
+  if (!btn || btn.disabled) return;
+  // Ignore pure navigation / form controls
+  const action = btn.dataset.action;
+  if (!action) return;
+  const id = btn.dataset.id;
+  const source = btn.dataset.source;
+  event.preventDefault();
+  e

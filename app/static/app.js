@@ -1,0 +1,867 @@
+const SOURCE_NAMES = {tencent: '腾讯软件中心', qihoo360: '360 软件开放平台', custom_library:'自定义监控库', catalog:'软件目录', github_release:'GitHub Releases', winget:'WinGet', official_json:'官方 JSON', official_appcast:'官方 Appcast'};
+const SOURCE_SHORT = {tencent: '腾讯', qihoo360: '360'};
+const EVENT_NAMES = {store_first_seen: '新软件', store_version_changed: '版本更新', store_metadata_changed: '信息变化', store_disappeared: '疑似下架', library_version_changed:'监控库更新', library_check_failed:'监控失败', library_check_recovered:'监控恢复', source_degraded:'来源降级', source_cooldown:'来源冷却', source_half_open:'恢复探测', source_blocked:'来源阻断', source_recovered:'来源恢复', source_disabled:'来源停用', source_maintenance:'来源维护', review_pending:'等待复核'};
+const EVENT_CLASS = {store_first_seen: 'new', store_version_changed: 'update', store_metadata_changed: 'meta', store_disappeared: 'dead', library_version_changed:'update', library_check_failed:'dead', library_check_recovered:'new', source_degraded:'meta', source_cooldown:'meta', source_half_open:'meta', source_blocked:'dead', source_recovered:'new', source_disabled:'dead', source_maintenance:'meta'};
+const ROLE_NAMES = {owner: '所有者', admin: '管理员', viewer: '只读'};
+const CHANNEL_NAMES = {feishu: '飞书机器人', telegram: 'Telegram Bot', ntfy: 'ntfy', webhook: '通用 Webhook'};
+const STATUS_NAMES = {pending: '待发送', sending: '发送中', retry: '等待重试', sent: '已发送', dead: '失败', queued:'排队', dispatched:'已分发', running: '运行中', succeeded: '成功', failed: '失败', skipped: '已跳过', active:'正常', paused:'暂停', resolving:'检查中', error:'异常', canceled:'已取消', processing:'处理中', partial:'部分成功', unknown:'待检测', healthy:'健康', degraded:'降级', cooldown:'冷却中', half_open:'半开探测', blocked:'已阻断', disabled:'已停用', maintenance:'维护中', network:'网络检测', business:'业务检测', collection:'真实采集', manual:'手动检测', approved:'已通过', rejected:'已拒绝', ignored:'已忽略', expired:'已过期', verified:'已验证', downloading:'下载中', skipped:'已跳过', low:'低风险', medium:'中风险', high:'高风险', critical:'严重风险', unsupported_platform:'非 Windows 节点', valid:'签名有效', notsigned:'未签名', hashmismatch:'哈希不匹配'};
+
+const state = {
+  page: 'overview', me: null, csrf: '', stats: null, config: null,
+  events: [], listings: [], sources: [], runs: [], notifications: [], channels: [], rules: [], team: [], apiKeys: [], audits: [],
+  library: [], libraryStats: null, libraryOffset: 0, libraryLimit: 50, imports: [], tasks: [], activeSearch: null,
+  sourceSummaries: {}, sourceHealthSamples: [], sourceHealthEvents: [], selectedHealthSource: 'tencent',
+  runtimeSummary: null, runtimeTimeline: null, monitoringTimer: null,
+  qualitySummary: null, reviews: [], artifacts: [], activeReview: null
+};
+
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[char]));
+const safeExternalUrl = value => {
+  const url = String(value || '').trim();
+  if (!url) return '';
+  if (url.startsWith('//')) return 'https:' + url; // 协议相对 URL 固定为 https
+  if (/^https?:\/\//i.test(url)) return url;
+  return ''; // javascript:、data:、vbscript: 等一律拒绝
+};
+const safeHostname = value => { try { return new URL(value).hostname; } catch { return ''; } };
+const safeFilename = value => { try { return new URL(value).pathname.split('/').pop() || ''; } catch { return ''; } };
+const initials = value => (String(value || 'R').trim().match(/[\p{L}\p{N}]/u)?.[0] || 'R').toUpperCase();
+const compactNumber = value => new Intl.NumberFormat('zh-CN', {notation: Number(value) >= 10000 ? 'compact' : 'standard', maximumFractionDigits: 1}).format(Number(value || 0));
+/** Server stores UTC. Bare ISO without Z is still treated as UTC to avoid +8h display skew on Chinese Windows. */
+const parseInstant = value => {
+  if (value == null || value === '') return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  if (typeof value === 'number') {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  let text = String(value).trim();
+  if (!text) return null;
+  // Pure YYYY-MM-DD is midnight-local in some engines; pin to UTC midnight so
+  // day-boundary data never shifts into the next day on Chinese Windows.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) text += 'T00:00:00Z';
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)
+    ? text
+    : /T\d{2}:\d{2}/.test(text)
+      ? `${text}Z`
+      : text;
+  const date = new Date(normalized);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+const formatDate = (value, withTime = true) => {
+  const date = parseInstant(value);
+  if (!date) return '—';
+  return new Intl.DateTimeFormat('zh-CN', withTime
+    ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }
+    : { year: 'numeric', month: 'short', day: 'numeric' }
+  ).format(date);
+};
+const relativeTime = value => {
+  const date = parseInstant(value);
+  if (!date) return '从未';
+  const seconds = Math.round((date.getTime() - Date.now()) / 1000);
+  const ranges = [[31536000,'year'],[2592000,'month'],[604800,'week'],[86400,'day'],[3600,'hour'],[60,'minute']];
+  const rtf = new Intl.RelativeTimeFormat('zh-CN', {numeric:'auto'});
+  for (const [amount, unit] of ranges) if (Math.abs(seconds) >= amount) return rtf.format(Math.round(seconds / amount), unit);
+  return rtf.format(seconds, 'second');
+};
+const duration = (start, end) => {
+  const a = parseInstant(start);
+  const b = parseInstant(end);
+  if (!a || !b) return '—';
+  const s = Math.max(0, (b.getTime() - a.getTime()) / 1000);
+  return s < 60 ? `${s.toFixed(1)} 秒` : `${Math.floor(s/60)}分 ${Math.round(s%60)}秒`;
+};
+const cookie = name => document.cookie.split('; ').find(row => row.startsWith(`${name}=`))?.split('=').slice(1).join('=') || '';
+
+/**
+ * Modal forms use method="dialog". Cancel/× are type=button + data-close-dialog.
+ * Legacy value=cancel submitters are still skipped so preventDefault cannot trap them.
+ */
+function isCancelDialogSubmit(event) {
+  const submitter = event?.submitter;
+  if (!submitter) return false;
+  return String(submitter.value || '') === 'cancel';
+}
+
+function closeOpenDialogs() {
+  $$('dialog[open]').forEach(dialog => {
+    try { dialog.close('cancel'); } catch { /* ignore */ }
+  });
+}
+
+
+/** In-app confirm replaces window.confirm for destructive actions. */
+function confirmDialog({ title = '确认操作', message = '', confirmText = '确认', danger = true } = {}) {
+  return new Promise(resolve => {
+    // If a confirm dialog is already open, refuse the new request so two
+    // promises never hang simultaneously (caller resolves false immediately).
+    if (document.querySelector('#confirm-modal')?.open) { resolve(false); return; }
+    const dialog = $('#confirm-modal');
+    const form = $('#confirm-form');
+    if (!dialog || !form || typeof dialog.showModal !== 'function') {
+      resolve(window.confirm(message || title));
+      return;
+    }
+    $('#confirm-title').textContent = title;
+    $('#confirm-message').textContent = message;
+    const accept = $('#confirm-accept');
+    accept.textContent = confirmText;
+    accept.className = danger ? 'button danger' : 'button primary';
+    accept.value = 'confirm';
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      form.removeEventListener('submit', onSubmit);
+      resolve(Boolean(ok));
+    };
+    const onSubmit = (event) => {
+      // Cancel is type=button; only the danger/primary accept submits.
+      if (isCancelDialogSubmit(event)) return;
+      // method=dialog closes natively; settle from submitter value.
+      const ok = String(event.submitter?.value || '') === 'confirm';
+      finish(ok);
+    };
+    form.addEventListener('submit', onSubmit);
+    dialog.addEventListener('close', () => finish(dialog.returnValue === 'confirm'), { once: true });
+    try {
+      if (dialog.open) dialog.close('cancel');
+      dialog.returnValue = '';
+      dialog.showModal();
+    } catch {
+      finish(window.confirm(message || title));
+    }
+  });
+}
+
+async function handleDelegatedAction(event) {
+  const btn = event.target.closest('[data-action]');
+  if (!btn || btn.disabled) return;
+  // Ignore pure navigation / form controls
+  const action = btn.dataset.action;
+  if (!action) return;
+  const id = btn.dataset.id;
+  const source = btn.dataset.source;
+  event.preventDefault();
+  event.stopPropagation();
+  try {
+    if (action === 'test-channel') return void testChannel(id, btn);
+    if (action === 'delete-channel') return void deleteChannel(id);
+    if (action === 'edit-rule') return void openRuleModal(state.rules.find(r => r.id === id));
+    if (action === 'delete-rule') return void deleteRule(id);
+    if (action === 'retry-notification') {
+      await api(`/notifications/${id}/retry`, { method: 'POST' });
+      toast('已重新入队', '', 'success');
+      return void loadNotificationsPage();
+    }
+    if (action === 'revoke-key') return void revokeApiKey(id);
+    if (action === 'library-check') return void checkLibraryItem(id, btn);
+    if (action === 'library-edit') return void openLibraryModal(state.library.find(x => x.id === id));
+    if (action === 'library-delete') return void deleteLibraryItem(id);
+    if (action === 'retry-task') {
+      await api(`/tasks/${id}/retry`, { method: 'POST' });
+      toast('任务已重新排队', '', 'success');
+      return void loadTasks();
+    }
+    if (action === 'cancel-task') {
+      const ok = await confirmDialog({
+        title: '取消任务',
+        message: '确定取消该排队/重试中的任务？已开始执行的任务可能仍会跑完当前尝试。',
+        confirmText: '取消任务',
+        danger: true,
+      });
+      if (!ok) return;
+      await api(`/tasks/${id}/cancel`, { method: 'POST' });
+      toast('任务已取消', '', 'success');
+      return void loadTasks();
+    }
+    if (action === 'retry-artifact') {
+      await api(`/quality/artifacts/${id}/retry`, { method: 'POST' });
+      toast('验证任务已重新排队', '', 'success');
+      return void loadQuality();
+    }
+    if (action === 'crawl-source') return void crawlSource(source, btn);
+    if (action === 'probe-source') return void probeSource(source, btn);
+    if (action === 'half-open-source') return void halfOpenSource(source, btn);
+    if (action === 'configure-source') return void openSourceControl(source);
+  } catch (error) {
+    toast('操作失败', error.message, 'error');
+  }
+}
+
+
+/** FastAPI detail may be string | object | validation array — never pass raw objects to Error/toast. */
+function formatApiDetail(detail, fallback = '请求失败') {
+  if (detail == null || detail === '') return fallback;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail.map(item => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object') {
+        const loc = Array.isArray(item.loc) ? item.loc.filter(x => x !== 'body' && x !== 'query').join('.') : '';
+        const msg = item.msg || item.message || JSON.stringify(item);
+        return loc ? `${loc}: ${msg}` : String(msg);
+      }
+      return String(item);
+    }).filter(Boolean);
+    return parts.join('；') || fallback;
+  }
+  if (typeof detail === 'object') {
+    if (typeof detail.msg === 'string') return detail.msg;
+    if (typeof detail.message === 'string') return detail.message;
+    try { return JSON.stringify(detail); } catch { return fallback; }
+  }
+  return String(detail);
+}
+
+async function api(path, options = {}) {
+  const method = (options.method || 'GET').toUpperCase();
+  const headers = new Headers(options.headers || {});
+  if (options.body && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json');
+  if (!['GET','HEAD','OPTIONS'].includes(method)) headers.set('X-CSRF-Token', state.csrf || decodeURIComponent(cookie('radar_csrf')));
+  const response = await fetch(`/api/v1${path}`, {...options, method, headers});
+  if (response.status === 401) { location.replace('/login'); throw new Error('登录状态已失效'); }
+  const type = response.headers.get('content-type') || '';
+  const data = type.includes('application/json') ? await response.json().catch(() => ({})) : await response.text();
+  if (!response.ok) {
+    const message = typeof data === 'object' && data !== null
+      ? formatApiDetail(data.detail ?? data, `请求失败 ${response.status}`)
+      : (data || `请求失败 ${response.status}`);
+    throw new Error(message);
+  }
+  return data;
+}
+
+function toast(title, message = '', type = 'info') {
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  const safeMessage = message == null || message === '' ? '' : formatApiDetail(message, typeof message === 'string' ? message : '');
+  el.innerHTML = `<span class="toast-icon">${type === 'success' ? '✓' : type === 'error' ? '!' : 'i'}</span><div><strong>${escapeHtml(title)}</strong><small>${escapeHtml(safeMessage)}</small></div><button aria-label="关闭">×</button>`;
+  $('#toast-stack').append(el);
+  const remove = () => el.remove();
+  $('button', el).addEventListener('click', remove);
+  setTimeout(remove, 5000);
+}
+
+function setLoading(button, loading = true) {
+  if (!button) return;
+  button.disabled = loading;
+  button.dataset.oldText ||= button.innerHTML;
+  button.innerHTML = loading ? '<span>处理中…</span>' : button.dataset.oldText;
+}
+
+function softwareIcon(item) {
+  // Store feeds occasionally use icon URLs with leading whitespace,
+  // protocol-relative (//cdn.example/…) or plain http:// prefixes. Trim and
+  // pin to https so the strict img-src CSP (self, data:, https:) never
+  // blocks them.
+  const icon = item.icon_url
+    ? (item.icon_url.trim().replace(/^\/\//, 'https://').replace(/^http:\/\//i, 'https://') || null)
+    : null;
+  const image = icon ? `<img src="${escapeHtml(icon)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : escapeHtml(initials(item.name));
+  return `<span class="software-icon">${image}</span>`;
+}
+function sourceBadge(source) { return `<span class="badge source">${escapeHtml(SOURCE_NAMES[source] || source)}</span>`; }
+function eventBadge(type) { return `<span class="badge ${EVENT_CLASS[type] || 'meta'}">${escapeHtml(EVENT_NAMES[type] || type)}</span>`; }
+function statusBadge(status) { return `<span class="badge ${escapeHtml(status)}">${escapeHtml(STATUS_NAMES[status] || status)}</span>`; }
+
+async function loadMe() {
+  const data = await api('/auth/me');
+  state.me = data;
+  state.csrf = data.csrf_token;
+  const {user, workspace} = data;
+  $('#user-name').textContent = user.display_name;
+  $('#greeting-name').textContent = user.display_name;
+  $('#user-role').textContent = ROLE_NAMES[user.role] || user.role;
+  $('#user-avatar').textContent = initials(user.display_name);
+  $('#workspace-name').textContent = workspace.name;
+  $('#workspace-plan').textContent = '自托管 · 免费';
+  $('#workspace-avatar').textContent = initials(workspace.name);
+  const admin = ['owner','admin'].includes(user.role);
+  $$('.admin-only').forEach(el => el.hidden = !admin);
+  $$('.owner-only').forEach(el => el.hidden = user.role !== 'owner');
+}
+
+function setPage(page, updateHash = true) {
+  if (!$(`[data-page-panel="${page}"]`)) page = 'overview';
+  if (page === 'monitoring' && !['owner','admin'].includes(state.me?.user?.role)) page = 'overview';
+  if (page !== 'monitoring' && state.monitoringTimer) { clearInterval(state.monitoringTimer); state.monitoringTimer = null; }
+  state.page = page;
+  $$('.page').forEach(panel => panel.classList.toggle('is-active', panel.dataset.pagePanel === page));
+  $$('.nav-item').forEach(item => item.classList.toggle('is-active', item.dataset.page === page));
+  document.body.classList.remove('sidebar-open');
+  if (updateHash) history.replaceState(null, '', `#${page}`);
+  loadPage(page).catch(error => toast('加载失败', error.message, 'error'));
+  window.scrollTo({top: 0, behavior: 'smooth'});
+}
+
+async function loadPage(page) {
+  if (page === 'overview') return loadOverview();
+  if (page === 'events') return loadEvents();
+  if (page === 'catalog') return loadCatalog();
+  if (page === 'library') return loadLibrary();
+  if (page === 'search') return Promise.resolve();
+  if (page === 'imports') return loadImports();
+  if (page === 'tasks') return loadTasks();
+  if (page === 'quality') return loadQuality();
+  if (page === 'monitoring') return loadMonitoring();
+  if (page === 'sources') return loadSources();
+  if (page === 'notifications') return loadNotificationsPage();
+  if (page === 'team') return loadTeam();
+  if (page === 'settings') return loadSettings();
+}
+
+async function loadOverview() {
+  const [stats, events, sources, config] = await Promise.all([
+    api('/dashboard/stats'), api('/events?limit=8'), api('/source-states'), api('/system/config')
+  ]);
+  Object.assign(state, {stats, events, sources, config});
+  renderOverviewMetrics(stats);
+  renderTrend(stats.trend);
+  renderDonut(stats.source_breakdown);
+  renderRecentEvents(events);
+  renderOverviewSources(sources, config);
+  renderConfigWarning(config);
+  updateNavBadges(stats);
+}
+
+function metricIcon(type) {
+  const icons = {
+    software: '<svg viewBox="0 0 24 24"><path d="m4 5 8-3 8 3-8 3-8-3Zm0 6 8 3 8-3M4 17l8 3 8-3"/></svg>',
+    new: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+    update: '<svg viewBox="0 0 24 24"><path d="M20 6v6h-6M4 18v-6h6M18.5 9A7 7 0 0 0 6 6.5L4 9m2 6a7 7 0 0 0 12.5 2.5L20 15"/></svg>',
+    health: '<svg viewBox="0 0 24 24"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg>'
+  }; return icons[type];
+}
+function renderOverviewMetrics(stats) {
+  const items = [
+    {label:'软件实体', value:stats.total_software, foot:`${compactNumber(stats.total_listings)} 个商店条目`, type:'software', color:'var(--primary)', soft:'var(--primary-soft)'},
+    {label:'今日新软件', value:stats.new_today, foot:'首次进入雷达的条目', type:'new', color:'var(--green)', soft:'var(--green-soft)'},
+    {label:'今日版本更新', value:stats.updates_today, foot:`近 7 天 ${compactNumber(stats.events_7d)} 条动态`, type:'update', color:'var(--cyan)', soft:'var(--cyan-soft)'},
+    {label:'数据源在线', value:`${stats.active_sources}/${stats.source_total}`, foot:`通知成功率 ${stats.notification_success_rate}%`, type:'health', color:'var(--orange)', soft:'var(--orange-soft)'}
+  ];
+  $('#overview-metrics').innerHTML = items.map(item => `<article class="metric-card" style="--metric-color:${item.color};--metric-soft:${item.soft}"><div class="metric-top"><span class="metric-label">${item.label}</span><span class="metric-icon">${metricIcon(item.type)}</span></div><strong class="metric-value">${typeof item.value === 'number' ? compactNumber(item.value) : item.value}</strong><div class="metric-foot">${item.foot}</div></article>`).join('');
+}
+
+function renderTrend(data) {
+  const el = $('#trend-chart');
+  const width = 900, height = 245, pad = {l:38,r:14,t:15,b:30};
+  const max = Math.max(1, ...data.flatMap(d => [d.new, d.updates]));
+  const x = index => pad.l + index * ((width - pad.l - pad.r) / Math.max(data.length - 1, 1));
+  const y = value => pad.t + (height - pad.t - pad.b) * (1 - value / max);
+  const points = key => data.map((d,i) => `${x(i)},${y(d[key])}`).join(' ');
+  const grid = [0,.25,.5,.75,1].map(v => { const yy = y(max*v); return `<line class="chart-grid-line" x1="${pad.l}" x2="${width-pad.r}" y1="${yy}" y2="${yy}"/><text class="chart-axis-label" x="${pad.l-8}" y="${yy+3}" text-anchor="end">${Math.round(max*v)}</text>`; }).join('');
+  const labels = data.map((d,i) => i % 2 === 0 || i === data.length-1 ? `<text class="chart-axis-label" x="${x(i)}" y="${height-7}" text-anchor="middle">${(d.date||'').slice(5).replace('-','/')}</text>` : '').join('');
+  const area = `${pad.l},${height-pad.b} ${points('new')} ${width-pad.r},${height-pad.b}`;
+  el.innerHTML = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="14天动态趋势"><defs><linearGradient id="area-new" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b5ce2" stop-opacity=".22"/><stop offset="1" stop-color="#5b5ce2" stop-opacity="0"/></linearGradient></defs>${grid}<polygon class="chart-area-new" points="${area}"/><polyline class="chart-line-new" points="${points('new')}"/><polyline class="chart-line-update" points="${points('updates')}"/>${data.map((d,i)=>`<circle class="chart-dot" cx="${x(i)}" cy="${y(d.new)}" r="3.3" fill="#5b5ce2"><title>${d.date||''} 新软件 ${d.new}</title></circle><circle class="chart-dot" cx="${x(i)}" cy="${y(d.updates)}" r="3.3" fill="#1bb7c9"><title>${d.date||''} 更新 ${d.updates}</title></circle>`).join('')}${labels}</svg>`;
+}
+
+function renderDonut(rows) {
+  const total = rows.reduce((sum,row)=>sum+row.count,0);
+  const colors = ['#5b5ce2','#1bb7c9','#ee8a24','#18a66a','#dc4c64'];
+  let offset = 0;
+  const segments = rows.slice(0,5).map((row,index) => { const start = total ? offset/total*100 : 0; offset += row.count; const end = total ? offset/total*100 : 0; return `${colors[index]} ${start}% ${end}%`; });
+  $('#source-donut').style.background = `conic-gradient(${segments.join(',') || 'var(--line) 0 100%'})`;
+  $('#source-donut').innerHTML = `<span>${compactNumber(total)}<small>条目</small></span>`;
+  $('#source-legend').innerHTML = rows.slice(0,5).map((row,index)=>`<div class="donut-item"><i style="background:${colors[index]}"></i><span>${escapeHtml(SOURCE_NAMES[row.source] || row.source)}</span><strong>${compactNumber(row.count)}</strong></div>`).join('') || '<p>暂无数据</p>';
+}
+
+function renderRecentEvents(events) {
+  $('#recent-events').innerHTML = events.length ? events.map(event => {
+    const cls = EVENT_CLASS[event.event_type] || 'meta';
+    const icon = event.event_type === 'store_first_seen' ? '+' : event.event_type === 'store_version_changed' ? '↗' : '≡';
+    const detail = event.event_type === 'store_version_changed' ? `${event.old_version || '未知'} → ${event.new_version || '未知'}` : `${SOURCE_NAMES[event.listing.source] || event.listing.source} · ${event.listing.version_claimed || '版本未知'}`;
+    return `<div class="activity-item" data-event-id="${event.id}"><span class="event-icon ${cls}">${icon}</span><div class="activity-copy"><strong>${escapeHtml(event.listing.name)}</strong><p>${escapeHtml(EVENT_NAMES[event.event_type])} · ${escapeHtml(detail)}</p></div><span class="activity-time">${escapeHtml(relativeTime(event.created_at))}</span></div>`;
+  }).join('') : '<div class="empty-state">暂无动态。首次成功采集只建立基线，第二次开始才会产生事件。</div>';
+  $$('.activity-item', $('#recent-events')).forEach((el,index) => el.addEventListener('click', () => openDetail(events[index].listing, events[index])));
+}
+
+function renderOverviewSources(sources, config) {
+  const sourceMap = Object.fromEntries(sources.map(row => [row.source,row]));
+  $('#overview-sources').innerHTML = Object.entries(config.sources).map(([source,cfg]) => {
+    const row = sourceMap[source]; const lastOk = parseInstant(row?.last_success_at); const healthy = lastOk && Date.now() - lastOk.getTime() < cfg.interval_minutes*60*1000*3;
+    const cls = row?.consecutive_failures ? 'failed' : row?.baseline_completed_at && healthy ? 'healthy' : 'waiting';
+    const label = row?.consecutive_failures ? `${row.consecutive_failures} 次连续失败` : row?.baseline_completed_at ? '基线已建立' : '等待首次基线';
+    return `<div class="source-health-item"><div class="source-health-top"><span class="source-health-name"><i class="source-logo ${source}">${SOURCE_SHORT[source]}</i>${SOURCE_NAMES[source]}</span><i class="status-dot ${cls}"></i></div><small>${label} · 最近成功 ${relativeTime(row?.last_success_at)}</small><div class="progress"><span style="width:${row?.baseline_completed_at ? (healthy?100:65) : 28}%"></span></div></div>`;
+  }).join('');
+}
+function renderConfigWarning(config) {
+  const banner = $('#config-warning');
+  if (!config.warnings?.length) { banner.hidden = true; return; }
+  banner.hidden = false; $('#config-warning-text').textContent = config.warnings.join('；');
+}
+function updateNavBadges(stats) {
+  const event = $('#nav-event-badge'); event.textContent = Number(stats.new_today||0) + Number(stats.updates_today||0); event.hidden = !Number(event.textContent);
+  const notify = $('#nav-notify-badge'); notify.textContent = stats.notifications_pending; notify.hidden = !stats.notifications_pending;
+}
+
+async function loadEvents() {
+  const params = new URLSearchParams({limit:'300'});
+  const q = $('#events-query').value.trim(); const source = $('#events-source').value; const type = $('#events-type').value;
+  if (q) params.set('q',q); if (source) params.set('source',source); if (type) params.set('event_type',type);
+  state.events = await api(`/events?${params}`); renderEventsTable();
+}
+function renderEventsTable() {
+  $('#events-meta').textContent = `显示 ${state.events.length} 条动态`;
+  $('#events-table').innerHTML = state.events.length ? state.events.map((event,index) => {
+    const item = event.listing;
+    const version = event.event_type === 'store_version_changed' ? `<span class="version-change">${escapeHtml(event.old_version || '未知')} <i>→</i> ${escapeHtml(event.new_version || '未知')}</span>` : escapeHtml(item.version_claimed || '未知');
+    return `<tr data-index="${index}"><td>${eventBadge(event.event_type)}</td><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small></div></div></td><td>${version}</td><td>${sourceBadge(item.source)}</td><td>${escapeHtml(item.category || '—')}</td><td title="${escapeHtml(event.created_at)}">${formatDate(event.created_at)}</td><td><button class="row-action" aria-label="查看详情">›</button></td></tr>`;
+  }).join('') : '<tr><td class="empty-state" colspan="7">没有匹配的动态</td></tr>';
+  $$('tr[data-index]', $('#events-table')).forEach(row => row.addEventListener('click', () => { const event = state.events[Number(row.dataset.index)]; openDetail(event.listing,event); }));
+}
+
+async function loadCatalog() {
+  const params = new URLSearchParams({limit:'500'});
+  const q = $('#catalog-query').value.trim(); const source = $('#catalog-source').value; const active = $('#catalog-active').value; const detail = $('#catalog-detail').value;
+  if (q) params.set('q',q); if (source) params.set('source',source); if (active) params.set('active',active); if (detail) params.set('detail_state',detail);
+  state.listings = await api(`/listings?${params}`); renderCatalog();
+}
+function detailStateBadge(state) {
+  return {live: `\u003cspan class="badge succeeded"\u003e可追溯\u003c/span\u003e`, dead: `\u003cspan class="badge failed" title="详情页曾验证为 404（可能已下架），原始快照仍保存在证据仓库"\u003e详情已失效\u003c/span\u003e`, placeholder: `\u003cspan class="badge meta" title="商店推荐位条目，无公开详情页"\u003e占位条目\u003c/span\u003e`}[state] || '';
+}
+function renderCatalog() {
+  $('#catalog-meta').textContent = `显示 ${state.listings.length} 个软件条目`;
+  $('#catalog-table').innerHTML = state.listings.length ? state.listings.map((item,index)=>`<tr data-index="${index}"><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small></div></div></td><td><strong>${escapeHtml(item.version_claimed || '未知')}</strong></td><td>${sourceBadge(item.source)}</td><td>${escapeHtml(item.category || '—')}</td><td>${formatDate(item.store_date,false)}</td><td>${escapeHtml(relativeTime(item.last_seen_at))}</td><td>${statusBadge(item.is_active ? 'active' : 'inactive')}</td><td>${detailStateBadge(item.detail_url_state)}</td></tr>`).join('') : '<tr><td class="empty-state" colspan="8">暂无软件条目</td></tr>';
+  $$('tr[data-index]', $('#catalog-table')).forEach(row => row.addEventListener('click', () => openDetail(state.listings[Number(row.dataset.index)])));
+}
+
+async function exportCatalog() {
+  const params = new URLSearchParams({});
+  const q = $('#catalog-query').value.trim(); const source = $('#catalog-source').value; const detail = $('#catalog-detail').value;
+  if (q) params.set('q',q); if (source) params.set('source',source); if (detail) params.set('detail_state',detail);
+  try {
+    const csv = await api(`/listings/export?${params}`);
+    const blob = new Blob(['\ufeff' + csv], {type: 'text/csv;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `listings_${Date.now()}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+    toast('已导出 CSV', `${csv.trim().split('\n').length - 1} 行`, 'success');
+  } catch (error) { toast('导出失败', error.message, 'error'); }
+}
+
+async function loadSources() {
+  const [sources,runs,config,stats] = await Promise.all([api('/source-states'),api('/crawl-runs?limit=80'),api('/system/config'),api('/dashboard/stats')]);
+  const summaryEntries = await Promise.all(Object.keys(config.sources).map(async source=>{
+    try{return [source,await api(`/source-health/${source}/summary?hours=24`)];}catch(error){return [source,{error:error.message,state:sources.find(row=>row.source===source)}];}
+  }));
+  Object.assign(state,{sources,runs,config,stats,sourceSummaries:Object.fromEntries(summaryEntries)});
+  const available=Object.keys(config.sources); if(!available.includes(state.selectedHealthSource))state.selectedHealthSource=available[0]||'tencent';
+  $('#source-health-filter').value=state.selectedHealthSource;
+  renderSourceHealthMetrics(); renderSourceCards(); renderCrawlRuns(); await loadSourceHealthHistory(state.selectedHealthSource);
+}
+function healthStatusBadge(status){return statusBadge(status||'unknown');}
+function secondsRemaining(value){const date=parseInstant(value);if(!date)return 0;return Math.max(0,Math.ceil((date.getTime()-Date.now())/1000));}
+function humanSeconds(value){const seconds=Math.max(0,Number(value||0));if(seconds<60)return `${seconds} 秒`;if(seconds<3600)return `${Math.ceil(seconds/60)} 分钟`;if(seconds<86400)return `${Math.ceil(seconds/3600)} 小时`;return `${Math.ceil(seconds/86400)} 天`;}
+function renderSourceHealthMetrics(){
+  const rows=state.sources||[]; const summaries=Object.values(state.sourceSummaries||{}).filter(x=>!x.error);
+  const healthy=rows.filter(x=>x.health_status==='healthy').length; const cooling=rows.filter(x=>['cooldown','blocked','half_open'].includes(x.health_status)).length;
+  const average=rows.length?Math.round(rows.reduce((sum,x)=>sum+Number(x.health_score||0),0)/rows.length):0;
+  const rates=summaries.map(x=>x.success_rate).filter(x=>x!==null&&x!==undefined); const success=rates.length?Math.round(rates.reduce((a,b)=>a+b,0)/rates.length*10)/10:'—';
+  $('#source-health-metrics').innerHTML=[{l:'健康来源',v:`${healthy}/${rows.length}`},{l:'冷却 / 阻断',v:cooling},{l:'平均健康分',v:average},{l:'24h 检测成功率',v:success==='—'?'—':`${success}%`}].map(x=>`<div class="mini-metric"><span>${x.l}</span><strong>${x.v}</strong></div>`).join('');
+}
+function sourceAlert(row){
+  if(!row)return ['等待首次检测',''];
+  if(row.health_status==='cooldown')return [`冷却剩余 ${humanSeconds(secondsRemaining(row.cooldown_until))} · ${row.cooldown_reason||'自动熔断'}`,'is-warning'];
+  if(row.health_status==='blocked')return [`访问已阻断 · ${row.cooldown_reason||row.last_error||'等待管理员处理'}`,'is-critical'];
+  if(row.health_status==='degraded')return [`来源降级 · ${row.last_error||'错误率升高，已自动降速'}`,'is-warning'];
+  if(row.health_status==='half_open')return [`半开恢复 · 仅放行 ${row.half_open_remaining||0} 个探测额度`,'is-warning'];
+  if(row.health_status==='disabled')return ['来源已停用，不会执行采集或探测','is-critical'];
+  if(row.health_status==='maintenance')return ['维护模式，不会执行自动任务','is-warning'];
+  return [`最近探测 ${relativeTime(row.last_probe_at)} · ${row.last_probe_records||0} 条业务记录`,''];
+}
+function renderSourceCards() {
+  const states = Object.fromEntries(state.sources.map(s=>[s.source,s]));
+  const breakdown = Object.fromEntries(state.stats.source_breakdown.map(s=>[s.source,s.count]));
+  $('#source-cards').innerHTML = Object.entries(state.config.sources).map(([source,cfg])=>{
+    const row = states[source]; const latest = state.runs.find(run=>run.source===source); const ready = !!row?.baseline_completed_at; const summary=state.sourceSummaries[source]||{};
+    const [alert,alertClass]=sourceAlert(row); const score=Math.round(row?.health_score||0); const successRate=summary.success_rate===null||summary.success_rate===undefined?'—':`${summary.success_rate}%`;
+    const canHalfOpen=['cooldown','blocked','degraded'].includes(row?.health_status);
+    return `<article class="card source-card"><div class="source-card-top"><div class="source-card-title"><span class="source-logo ${source}">${SOURCE_SHORT[source]}</span><div><strong>${SOURCE_NAMES[source]}</strong><small>${cfg.enabled?'配置启用':'环境关闭'} · 正常周期 ${cfg.interval_minutes} 分钟</small></div></div><div class="source-card-health">${healthStatusBadge(row?.health_status)}<span class="badge source">${score} 分</span></div></div><div class="source-card-score"><span>健康度</span><div class="progress"><span style="width:${score}%"></span></div><strong>${score}%</strong></div><div class="source-card-alert ${alertClass}" title="${escapeHtml(alert)}">${escapeHtml(alert.slice(0,150))}</div><div class="source-card-stats"><div><span>目录条目</span><strong>${compactNumber(breakdown[source]||0)}</strong></div><div><span>24h 成功率</span><strong>${successRate}</strong></div><div><span>P95 延迟</span><strong>${summary.p95_latency_ms?`${Math.round(summary.p95_latency_ms)}ms`:'—'}</strong></div></div><div class="source-card-foot"><span>${ready ? `最近成功 ${relativeTime(row.last_success_at)}` : '首次成功后建立基线'} · ${Number(row?.current_rpm_limit)?.toFixed?.(1)||0} RPM</span><div class="source-card-actions"><button type="button" class="button subtle admin-only" data-action="probe-source" data-source="${source}">检测</button><button type="button" class="button subtle admin-only" data-action="crawl-source" data-source="${source}" ${cfg.enabled?'':'disabled'}>采集</button>${canHalfOpen?`<button type="button" class="button warning admin-only" data-action="half-open-source" data-source="${source}">半开</button>`:''}<button type="button" class="button subtle admin-only" data-action="configure-source" data-source="${source}">策略</button></div></div></article>`;
+  }).join('');
+  applyRoleVisibility();
+}
+function renderCrawlRuns() {
+  $('#crawl-runs-table').innerHTML = state.runs.length ? state.runs.map(run=>`<tr><td>${sourceBadge(run.source)}</td><td>${statusBadge(run.status)}</td><td>${formatDate(run.started_at)}</td><td>${duration(run.started_at,run.finished_at)}</td><td>${run.fetched_count}</td><td>${run.new_count}</td><td>${run.changed_count}</td><td>${run.error_count}</td><td><span title="${escapeHtml(run.message||'')}">${escapeHtml((run.message||'—').slice(0,100))}</span></td></tr>`).join('') : '<tr><td class="empty-state" colspan="9">暂无采集记录</td></tr>';
+}
+let healthSeq = 0;
+async function loadSourceHealthHistory(source){
+  state.selectedHealthSource=source;
+  const seq=++healthSeq;
+  const [samples,events]=await Promise.all([api(`/source-health/${source}/samples?hours=168&limit=300`),api(`/source-health/${source}/events?limit=100`)]);
+  if(seq!==healthSeq)return;
+  state.sourceHealthSamples=samples; state.sourceHealthEvents=events; renderSourceHealthHistory();
+}
+function renderSourceHealthHistory(){
+  $('#source-health-table').innerHTML=state.sourceHealthSamples.length?state.sourceHealthSamples.map(row=>`<tr><td>${formatDate(row.created_at)}</td><td>${escapeHtml(STATUS_NAMES[row.probe_type]||row.probe_type)}</td><td>${healthStatusBadge(row.health_status)}</td><td>${row.http_status===null||row.http_status===undefined?'—':row.http_status}</td><td>${row.latency_ms===null||row.latency_ms===undefined?'—':`${Math.round(row.latency_ms)} ms`}</td><td>${row.parsed_records||0}</td><td><span class="source-health-result ${row.success?'ok':'fail'}">${row.success?'✓ 可用':'× 失败'}</span></td><td><span class="error-text" title="${escapeHtml(row.error||'')}">${escapeHtml(row.error||'—')}</span></td></tr>`).join(''):'<tr><td class="empty-state" colspan="8">暂无可用性检测记录</td></tr>';
+  $('#source-health-events-table').innerHTML=state.sourceHealthEvents.length?state.sourceHealthEvents.map(row=>`<tr><td>${formatDate(row.created_at)}</td><td>${row.old_status?healthStatusBadge(row.old_status):''} <span>→</span> ${healthStatusBadge(row.new_status)}</td><td><span title="${escapeHtml(row.reason)}">${escapeHtml(row.reason.slice(0,180))}</span></td></tr>`).join(''):'<tr><td class="empty-state" colspan="3">暂无状态变化</td></tr>';
+}
+async function probeSource(source,button){setLoading(button,true);try{const result=await api(`/source-health/${source}/probe`,{method:'POST'});toast(result.success?'来源可用':'来源检测失败',result.success?`${SOURCE_NAMES[source]} · ${Math.round(result.latency_ms||0)}ms · ${result.parsed_records} 条`:result.error,result.success?'success':'error');await loadSources();}catch(e){toast('检测失败',e.message,'error');}finally{setLoading(button,false);}}
+async function probeAll(button){setLoading(button,true);try{const enabled=Object.entries((state.config||await api('/system/config')).sources).filter(([,cfg])=>cfg.enabled).map(([source])=>source);const results=[];for(const source of enabled)results.push(await api(`/source-health/${source}/probe`,{method:'POST'}));const ok=results.filter(x=>x.success).length;toast('可用性检测完成',`${ok}/${results.length} 个来源可用`,ok===results.length?'success':'info');await loadSources();}catch(e){toast('检测失败',e.message,'error');}finally{setLoading(button,false);}}
+async function halfOpenSource(source,button){setLoading(button,true);try{await api(`/source-health/${source}/half-open`,{method:'POST'});toast('已进入半开状态','系统只会放行有限探测流量','success');await loadSources();}catch(e){toast('操作失败',e.message,'error');}finally{setLoading(button,false);}}
+function openSourceControl(source){
+  const row=state.sources.find(item=>item.source===source);if(!row)return;const form=$('#source-control-form');form.reset();form.elements.source.value=source;form.elements.base_rpm_limit.value=row.base_rpm_limit||4;form.elements.base_concurrency.value=row.base_concurrency||1;form.elements.failure_threshold.value=row.policy_json?.failure_threshold||3;form.elements.success_threshold.value=row.policy_json?.success_threshold||2;form.elements.max_cooldown_seconds.value=row.policy_json?.max_cooldown_seconds||86400;form.elements.cooldown_minutes.value=60;form.elements.cooldown_reason.value='管理员手动冷却';$('#source-control-title').textContent=`${SOURCE_NAMES[source]} · 访问策略`;$('#source-control-summary').innerHTML=[['当前状态',STATUS_NAMES[row.health_status]||row.health_status],['健康分',Math.round(row.health_score||0)],['当前速率',`${Number(row.current_rpm_limit||0).toFixed(1)} RPM`],['连续失败',row.consecutive_failures||0]].map(([l,v])=>`<div><span>${l}</span><strong>${escapeHtml(v)}</strong></div>`).join('');$('#source-control-modal').showModal();
+}
+async function submitSourceControl(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget,fd=new FormData(form),source=fd.get('source');const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const body={base_rpm_limit:Number(fd.get('base_rpm_limit')),base_concurrency:Number(fd.get('base_concurrency')),failure_threshold:Number(fd.get('failure_threshold')),success_threshold:Number(fd.get('success_threshold')),max_cooldown_seconds:Number(fd.get('max_cooldown_seconds'))};try{await api(`/source-health/${source}/policy`,{method:'PATCH',body:JSON.stringify(body)});$('#source-control-modal').close();toast('访问策略已保存','','success');await loadSources();}catch(e){toast('保存失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
+async function startSourceCooldown(){const form=$('#source-control-form'),fd=new FormData(form),source=fd.get('source');try{await api(`/source-health/${source}/cooldown`,{method:'POST',body:JSON.stringify({minutes:Number(fd.get('cooldown_minutes')),reason:fd.get('cooldown_reason')||'管理员手动冷却'})});$('#source-control-modal').close();toast('来源已进入冷却','冷却期间任务会延迟，不会丢失','success');await loadSources();}catch(e){toast('操作失败',e.message,'error');}}
+async function sourceModeAction(mode){const form=$('#source-control-form'),source=form.elements.source.value;try{if(mode==='half-open')await api(`/source-health/${source}/half-open`,{method:'POST'});else await api(`/source-health/${source}/mode/${mode}`,{method:'POST',body:JSON.stringify({reason:`管理员设置 ${mode}`})});$('#source-control-modal').close();toast('来源状态已更新','','success');await loadSources();}catch(e){toast('操作失败',e.message,'error');}}
+async function crawlSource(source, button) {
+  setLoading(button,true); try { const run = await api(`/crawl/${source}`,{method:'POST'}); toast(`${SOURCE_NAMES[source]} ${run.status==='skipped'?'未执行':'采集完成'}`, run.status==='skipped'?(run.message||'来源处于冷却或阻断状态'):`获取 ${run.fetched_count}，新增 ${run.new_count}，变化 ${run.changed_count}`, run.status==='succeeded'?'success':'info'); await loadSources(); } catch(e){toast('采集失败',e.message,'error');} finally {setLoading(button,false);}
+}
+async function crawlAll(button) {
+  setLoading(button,true); try { const enabled = Object.entries((state.config || await api('/system/config')).sources).filter(([,v])=>v.enabled).map(([k])=>k); const results=[]; for(const source of enabled) results.push(await api(`/crawl/${source}`,{method:'POST'})); toast('全部采集已处理', results.map(r=>`${SOURCE_NAMES[r.source]} ${STATUS_NAMES[r.status]||r.status}`).join(' · '),'success'); await loadPage(state.page); } catch(e){toast('采集失败',e.message,'error');} finally{setLoading(button,false);}
+}
+
+async function loadNotificationsPage() {
+  const [notifications,channels,rules] = await Promise.all([api('/notifications?limit=300'),api('/channels'),api('/watch-rules')]);
+  Object.assign(state,{notifications,channels,rules}); renderNotificationMetrics(); renderChannels(); renderRules(); renderNotificationQueue();
+}
+function renderNotificationMetrics() {
+  const counts = {pending:0,sending:0,retry:0,sent:0,dead:0}; state.notifications.forEach(n=>counts[n.status]=(counts[n.status]||0)+1);
+  const delivered = counts.sent+counts.dead; const rate = delivered ? Math.round(counts.sent/delivered*1000)/10 : 100;
+  $('#notification-metrics').innerHTML = [{l:'启用渠道',v:state.channels.filter(c=>c.is_enabled).length},{l:'订阅规则',v:state.rules.filter(r=>r.is_enabled).length},{l:'等待发送',v:counts.pending+counts.sending+counts.retry},{l:'发送成功率',v:`${rate}%`}].map(x=>`<div class="mini-metric"><span>${x.l}</span><strong>${x.v}</strong></div>`).join('');
+}
+function renderChannels() {
+  $('#channels-grid').innerHTML = state.channels.length ? state.channels.map(channel=>{
+    const hint = Object.values(channel.config_hint||{}).filter(v=>v!==false&&v!=='').join(' · ') || '配置已加密';
+    return `<article class="card channel-card"><div class="channel-card-top"><span class="channel-type-icon ${channel.channel_type}">${channel.channel_type==='feishu'?'飞':channel.channel_type==='telegram'?'TG':channel.channel_type==='ntfy'?'N':'⌁'}</span>${statusBadge(channel.is_enabled?'active':'inactive')}</div><h3>${escapeHtml(channel.name)}</h3><p>${escapeHtml(CHANNEL_NAMES[channel.channel_type])}<br>${escapeHtml(hint)}</p><div class="channel-meta"><small>${channel.last_test_at ? `测试 ${relativeTime(channel.last_test_at)} · ${channel.last_test_status}` : '尚未测试'}</small><div class="channel-actions admin-only"><button type="button" class="row-action" data-action="test-channel" data-id="${channel.id}" title="测试">✓</button><button type="button" class="row-action" data-action="delete-channel" data-id="${channel.id}" title="删除">×</button></div></div></article>`;
+  }).join('') : `<div class="channel-empty"><div><strong>还没有通知渠道</strong><span>添加飞书、Telegram、ntfy 或 Webhook 后，匹配事件即可自动推送。</span></div></div>`;
+  applyRoleVisibility();
+}
+function renderRules() {
+  $('#rules-table').innerHTML = state.rules.length ? state.rules.map(rule=>`<tr><td><strong>${escapeHtml(rule.name)}</strong></td><td>${(rule.event_types||[]).map(eventBadge).join(' ') || '<span class="badge source">全部</span>'}</td><td>${(rule.sources||[]).map(sourceBadge).join(' ') || '<span class="badge source">全部</span>'}</td><td><span>${escapeHtml([...(rule.keywords||[]),...(rule.categories||[])].join('、') || '不限')}</span></td><td>${rule.channel_ids?.length ? `${rule.channel_ids.length} 个指定渠道` : '全部启用渠道'}</td><td>${statusBadge(rule.is_enabled?'active':'inactive')}</td><td><div class="admin-only"><button type="button" class="row-action" data-action="edit-rule" data-id="${rule.id}">编辑</button><button type="button" class="row-action" data-action="delete-rule" data-id="${rule.id}">×</button></div></td></tr>`).join('') : '<tr><td class="empty-state" colspan="7">暂无订阅规则</td></tr>';
+  applyRoleVisibility();
+}
+function renderNotificationQueue() {
+  $('#notifications-table').innerHTML = state.notifications.length ? state.notifications.map(row=>`<tr><td>${statusBadge(row.status)}</td><td>${escapeHtml(CHANNEL_NAMES[row.channel]||row.channel)}</td><td><div class="software-cell"><span class="software-icon">${escapeHtml(initials(row.payload_json?.name||row.payload_json?.source_name))}</span><div><strong>${escapeHtml(row.payload_json?.name||row.payload_json?.source_name||'测试消息')}</strong><small>${escapeHtml(row.payload_json?.source_name||'')}</small></div></div></td><td>${eventBadge(row.payload_json?.event_type||'store_metadata_changed')}</td><td>${row.attempt_count}</td><td>${formatDate(row.created_at)}</td><td><span class="error-text" title="${escapeHtml(row.last_error||'')}">${escapeHtml(row.last_error||'—')}</span></td><td>${['dead','retry'].includes(row.status)?`<button type="button" class="row-action admin-only" data-action="retry-notification" data-id="${row.id}">↻</button>`:''}</td></tr>`).join('') : '<tr><td class="empty-state" colspan="8">暂无通知任务</td></tr>';
+  applyRoleVisibility();
+}
+
+function channelFieldMarkup(type) {
+  if (type==='feishu') return '<label>Webhook URL<input name="webhook_url" type="url" required placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."></label><label>签名密钥（可选）<input name="secret" type="password" autocomplete="new-password"></label>';
+  if (type==='telegram') return '<label>Bot Token<input name="bot_token" type="password" required autocomplete="new-password"></label><label>Chat ID<input name="chat_id" required placeholder="例如：-100123456789"></label>';
+  if (type==='ntfy') return '<label>服务器地址<input name="server_url" type="url" value="https://ntfy.sh"></label><label>Topic<input name="topic" required></label><label>访问 Token（可选）<input name="token" type="password"></label><label>优先级<select name="priority"><option value="3">默认</option><option value="4">高</option><option value="5">紧急</option></select></label>';
+  return '<label>Webhook URL<input name="url" type="url" required></label><label>Bearer Token（可选）<input name="bearer_token" type="password"></label><label>HMAC 签名密钥（推荐）<input name="signing_secret" type="password" autocomplete="new-password"></label><small>请求包含 X-Radar-Timestamp、X-Radar-Delivery 与 X-Radar-Signature，接收端应校验 5 分钟时钟窗口并去重。</small>';
+}
+function openChannelModal() { $('#channel-form').reset(); $('#channel-type').value='feishu'; $('#channel-fields').innerHTML=channelFieldMarkup('feishu'); $('#channel-modal').showModal(); }
+async function testChannel(id,button){setLoading(button,true);try{const result=await api(`/channels/${id}/test`,{method:'POST'}); if(result.status==='sent')toast('测试消息已发送','','success');else throw new Error(result.error||'发送失败');await loadNotificationsPage();}catch(e){toast('测试失败',e.message,'error');}finally{setLoading(button,false);}}
+async function deleteChannel(id){const ok=await confirmDialog({title:'删除通知渠道',message:'删除后，依赖该渠道的订阅规则将无法投递；已排队的通知任务可能发送失败。',confirmText:'删除渠道',danger:true});if(!ok)return;try{await api(`/channels/${id}`,{method:'DELETE'});toast('渠道已删除','','success');loadNotificationsPage();}catch(e){toast('删除失败',e.message,'error');}}
+function openRuleModal(rule=null){
+  const form=$('#rule-form'); form.reset(); form.elements.id.value=rule?.id||''; form.elements.name.value=rule?.name||''; form.elements.is_enabled.checked=rule?.is_enabled??true;
+  $$('input[name="event_types"]',form).forEach(input=>input.checked=rule ? rule.event_types.includes(input.value) : ['store_first_seen','store_version_changed','library_version_changed','review_pending'].includes(input.value));
+  $$('input[name="sources"]',form).forEach(input=>input.checked=rule?.sources?.includes(input.value)||false);
+  form.elements.keywords.value=(rule?.keywords||[]).join(', '); form.elements.categories.value=(rule?.categories||[]).join(', ');
+  $('#rule-channel-options').innerHTML=state.channels.length?state.channels.map(c=>`<label><input type="checkbox" name="channel_ids" value="${c.id}" ${rule?.channel_ids?.includes(c.id)?'checked':''}> ${escapeHtml(c.name)}</label>`).join(''):'<small>请先添加通知渠道</small>';
+  $('#rule-modal').showModal();
+}
+async function deleteRule(id){const ok=await confirmDialog({title:'删除订阅规则',message:'删除后，匹配该规则的事件将不再触发通知。',confirmText:'删除规则',danger:true});if(!ok)return;try{await api(`/watch-rules/${id}`,{method:'DELETE'});toast('规则已删除','','success');loadNotificationsPage();}catch(e){toast('删除失败',e.message,'error');}}
+
+async function loadTeam() {
+  const [team,apiKeys,audits]=await Promise.all([api('/team'),api('/api-keys'),api('/audit-logs?limit=100')]); Object.assign(state,{team,apiKeys,audits}); renderTeam(); renderApiKeys(); renderAudits();
+}
+function renderTeam(){ $('#team-table').innerHTML=state.team.map(user=>`<tr><td><div class="software-cell"><span class="avatar">${escapeHtml(initials(user.display_name))}</span><div><strong>${escapeHtml(user.display_name)}</strong><small>${escapeHtml(user.email)}</small></div></div></td><td><span class="badge source">${ROLE_NAMES[user.role]}</span></td><td>${statusBadge(user.is_active?'active':'inactive')}</td><td>${relativeTime(user.last_login_at)}</td><td>${formatDate(user.created_at,false)}</td></tr>`).join('')||'<tr><td class="empty-state" colspan="5">暂无成员</td></tr>'; }
+function renderApiKeys(){ $('#api-key-list').innerHTML=state.apiKeys.length?state.apiKeys.map(key=>`<div class="api-key-item"><div><strong>${escapeHtml(key.name)}</strong><small>${escapeHtml(key.prefix)}… · ${key.last_used_at?'最近使用 '+relativeTime(key.last_used_at):'从未使用'}</small></div><button type="button" class="row-action" data-action="revoke-key" data-id="${key.id}" title="吊销">×</button></div>`).join(''):'<div class="empty-state">暂无 API Key</div>'; }
+function renderAudits(){ $('#audit-table').innerHTML=state.audits.length?state.audits.map(log=>`<tr><td>${formatDate(log.created_at)}</td><td><code>${escapeHtml(log.action)}</code></td><td>${escapeHtml([log.resource_type,log.resource_id].filter(Boolean).join(' · ')||'—')}</td><td>${escapeHtml(log.ip_address||'—')}</td><td>${escapeHtml(JSON.stringify(log.metadata_json||{}).slice(0,120))}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="5">暂无审计记录</td></tr>'; }
+async function revokeApiKey(id){const ok=await confirmDialog({title:'吊销 API Key',message:'吊销后，使用该 Key 的脚本与外部系统将立即无法调用接口。',confirmText:'立即吊销',danger:true});if(!ok)return;try{await api(`/api-keys/${id}`,{method:'DELETE'});toast('API Key 已吊销','','success');loadTeam();}catch(e){toast('操作失败',e.message,'error');}}
+
+async function loadSettings() { const canAdmin=['owner','admin'].includes(state.me?.user?.role); const [config,stats,runtime]=await Promise.all([api('/system/config'),api('/dashboard/stats'),canAdmin?api('/system/runtime-health'):Promise.resolve({instances:[],healthy_instance_count:0,stale_instance_count:0})]); Object.assign(state,{config,stats,runtime}); renderSettings(); }
+function renderSettings(){
+  const {user,workspace}=state.me;
+  $('#workspace-settings').innerHTML=[['工作区',workspace.name],['标识',workspace.slug],['部署模式','自托管 · 免费'],['当前账号',user.email],['账号角色',ROLE_NAMES[user.role]]].map(([a,b])=>`<div><dt>${a}</dt><dd>${escapeHtml(b)}</dd></div>`).join('');
+  $('#system-settings').innerHTML=[['应用版本',state.config.version],['运行环境',state.config.environment],['软件实体',compactNumber(state.stats.total_software)],['任务架构',state.config.architecture?.mode||'分布式'],['消息总线',state.config.architecture?.message_bus||'NATS JetStream'],['通知 Worker',state.config.notifications_enabled?'已启用':'已关闭'],['环境通知',state.config.environment_channels.join('、')||'未配置']].map(([a,b])=>`<div><dt>${a}</dt><dd>${escapeHtml(b)}</dd></div>`).join('');
+  const instances=state.runtime?.instances||[]; $('#service-health-list').innerHTML=instances.length?instances.map(row=>`<div class="readiness-item"><span class="readiness-icon ${row.healthy?'ok':'warn'}">${row.healthy?'✓':'!'}</span><div><strong>${escapeHtml(row.service_name)}</strong><small>${escapeHtml(row.lane)} · ${escapeHtml(row.hostname)}:${row.process_id} · ${relativeTime(row.last_seen_at)}</small></div><span class="badge ${row.healthy?'succeeded':'failed'}">${row.healthy?'健康':'过期'}</span></div>`).join(''):'<div class="empty-state">Viewer 无权查看，或尚未收到服务心跳</div>';
+  const checks=[
+    {ok:!state.config.warnings.some(w=>w.includes('APP_SECRET_KEY')),title:'应用密钥',desc:'使用至少 32 字符的随机 APP_SECRET_KEY'},
+    {ok:!state.config.warnings.some(w=>w.includes('BOOTSTRAP_ADMIN_PASSWORD')),title:'管理员密码',desc:'已替换首次部署默认密码'},
+    {ok:state.config.environment!=='production'||!state.config.warnings.some(w=>w.includes('COOKIE_SECURE')),title:'HTTPS Cookie',desc:'生产环境启用 COOKIE_SECURE'},
+    {ok:state.channels?.length>0||state.config.environment_channels.length>0,title:'通知渠道',desc:'至少配置一个可用通知目标'},
+    {ok:state.stats.active_sources>0,title:'数据源采集',desc:'至少一个来源最近成功采集'},
+    {ok:state.stats.source_total>0,title:'数据持久化',desc:'PostgreSQL / SQLite 连接正常'}
+  ];
+  $('#readiness-list').innerHTML=checks.map(c=>`<div class="readiness-item"><span class="readiness-icon ${c.ok?'ok':'warn'}">${c.ok?'✓':'!'}</span><div><strong>${c.title}</strong><small>${c.desc}</small></div><span class="badge ${c.ok?'succeeded':'pending'}">${c.ok?'已通过':'待处理'}</span></div>`).join('');
+}
+
+function setDetailDrawer(open){
+  const drawer = $('#detail-drawer');
+  drawer.classList.toggle('is-open', open);
+  if (!open && document.activeElement && drawer.contains(document.activeElement)) {
+    // Release focus before hiding: Chrome blocks aria-hidden on an ancestor
+    // of the focused element (inert's focus eviction is async, so the
+    // synchronous aria-hidden assignment below would otherwise be rejected).
+    document.activeElement.blur();
+  }
+  // inert both blocks focus and removes the subtree from the a11y tree, which
+  // aria-hidden alone cannot do while a descendant still holds focus.
+  drawer.inert = !open;
+  drawer.setAttribute('aria-hidden', String(!open));
+}
+
+function openDetail(item,event=null){
+  $('#drawer-title').textContent=item.name; const version=event?.event_type==='store_version_changed'?`${event.old_version||'未知'} → ${event.new_version||'未知'}`:(item.version_claimed||'未知');
+  $('#drawer-body').innerHTML=`<div class="detail-hero">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed||'开发商未知')}</small></div></div><div class="detail-grid"><div class="detail-stat"><span>当前版本</span><strong>${escapeHtml(version)}</strong></div><div class="detail-stat"><span>来源</span><strong>${escapeHtml(SOURCE_NAMES[item.source]||item.source)}</strong></div><div class="detail-stat"><span>分类</span><strong>${escapeHtml(item.category||'—')}</strong></div><div class="detail-stat"><span>商店 ID</span><strong>${escapeHtml(item.store_item_id)}</strong></div><div class="detail-stat"><span>首次发现</span><strong>${formatDate(item.first_seen_at)}</strong></div><div class="detail-stat"><span>最近见到</span><strong>${formatDate(item.last_seen_at)}</strong></div></div>${event?`<div class="detail-section"><h3>本次变化</h3><p>${escapeHtml(EVENT_NAMES[event.event_type])}\n变化字段：${escapeHtml((event.changed_fields||[]).join('、')||'—')}\n检测时间：${formatDate(event.created_at)}</p></div>`:''}<div class="detail-section"><h3>软件描述</h3><p>${escapeHtml(item.description||'当前来源未提供软件描述。')}</p></div><div class="detail-section"><h3>可追溯证据</h3>${item.detail_url?`<a class="evidence-link" href="${safeExternalUrl(item.detail_url)}" target="_blank" rel="noopener noreferrer"><span>打开原始商店页面</span><strong>↗</strong></a>`:(item.detail_url_state==='dead'?'<p>该条目详情页已失效（可能已下架），原始采集快照仍保存在证据仓库。</p>':'<p>该条目为商店推荐位占位条目，无公开详情页，原始采集快照仍保存在证据仓库。</p>')}</div>`;
+  setDetailDrawer(true);
+}
+function closeDetail(){ setDetailDrawer(false); }
+
+function applyRoleVisibility(){ if(!state.me)return; const role=state.me.user.role; $$('.admin-only').forEach(el=>el.hidden=!['owner','admin'].includes(role)); $$('.owner-only').forEach(el=>el.hidden=role!=='owner'); }
+
+let searchSeq = 0;
+async function globalSearch(query){
+  const box=$('#search-results'); if(query.trim().length<2){box.hidden=true;return;}
+  const seq=++searchSeq;
+  try{const rows=await api(`/listings?q=${encodeURIComponent(query.trim())}&limit=8`); if(seq!==searchSeq)return; box.innerHTML=rows.length?rows.map((item,index)=>`<button class="search-result" data-index="${index}">${softwareIcon(item)}<span><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed||SOURCE_NAMES[item.source]||item.source)} · ${escapeHtml(item.version_claimed||'版本未知')}</small></span></button>`).join(''):'<div class="empty-state">没有找到软件</div>'; box.hidden=false; $$('.search-result',box).forEach(btn=>btn.addEventListener('click',()=>{openDetail(rows[Number(btn.dataset.index)]);box.hidden=true;}));}catch(e){box.hidden=true;}
+}
+
+
+function listFrom(value){ return String(value||'').split(/[,，;；]/).map(s=>s.trim()).filter(Boolean); }
+function confidenceBadge(value){ const n=Number(value||0); const label=n>=.85?'高可信':n>=.65?'可信':n>=.45?'待确认':'证据不足'; const cls=n>=.85?'succeeded':n>=.65?'active':n>=.45?'pending':'error'; return `<span class="badge ${cls}" title="${Math.round(n*100)}%">${label} ${Math.round(n*100)}%</span>`; }
+function sourceTypeName(value){ return ({auto:'自动识别',catalog:'现有目录',github:'GitHub Releases',winget:'WinGet',appcast:'Appcast',json:'JSON 更新端点',html:'HTML',manual:'手工维护'})[value]||value; }
+
+async function loadLibrary(){
+  const params=new URLSearchParams({limit:String(state.libraryLimit),offset:String(state.libraryOffset)}); const q=$('#library-query').value.trim(), status=$('#library-status').value, enabled=$('#library-enabled').value;
+  if(q)params.set('q',q); if(status)params.set('status',status); if(enabled)params.set('enabled',enabled);
+  const [stats,items]=await Promise.all([api('/library/stats'),api(`/library/items?${params}`)]); state.libraryStats=stats; state.library=items; renderLibrary();
+}
+function renderLibrary(){
+  const s=state.libraryStats||{}; $('#library-metrics').innerHTML=[{l:'监控软件',v:s.total||0},{l:'已启用',v:s.enabled||0},{l:'高可信版本',v:s.verified_versions||0},{l:'异常待处理',v:s.errors||0}].map(x=>`<div class="mini-metric"><span>${x.l}</span><strong>${compactNumber(x.v)}</strong></div>`).join('');
+  $('#library-meta').textContent=`显示第 ${state.libraryOffset+1}–${state.libraryOffset+state.library.length} 个监控条目`; $('#library-page').textContent=`第 ${Math.floor(state.libraryOffset/state.libraryLimit)+1} 页`; $('#library-prev').disabled=state.libraryOffset===0; $('#library-next').disabled=state.library.length<state.libraryLimit;
+  $('#library-table').innerHTML=state.library.length?state.library.map((item,index)=>`<tr data-library-index="${index}"><td><div class="software-cell"><span class="software-icon">${escapeHtml(initials(item.name))}</span><div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher||item.tags?.join(' · ')||'发布者未知')}</small></div></div></td><td><strong>${escapeHtml(item.current_version||'等待基线')}</strong><small class="table-sub">${item.evidence_count||0} 条证据</small></td><td><span class="badge source">${escapeHtml(sourceTypeName(item.source_type))}</span></td><td>${confidenceBadge(item.confidence)}</td><td>${item.check_interval_minutes} 分钟</td><td title="${escapeHtml(item.next_check_at||'')}">${relativeTime(item.next_check_at)}</td><td>${statusBadge(item.status)}</td><td><div class="row-actions"><button type="button" class="row-action admin-only" data-action="library-check" data-id="${item.id}" title="立即检查">↻</button><button type="button" class="row-action admin-only" data-action="library-edit" data-id="${item.id}" title="编辑">✎</button><button type="button" class="row-action admin-only" data-action="library-delete" data-id="${item.id}" title="删除">×</button></div></td></tr>`).join(''):'<tr><td class="empty-state" colspan="8">监控库为空，可手动添加或从 Excel 导入</td></tr>';
+  applyRoleVisibility();
+  $$('tr[data-library-index]', $('#library-table')).forEach(row=>row.addEventListener('click',e=>{if(e.target.closest('button'))return;openLibraryDetail(state.library[Number(row.dataset.libraryIndex)]);}));
+}
+async function openLibraryDetail(item){
+  const drawer=$('#detail-drawer'); drawer.dataset.loadingId=item.id;
+  $('#drawer-title').textContent=item.name; $('#drawer-body').innerHTML='<div class="skeleton-list"></div>'; setDetailDrawer(true);
+  try{const data=await api(`/library/items/${item.id}/history?limit=30`); if(drawer.dataset.loadingId!==item.id)return; const selected=data.observations.filter(x=>x.is_selected).slice(0,10); const checks=data.checks.slice(0,12); $('#drawer-body').innerHTML=`<div class="detail-hero"><span class="software-icon">${escapeHtml(initials(item.name))}</span><div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher||'发布者未知')}</small></div></div><div class="detail-grid"><div class="detail-stat"><span>当前版本</span><strong>${escapeHtml(item.current_version||'等待基线')}</strong></div><div class="detail-stat"><span>可信度</span><strong>${Math.round((item.confidence||0)*100)}%</strong></div><div class="detail-stat"><span>来源</span><strong>${escapeHtml(sourceTypeName(item.source_type))}</strong></div><div class="detail-stat"><span>证据数量</span><strong>${item.evidence_count||0}</strong></div><div class="detail-stat"><span>最近成功</span><strong>${relativeTime(item.last_success_at)}</strong></div><div class="detail-stat"><span>下次检查</span><strong>${relativeTime(item.next_check_at)}</strong></div></div><div class="detail-section"><h3>选中证据</h3>${selected.length?selected.map(obs=>`<a class="evidence-link" href="${safeExternalUrl(obs.source_url||'#')}" ${obs.source_url?'target="_blank" rel="noopener noreferrer"':''}><span><strong>${escapeHtml(obs.source_name)}</strong><small>${escapeHtml(obs.observed_version)} · 综合 ${Math.round(obs.final_score*100)}%</small></span><strong>${obs.is_selected?'✓':'↗'}</strong></a>`).join(''):'<p>尚无版本证据。</p>'}</div><div class="detail-section"><h3>检查历史</h3><div class="timeline">${checks.length?checks.map(c=>`<div class="timeline-item"><i class="${c.status}"></i><div><strong>${escapeHtml(c.selected_version||c.error||'未获得版本')}</strong><small>${formatDate(c.created_at)} · ${STATUS_NAMES[c.status]||c.status}${c.changed?' · 检测到更新':''}</small></div></div>`).join(''):'<p>暂无检查记录。</p>'}</div></div>${item.official_url?`<div class="detail-section"><h3>官方入口</h3><a class="evidence-link" href="${safeExternalUrl(item.official_url)}" target="_blank" rel="noopener noreferrer"><span>${escapeHtml(item.official_url)}</span><strong>↗</strong></a></div>`:''}`;}catch(e){$('#drawer-body').innerHTML=`<div class="empty-state">${escapeHtml(e.message)}</div>`;}
+}
+function openLibraryModal(item=null){ const form=$('#library-item-form'); form.reset(); form.elements.id.value=item?.id||''; $('#library-modal-title').textContent=item?'编辑监控软件':'添加监控软件'; $('#check-now-row').hidden=!!item; if(item){for(const key of ['name','publisher','official_url','source_type','source_ref','current_version','version_channel','check_interval_minutes','priority'])if(form.elements[key])form.elements[key].value=item[key]??''; form.elements.tags.value=(item.tags||[]).join(', '); form.elements.aliases.value=(item.aliases||[]).join(', '); for(const key of ['version_path','published_at_path','detail_url_path','css_selector','version_regex'])form.elements[key].value=item.source_config?.[key]||''; form.elements.is_enabled.checked=item.is_enabled; form.elements.notify_on_update.checked=item.notify_on_update;} $('#library-item-modal').showModal(); }
+async function submitLibraryItem(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget,fd=new FormData(form),id=fd.get('id');const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const body={name:fd.get('name'),publisher:fd.get('publisher')||null,official_url:fd.get('official_url')||null,source_type:fd.get('source_type'),source_ref:fd.get('source_ref')||null,current_version:fd.get('current_version')||null,version_channel:fd.get('version_channel'),check_interval_minutes:Number(fd.get('check_interval_minutes')),priority:Number(fd.get('priority')),tags:listFrom(fd.get('tags')),aliases:listFrom(fd.get('aliases')),source_config:Object.fromEntries(['version_path','published_at_path','detail_url_path','css_selector','version_regex'].map(k=>[k,fd.get(k)]).filter(([,v])=>v)),is_enabled:fd.get('is_enabled')==='on',notify_on_update:fd.get('notify_on_update')==='on',check_now:fd.get('check_now')==='on'};try{await api(id?`/library/items/${id}`:'/library/items',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('#library-item-modal').close();toast(id?'监控软件已更新':'监控软件已添加',body.check_now&&!id?'检查任务已进入队列':'','success');loadLibrary();}catch(e){toast('保存失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
+async function checkLibraryItem(id,button){setLoading(button,true);try{const result=await api(`/library/items/${id}/check`,{method:'POST'});toast('检查任务已创建',result.task_id,'success');loadTasks().catch(()=>{});}catch(e){toast('创建任务失败',e.message,'error');}finally{setLoading(button,false);}}
+async function deleteLibraryItem(id){const ok=await confirmDialog({title:'删除监控软件',message:'将同时删除该条目的检查历史与相关观察记录，且不可恢复。',confirmText:'删除条目',danger:true});if(!ok)return;try{await api(`/library/items/${id}`,{method:'DELETE'});toast('已删除','','success');loadLibrary();}catch(e){toast('删除失败',e.message,'error');}}
+
+async function loadImports(){state.imports=await api('/library/imports?limit=100');renderImports();}
+function renderImports(){ $('#imports-table').innerHTML=state.imports.length?state.imports.map((row,index)=>`<tr data-import-index="${index}"><td><strong>${escapeHtml(row.filename)}</strong><small class="table-sub">${escapeHtml((row.id||'').slice(0,8))}</small></td><td>${statusBadge(row.status)}</td><td>${row.total_rows}</td><td>${row.imported_rows}</td><td>${row.updated_rows}</td><td><span>${row.skipped_rows} / ${row.error_rows}</span></td><td>${formatDate(row.created_at)}</td><td>${duration(row.started_at,row.finished_at)}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="8">暂无导入记录</td></tr>'; $$('tr[data-import-index]',$('#imports-table')).forEach(row=>row.addEventListener('click',()=>openImportDetail(state.imports[Number(row.dataset.importIndex)]))); }
+function openImportDetail(row){ $('#drawer-title').textContent=`导入 · ${row.filename}`; const errors=row.errors||[]; $('#drawer-body').innerHTML=`<div class="detail-grid"><div class="detail-stat"><span>状态</span><strong>${escapeHtml(STATUS_NAMES[row.status]||row.status)}</strong></div><div class="detail-stat"><span>总行数</span><strong>${row.total_rows}</strong></div><div class="detail-stat"><span>新增</span><strong>${row.imported_rows}</strong></div><div class="detail-stat"><span>更新</span><strong>${row.updated_rows}</strong></div><div class="detail-stat"><span>跳过</span><strong>${row.skipped_rows}</strong></div><div class="detail-stat"><span>错误</span><strong>${row.error_rows}</strong></div></div><div class="detail-section"><h3>错误预览</h3>${errors.length?`<div class="error-list">${errors.map(e=>`<div><strong>${e.row?`第 ${e.row} 行`:'文件级错误'}</strong><small>${escapeHtml(e.name||'')}</small><p>${escapeHtml(e.error||'')}</p></div>`).join('')}</div>`:'<p>没有行级错误。</p>'}</div>`; setDetailDrawer(true); }
+async function submitImport(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget,fd=new FormData(form),file=fd.get('file');if(!file?.size){toast('请选择文件','','error');return;}const params=new URLSearchParams({default_interval_minutes:fd.get('default_interval_minutes'),check_after_import:fd.get('check_after_import')==='on'});const button=form.querySelector('[type="submit"]');setLoading(button,true);try{const result=await api(`/library/imports?${params}`,{method:'POST',body:new FormData(form)});$('#import-modal').close();toast('导入任务已创建',`${result.filename} · ${result.task_id}`,'success');setPage('imports');}catch(e){toast('导入失败',e.message,'error');}finally{setLoading(button,false);}}
+
+async function loadTasks(){const params=new URLSearchParams({limit:'300'});if($('#tasks-type').value)params.set('task_type',$('#tasks-type').value);if($('#tasks-status').value)params.set('status',$('#tasks-status').value);state.tasks=await api(`/tasks?${params}`);renderTasks();const active=state.tasks.filter(t=>['queued','dispatched','running','retry'].includes(t.status)).length;const badge=$('#nav-task-badge');badge.textContent=active;badge.hidden=!active;}
+function renderTasks(){ $('#tasks-table').innerHTML=state.tasks.length?state.tasks.map(t=>`<tr><td><strong>${escapeHtml(({ 'library.import':'Excel 导入','library.check_all':'全库检查编排','monitor.check':'版本检查','software.search':'版本溯源搜索','artifact.verify':'制品静态验证'})[t.task_type]||t.task_type)}</strong><small class="table-sub">${escapeHtml((t.id||'').slice(0,8))}</small></td><td>${statusBadge(t.status)}</td><td>${t.priority}</td><td>${t.attempt_count}/${t.max_attempts}</td><td>${formatDate(t.created_at)}</td><td>${duration(t.started_at,t.finished_at)}</td><td><span class="task-message" title="${escapeHtml(t.last_error||JSON.stringify(t.result||{}))}">${escapeHtml((t.last_error||JSON.stringify(t.result||{})).slice(0,120)||'—')}</span></td><td>${['failed','retry'].includes(t.status)?`<button type="button" class="row-action admin-only" data-action="retry-task" data-id="${t.id}" title="重试">↻</button>`:''}${['queued','dispatched','retry'].includes(t.status)?`<button type="button" class="row-action admin-only" data-action="cancel-task" data-id="${t.id}" title="取消">×</button>`:''}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="8">暂无任务</td></tr>';applyRoleVisibility();}
+
+async function submitVersionSearch(event){event.preventDefault();const form=event.currentTarget,fd=new FormData(form);const body={query:fd.get('query'),publisher:fd.get('publisher')||null,official_url:fd.get('official_url')||null,source_type:fd.get('source_type'),source_ref:fd.get('source_ref')||null,source_config:Object.fromEntries(['version_path','css_selector','version_regex'].map(k=>[k,fd.get(k)]).filter(([,v])=>v))};const button=$('#run-version-search');setLoading(button,true);$('#search-progress').hidden=false;$('#version-search-result').innerHTML='';try{const created=await api('/search/resolve',{method:'POST',body:JSON.stringify(body)});state.activeSearch=created.id;await pollSearch(created.id,body);}catch(e){$('#search-progress').hidden=true;$('#version-search-result').innerHTML=`<div class="empty-hero error"><span>!</span><strong>搜索失败</strong><p>${escapeHtml(e.message)}</p></div>`;}finally{setLoading(button,false);}}
+async function pollSearch(id,input){for(let i=0;i<60;i++){const row=await api(`/search/requests/${id}`);if(row.status==='succeeded'){if(state.page==='search'){renderVersionSearch(row.result,input);$('#search-progress').hidden=true;}return;}if(row.status==='failed'){throw new Error(row.error||'解析任务失败');}await new Promise(r=>setTimeout(r,1200));}throw new Error('任务仍在运行，可前往任务中心继续查看');}
+async function loadQuality(){
+  const reviewStatus=$('#review-status')?.value??'pending'; const artifactStatus=$('#artifact-status')?.value??'';
+  const [summary,reviews,artifacts]=await Promise.all([
+    api('/quality/summary'),
+    api(`/quality/reviews?limit=300${reviewStatus?`&status=${encodeURIComponent(reviewStatus)}`:''}`),
+    api(`/quality/artifacts?limit=300${artifactStatus?`&status=${encodeURIComponent(artifactStatus)}`:''}`)
+  ]);
+  Object.assign(state,{qualitySummary:summary,reviews,artifacts}); renderQuality();
+}
+function riskBadge(row){return `<span class="badge ${escapeHtml(row.severity)}">${escapeHtml(STATUS_NAMES[row.severity]||row.severity)} · ${Math.round(row.risk_score)}</span>`;}
+function renderQuality(){
+  const q=state.qualitySummary||{};
+  $('#quality-metrics').innerHTML=[
+    {l:'待复核更新',v:q.pending_reviews||0},{l:'高风险待办',v:q.high_risk_reviews||0},{l:'制品验证中',v:q.artifacts_in_progress||0},{l:'制品失败',v:q.artifact_failures||0}
+  ].map(x=>`<div class="mini-metric"><span>${x.l}</span><strong>${compactNumber(x.v)}</strong></div>`).join('');
+  const badge=$('#nav-review-badge'); badge.textContent=q.pending_reviews||0; badge.hidden=!Number(q.pending_reviews||0);
+  $('#review-table').innerHTML=state.reviews.length?state.reviews.map(row=>{
+    const reasons=(row.reasons||[]).slice(0,2).map(x=>x.message).join('；')||'未记录原因';
+    return `<tr data-review-id="${row.id}"><td>${riskBadge(row)}</td><td><strong>${escapeHtml(row.software?.name||'未知软件')}</strong><small class="table-sub">${escapeHtml(row.software?.publisher||'发布者未知')}</small></td><td><span class="version-change">${escapeHtml(row.current_version||'未建立基线')} <i>→</i> ${escapeHtml(row.proposed_version)}</span></td><td>${sourceBadge(row.selected_source_type||'unknown')}</td><td><span title="${escapeHtml((row.reasons||[]).map(x=>x.message).join('；'))}">${escapeHtml(reasons.slice(0,120))}</span></td><td>${formatDate(row.created_at)}</td><td><button class="row-action" title="查看复核详情">›</button></td></tr>`;
+  }).join(''):'<tr><td class="empty-state" colspan="7">当前没有匹配的复核记录</td></tr>';
+  $$('[data-review-id]',$('#review-table')).forEach(row=>row.addEventListener('click',()=>openReview(row.dataset.reviewId)));
+  $('#artifact-table').innerHTML=state.artifacts.length?state.artifacts.map(row=>`<tr><td><strong>${escapeHtml(row.filename||safeFilename(row.url)||'待下载')}</strong><small class="table-sub" title="${escapeHtml(row.url)}">${escapeHtml(safeHostname(row.url))}</small></td><td>${escapeHtml(row.software?.name||'未关联')}</td><td>${statusBadge(row.status)}</td><td><code title="${escapeHtml(row.sha256||'')}">${escapeHtml((row.sha256||'—').slice(0,18))}${row.sha256?'…':''}</code></td><td><strong>${escapeHtml(row.signature_status||'待检测')}</strong><small class="table-sub">${escapeHtml((row.signer_subject||'').slice(0,70))}</small></td><td>${row.publisher_match===true?'<span class="badge healthy">匹配</span>':row.publisher_match===false?'<span class="badge critical">不匹配</span>':'—'}</td><td>${formatDate(row.finished_at||row.created_at)}</td><td>${(row.status==='failed'||row.signature_status==='unsupported_platform')?`<button type="button" class="row-action admin-only" data-action="retry-artifact" data-id="${row.id}" title="${row.signature_status==='unsupported_platform'?'发送到 Windows 节点复验':'重试'}">↻</button>`:''}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="8">暂无制品验证记录</td></tr>';
+  applyRoleVisibility();
+}
+function firstArtifactCandidate(review){
+  const assets=review?.evidence?.selected_metadata?.assets;
+  if(!Array.isArray(assets))return null;
+  return assets.find(x=>x?.url)||null;
+}
+async function openReview(id){
+  const review=await api(`/quality/reviews/${id}`); state.activeReview=review;
+  $('#review-modal-title').textContent=`${review.software?.name||'软件'} · ${review.proposed_version}`;
+  const asset=firstArtifactCandidate(review);
+  $('#review-detail').innerHTML=`<div class="review-hero"><div>${riskBadge(review)}<h3>${escapeHtml(review.current_version||'未建立基线')} → ${escapeHtml(review.proposed_version)}</h3><p>${escapeHtml(review.selected_source_name||review.selected_source_type||'未知来源')} · 置信度 ${Math.round(Number(review.confidence||0)*100)}%</p></div>${review.selected_source_url?`<a class="button subtle" href="${safeExternalUrl(review.selected_source_url)}" target="_blank" rel="noopener noreferrer">打开原始证据 ↗</a>`:''}</div><div class="review-reasons">${(review.reasons||[]).map(r=>`<div><span>+${Math.round(r.points||0)}</span><strong>${escapeHtml(r.message)}</strong><small>${escapeHtml(JSON.stringify(r.details||{}))}</small></div>`).join('')||'<div class="empty-state">没有风险原因</div>'}</div>${asset?`<div class="artifact-candidate"><div><strong>发现可验证制品</strong><small>${escapeHtml(asset.name||asset.url)}${asset.size?` · ${compactNumber(asset.size)} bytes`:''}</small></div><button class="button subtle admin-only" id="verify-review-artifact">验证安装包</button></div>`:''}<details><summary>完整证据 JSON</summary><pre>${escapeHtml(JSON.stringify(review.evidence||{},null,2))}</pre></details>`;
+  $('#review-note').value=review.resolution_note||'';
+  ['review-approve','review-reject','review-ignore'].forEach(x=>{$(`#${x}`).hidden=review.status!=='pending'||!['owner','admin'].includes(state.me?.user?.role);});
+  $('#review-modal').showModal(); applyRoleVisibility();
+  document.getElementById('verify-review-artifact')?.addEventListener('click',()=>openArtifactModal({url:asset.url,expected_sha256:String(asset.digest||'').replace(/^sha256:/i,''),library_item_id:review.library_item_id,review_case_id:review.id}));
+}
+async function decideReview(action){
+  const review=state.activeReview;if(!review)return;const note=$('#review-note').value.trim();
+  try{await api(`/quality/reviews/${review.id}/${action}`,{method:'POST',body:JSON.stringify({note})});$('#review-modal').close();toast(action==='approve'?'更新已确认并通知':action==='reject'?'已判定为误报':'已暂时忽略','','success');await loadQuality();}catch(error){toast('处理失败',error.message,'error');}
+}
+function openArtifactModal(values={}){const form=$('#artifact-form');form.reset();form.elements.url.value=values.url||'';form.elements.expected_sha256.value=values.expected_sha256||'';form.elements.library_item_id.value=values.library_item_id||'';form.elements.review_case_id.value=values.review_case_id||'';form.elements.prefer_windows.checked=false;$('#artifact-modal').showModal();}
+async function submitArtifact(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const fd=new FormData(form);const body={url:String(fd.get('url')||'').trim(),expected_sha256:String(fd.get('expected_sha256')||'').trim()||null,library_item_id:String(fd.get('library_item_id')||'').trim()||null,review_case_id:String(fd.get('review_case_id')||'').trim()||null,prefer_windows:fd.get('prefer_windows')==='on'};try{const result=await api('/quality/artifacts',{method:'POST',body:JSON.stringify(body)});form.reset();$('#artifact-modal').close();toast(result.existing?'已有相同验证记录':'制品验证已排队',result.task_id?`任务 ${result.task_id.slice(0,8)}`:'','success');await loadQuality();}catch(error){toast('创建失败',error.message,'error');}finally{setLoading(submitBtn,false);}}
+
+function renderVersionSearch(result,input){const evidence=result.evidence||[],matches=result.catalog_matches||[],selected=evidence.find(x=>x.normalized_version===result.algorithm?.selected_version)||evidence[0];$('#version-search-result').innerHTML=`<article class="card result-hero"><div><span class="eyebrow">选定结果</span><h2>${escapeHtml(input.query)}</h2><p>${escapeHtml(input.publisher||selected?.metadata?.repo||'')}</p></div><div class="result-version"><span>最新稳定版本</span><strong>${escapeHtml(result.selected_version||'未确定')}</strong>${confidenceBadge(result.confidence)}</div><button class="button primary admin-only" id="add-search-result">加入监控库</button></article><div class="dashboard-grid"><article class="card span-2"><div class="card-header"><div><h2>证据融合</h2><p>${escapeHtml(result.algorithm?.algorithm||'evidence-fusion')} · ${evidence.length} 条候选证据</p></div></div><div class="evidence-stack">${evidence.length?evidence.map((x,i)=>`<div class="evidence-card ${i===0?'selected':''}"><div><span class="badge source">${escapeHtml(x.source_name)}</span><strong>${escapeHtml(x.version)}</strong><small>${escapeHtml(x.published_at?formatDate(x.published_at):'发布时间未知')}</small></div><div class="score-bars"><span style="--score:${Math.round(x.source_trust*100)}%">来源 ${Math.round(x.source_trust*100)}%</span><span style="--score:${Math.round(x.identity_score*100)}%">身份 ${Math.round(x.identity_score*100)}%</span><span style="--score:${Math.round(x.final_score*100)}%">综合 ${Math.round(x.final_score*100)}%</span></div>${x.source_url?`<a href="${safeExternalUrl(x.source_url)}" target="_blank" rel="noopener noreferrer">查看原始证据 ↗</a>`:''}</div>`).join(''):'<div class="empty-state">没有获得可验证的版本证据；请补充官方 URL、GitHub 仓库、WinGet ID 或更新 Feed。</div>'}</div></article><article class="card"><div class="card-header"><div><h2>目录候选</h2><p>名称相近的软件商店记录</p></div></div><div class="match-list">${matches.length?matches.slice(0,10).map(x=>`<div><strong>${escapeHtml(x.name)}</strong><small>${escapeHtml(x.version||'版本未知')} · ${escapeHtml(SOURCE_NAMES[x.source]||x.source)}</small></div>`).join(''):'<div class="empty-state">没有目录候选</div>'}</div></article></div>`;applyRoleVisibility();$('#add-search-result')?.addEventListener('click',()=>openLibraryModal({name:input.query,publisher:input.publisher,official_url:input.official_url,source_type:input.source_type,source_ref:input.source_ref,current_version:result.selected_version,version_channel:'stable',check_interval_minutes:360,priority:70,tags:[],aliases:[],source_config:input.source_config,is_enabled:true,notify_on_update:true}));}
+
+
+function formatSeconds(value){
+  const n=Number(value||0); if(!Number.isFinite(n)||n<=0)return '0 秒';
+  if(n<60)return `${Math.round(n)} 秒`; if(n<3600)return `${Math.round(n/60)} 分钟`; if(n<86400)return `${(n/3600).toFixed(n<7200?1:0)} 小时`; return `${(n/86400).toFixed(1)} 天`;
+}
+function formatBytes(value){
+  let n=Number(value||0); if(!Number.isFinite(n)||n<=0)return '0 B'; const units=['B','KB','MB','GB','TB']; let i=0; while(n>=1024&&i<units.length-1){n/=1024;i++;} return `${n.toFixed(i?1:0)} ${units[i]}`;
+}
+function runtimeStatusBadge(status){
+  const labels={healthy:'健康',degraded:'需关注',critical:'严重',available:'可用',unavailable:'不可用'};
+  return `<span class="runtime-pill ${escapeHtml(status)}"><i></i>${escapeHtml(labels[status]||status)}</span>`;
+}
+function taskStatusCount(counts,key){return Number(counts?.[key]||0);}
+
+async function loadMonitoring(){
+  if(!['owner','admin'].includes(state.me?.user?.role))return;
+  const hours=Number($('#monitoring-window')?.value||24); const bucket=hours<=6?10:hours<=24?30:hours<=72?60:180;
+  // Load independently so one endpoint failure still surfaces a clear message instead of a blank page.
+  const [summaryResult, timelineResult] = await Promise.allSettled([
+    api(`/system/monitoring/summary?hours=${hours}`),
+    api(`/system/monitoring/timeline?hours=${hours}&bucket_minutes=${bucket}`),
+  ]);
+  if (summaryResult.status === 'rejected') throw summaryResult.reason;
+  state.runtimeSummary = summaryResult.value;
+  if (timelineResult.status === 'fulfilled') {
+    state.runtimeTimeline = timelineResult.value;
+  } else {
+    state.runtimeTimeline = { points: [], hours, bucket_minutes: bucket, truncated: false };
+    toast('运行趋势加载失败', timelineResult.reason?.message || 'timeline 接口异常', 'error');
+  }
+  renderMonitoring(); configureMonitoringTimer();
+}
+function configureMonitoringTimer(){
+  clearInterval(state.monitoringTimer); state.monitoringTimer=null; if(state.page!=='monitoring')return;
+  const seconds=Number($('#monitoring-refresh-rate')?.value||0); if(seconds>0)state.monitoringTimer=setInterval(()=>{if(document.visibilityState==='visible'&&state.page==='monitoring')loadMonitoring().catch(()=>{});},seconds*1000);
+}
+function renderMonitoring(){
+  const s=state.runtimeSummary,t=state.runtimeTimeline;if(!s)return;
+  const alerts=s.alerts||[],critical=alerts.filter(x=>x.severity==='critical').length,warning=alerts.filter(x=>x.severity==='warning').length;
+  const banner=$('#runtime-status-banner'); banner.className=`runtime-status-banner ${s.overall_status}`;
+  banner.innerHTML=`<span class="runtime-status-orb"></span><div><strong>${s.overall_status==='healthy'?'系统运行健康':s.overall_status==='critical'?'系统存在严重问题':'系统需要关注'}</strong><p>${critical?`${critical} 个严重问题`:warning?`${warning} 个警告`:'所有关键组件均通过当前检测'} · 监控窗口 ${s.window_hours} 小时</p></div><small id="monitoring-updated-at">更新于 ${formatDate(s.generated_at)}</small>`;
+  const task=s.tasks||{},services=s.services||{},notify=s.notifications||{},sources=s.sources||{},db=s.database||{},nats=s.messaging||{};
+  const metrics=[
+    {label:'健康服务实例',value:`${services.healthy_instance_count||0}`,foot:`${services.missing_core_services?.length||0} 个核心服务缺失`,type:'health',tone:(services.missing_core_services?.length?'bad':'good')},
+    {label:'任务积压',value:compactNumber(task.backlog||0),foot:`最老等待 ${formatSeconds(task.oldest_backlog_age_seconds)}`,type:'update',tone:(task.backlog>=500?'bad':task.backlog>=100?'warn':'good')},
+    {label:'任务 P95',value:task.duration_p95_seconds==null?'—':formatSeconds(task.duration_p95_seconds),foot:`成功率 ${task.success_rate==null?'—':task.success_rate.toFixed(1)+'%'}`,type:'software',tone:(task.success_rate!=null&&task.success_rate<90?'bad':'good')},
+    {label:'通知成功率',value:notify.delivery_success_rate==null?'—':`${notify.delivery_success_rate.toFixed(1)}%`,foot:`待发送 ${compactNumber(notify.pending||0)} · 死信 ${notify.dead_in_window||0}`,type:'new',tone:(notify.dead_in_window?'warn':'good')},
+    {label:'健康来源',value:`${sources.healthy_count||0}/${sources.sources?.length||0}`,foot:`平均健康分 ${sources.average_health_score??'—'}`,type:'health',tone:(sources.unhealthy_count?'warn':'good')},
+    {label:'基础设施',value:(db.available&&nats.available)?'在线':'异常',foot:`DB ${db.latency_ms??'—'}ms · NATS ${nats.latency_ms??'—'}ms`,type:'software',tone:(db.available&&nats.available?'good':'bad')}
+  ];
+  $('#runtime-metrics').innerHTML=metrics.map(item=>`<article class="metric-card runtime ${item.tone}"><div class="metric-top"><span class="metric-label">${item.label}</span><span class="metric-icon">${metricIcon(item.type)}</span></div><strong class="metric-value">${escapeHtml(item.value)}</strong><small>${escapeHtml(item.foot)}</small></article>`).join('');
+  renderRuntimeChart(t?.points||[]); renderRuntimeAlerts(alerts); renderRuntimeComponents(s); renderRuntimeServices(services); renderRuntimeQueues(task); renderRuntimeSources(sources);
+  const badge=$('#nav-monitor-badge');badge.textContent=critical+warning;badge.hidden=!(critical+warning);
+  $('#runtime-truncated-note').textContent=(task.truncated||notify.truncated||t?.truncated)?'部分统计达到安全行数上限，已标记为截断。':'';
+}
+function renderRuntimeChart(points){
+  const el=$('#runtime-task-chart'); if(!points.length){el.innerHTML='<div class="empty-state">当前窗口没有任务数据</div>';return;}
+  const width=900,height=260,pad=34; const max=Math.max(1,...points.flatMap(p=>[p.tasks_created,p.tasks_succeeded,p.tasks_failed]));
+  const x=i=>pad+(i/(Math.max(1,points.length-1)))*(width-pad*2); const y=v=>height-pad-(Number(v||0)/max)*(height-pad*2);
+  const line=key=>points.map((p,i)=>`${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join(' ');
+  const labels=points.filter((_,i)=>i===0||i===points.length-1||i===Math.floor(points.length/2)).map((p)=>{const d=parseInstant(p.timestamp);return `<text x="${x(points.indexOf(p))}" y="${height-8}" text-anchor="middle">${d?new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(d):'—'}</text>`;}).join('');
+  el.innerHTML=`<svg class="runtime-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="任务吞吐图"><g class="grid"><line x1="${pad}" y1="${pad}" x2="${width-pad}" y2="${pad}"/><line x1="${pad}" y1="${height/2}" x2="${width-pad}" y2="${height/2}"/><line x1="${pad}" y1="${height-pad}" x2="${width-pad}" y2="${height-pad}"/></g><polyline class="created" points="${line('tasks_created')}"/><polyline class="success" points="${line('tasks_succeeded')}"/><polyline class="failed" points="${line('tasks_failed')}"/><g class="axis-labels"><text x="5" y="${pad+4}">${max}</text><text x="12" y="${height-pad+4}">0</text>${labels}</g></svg>`;
+}
+function renderRuntimeAlerts(alerts){
+  $('#runtime-alert-count').textContent=alerts.length; $('#runtime-alert-list').innerHTML=alerts.length?alerts.map(a=>`<div class="runtime-alert ${escapeHtml(a.severity)}"><span>${a.severity==='critical'?'!':'△'}</span><div><strong>${escapeHtml(a.title)}</strong><p>${escapeHtml(a.detail)}</p>${a.action?`<small>${escapeHtml(a.action)}</small>`:''}</div></div>`).join(''):'<div class="runtime-empty-ok"><span>✓</span><strong>当前没有活动告警</strong><small>所有关键组件均在阈值范围内。</small></div>';
+}
+function runtimeStat(label,value,sub=''){return `<div class="runtime-stat"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong>${sub?`<small>${escapeHtml(sub)}</small>`:''}</div>`;}
+function renderRuntimeComponents(s){
+  const n=s.messaging||{},server=n.server||{},js=n.jetstream||{};$('#runtime-nats-status').innerHTML=runtimeStatusBadge(n.available?'available':'unavailable');
+  $('#runtime-nats-body').innerHTML=n.available?[runtimeStat('连接',compactNumber(server.connections)),runtimeStat('慢消费者',compactNumber(server.slow_consumers)),runtimeStat('JetStream 消息',compactNumber(js.messages),`${js.streams||0} streams · ${js.consumers||0} consumers`),runtimeStat('存储',formatBytes(js.storage_bytes),`内存 ${formatBytes(js.memory_bytes)}`),runtimeStat('流量',`${formatBytes(server.in_bytes)} / ${formatBytes(server.out_bytes)}`,'入站 / 出站'),runtimeStat('版本',server.version||'—',server.uptime||'')].join(''):`<div class="component-error">${escapeHtml(n.error||'NATS 不可用')}</div>`;
+  const d=s.database||{},stats=d.statistics||{},activity=d.activity||{};$('#runtime-db-status').innerHTML=runtimeStatusBadge(d.available?'available':'unavailable');
+  $('#runtime-db-body').innerHTML=d.available?[runtimeStat('连接延迟',`${d.latency_ms??'—'} ms`,d.dialect),runtimeStat('连接池',`${d.pool?.checked_out??'—'} 使用中`,`${d.pool?.checked_in??'—'} 空闲 · 上限 ${d.pool?.size??'—'}`),runtimeStat('缓存命中',stats.cache_hit_ratio==null?'—':`${Number(stats.cache_hit_ratio).toFixed(2)}%`),runtimeStat('事务',compactNumber((stats.xact_commit||0)+(stats.xact_rollback||0)),`回滚 ${compactNumber(stats.xact_rollback||0)}`),runtimeStat('活动连接',compactNumber(activity.active||0),`空闲 ${compactNumber(activity.idle||0)}`),runtimeStat('等待连接',compactNumber(d.waiting_connections||0),`死锁 ${compactNumber(stats.deadlocks||0)}`)].join(''):`<div class="component-error">${escapeHtml(d.error||'数据库不可用')}</div>`;
+  const nfy=s.notifications||{};$('#runtime-notify-status').innerHTML=runtimeStatusBadge(nfy.dead_in_window?'degraded':'healthy');$('#runtime-notify-body').innerHTML=[runtimeStat('启用渠道',`${nfy.enabled_channel_count||0}/${nfy.channel_count||0}`),runtimeStat('待发送',compactNumber(nfy.pending||0),`最老 ${formatSeconds(nfy.oldest_pending_age_seconds)}`),runtimeStat('窗口内发送',compactNumber(nfy.sent_in_window||0)),runtimeStat('死信',compactNumber(nfy.dead_in_window||0)),runtimeStat('成功率',nfy.delivery_success_rate==null?'—':`${nfy.delivery_success_rate.toFixed(1)}%`),runtimeStat('重试中',compactNumber(taskStatusCount(nfy.counts,'retry')))].join('');
+}
+function renderRuntimeServices(data){
+  $('#runtime-service-note').textContent=`${data.healthy_instance_count||0} 健康 · ${data.stale_instance_count||0} 过期 · 阈值 ${data.stale_after_seconds||0}s`;
+  $('#runtime-services-table').innerHTML=data.instances?.length?data.instances.map(row=>{const started=parseInstant(row.started_at);return `<tr><td><strong>${escapeHtml(row.service_name)}</strong></td><td><span class="badge source">${escapeHtml(row.lane||'default')}</span></td><td><code>${escapeHtml(row.id.slice(-12))}</code></td><td>${escapeHtml(row.hostname)}</td><td>${row.process_id}</td><td>${formatSeconds(started?(Date.now()-started.getTime())/1000:0)}</td><td>${relativeTime(row.last_seen_at)}</td><td>${runtimeStatusBadge(row.healthy?'healthy':'critical')}</td></tr>`;}).join(''):'<tr><td class="empty-state" colspan="8">尚未收到服务心跳；请确认后台进程已启动。</td></tr>';
+}
+function renderRuntimeQueues(task){
+  $('#runtime-queues-table').innerHTML=task.queue_subjects?.length?task.queue_subjects.map(row=>`<tr><td><code>${escapeHtml(row.subject)}</code></td><td><strong>${compactNumber(row.total)}</strong></td><td>${compactNumber(row.statuses?.queued||0)}</td><td>${compactNumber(row.statuses?.dispatched||0)}</td><td>${compactNumber(row.statuses?.running||0)}</td><td>${compactNumber(row.statuses?.retry||0)}</td><td>${formatSeconds(row.oldest_age_seconds)}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="7">当前没有积压任务</td></tr>';
+}
+function renderRuntimeSources(data){
+  $('#runtime-sources-table').innerHTML=data.sources?.length?data.sources.map(row=>`<tr><td><strong>${escapeHtml(SOURCE_NAMES[row.source]||row.source)}</strong></td><td>${healthStatusBadge(row.status)}</td><td>${Math.round(row.health_score||0)}%</td><td>${row.last_http_status??'—'}</td><td>${row.last_latency_ms==null?'—':`${Math.round(row.last_latency_ms)} ms`}</td><td>${relativeTime(row.last_success_at)}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="6">暂无来源状态</td></tr>';
+}
+async function copyRuntimeDiagnostics(){
+  if(!state.runtimeSummary)return; const safe={generated_at:state.runtimeSummary.generated_at,overall_status:state.runtimeSummary.overall_status,alerts:state.runtimeSummary.alerts,services:state.runtimeSummary.services,tasks:state.runtimeSummary.tasks,notifications:state.runtimeSummary.notifications,sources:state.runtimeSummary.sources,database:state.runtimeSummary.database,messaging:state.runtimeSummary.messaging};
+  await navigator.clipboard.writeText(JSON.stringify(safe,null,2));toast('诊断信息已复制','不包含账号密码和通知密钥','success');
+}
+
+function wireEvents(){
+  document.addEventListener('click', event => { void handleDelegatedAction(event); });
+  $$('[data-page]').forEach(el=>el.addEventListener('click',()=>setPage(el.dataset.page)));
+  // nav-item already bound via [data-page]
+  const sidebarMobileMq = matchMedia('(max-width: 880px)');
+  $('#mobile-menu').addEventListener('click', () => {
+    if (sidebarMobileMq.matches) document.body.classList.add('sidebar-open');
+    else document.body.classList.toggle('sidebar-collapsed');
+  });
+  $('#sidebar-backdrop').addEventListener('click', () => document.body.classList.remove('sidebar-open'));
+  // Reset both sidebar states when crossing the mobile breakpoint, so stale
+  // classes from the other layout never fight the current CSS.
+  sidebarMobileMq.addEventListener('change', () => document.body.classList.remove('sidebar-open', 'sidebar-collapsed'));
+  $('#theme-toggle').addEventListener('click',()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;localStorage.setItem('radar-theme',next);});
+  $('#user-menu-button').addEventListener('click',()=>$('#user-menu').hidden=!$('#user-menu').hidden);
+  document.addEventListener('click',event=>{if(!event.target.closest('.user-menu-wrap'))$('#user-menu').hidden=true;if(!event.target.closest('.global-search'))$('#search-results').hidden=true;});
+  document.addEventListener('error',event=>{if(event.target.matches?.('.software-icon img'))event.target.remove();},true);
+  const logout=async()=>{try{await api('/auth/logout',{method:'POST'});}finally{location.replace('/login');}}; $('#logout').addEventListener('click',logout); $('#logout-menu').addEventListener('click',logout);
+  $('#refresh-current').addEventListener('click',event=>{setLoading(event.currentTarget,true);loadPage(state.page).then(()=>toast('数据已刷新','','success')).catch(e=>toast('刷新失败',e.message,'error')).finally(()=>setLoading(event.currentTarget,false));});
+  $('#quick-crawl').addEventListener('click',event=>crawlAll(event.currentTarget)); $('#crawl-all').addEventListener('click',event=>crawlAll(event.currentTarget));
+  $('#probe-all').addEventListener('click',event=>probeAll(event.currentTarget)); $('#source-health-filter').addEventListener('change',event=>loadSourceHealthHistory(event.target.value).catch(e=>toast('加载失败',e.message,'error')));
+  $('#source-control-form').addEventListener('submit',submitSourceControl); $('#source-start-cooldown').addEventListener('click',startSourceCooldown); $('#source-half-open').addEventListener('click',()=>sourceModeAction('half-open')); $('#source-maintenance').addEventListener('click',()=>sourceModeAction('maintenance')); $('#source-disable').addEventListener('click',()=>sourceModeAction('disable')); $('#source-enable').addEventListener('click',()=>sourceModeAction('enable'));
+  let globalSearchTimer, listSearchTimer; $('#global-search').addEventListener('input',event=>{clearTimeout(globalSearchTimer);globalSearchTimer=setTimeout(()=>globalSearch(event.target.value),250);});
+  document.addEventListener('keydown',event=>{
+    if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){event.preventDefault();$('#global-search').focus();return;}
+    if(event.key==='Escape'){
+      // Prefer closing an open modal/dialog before the side drawer.
+      if(document.querySelector('dialog[open]')){closeOpenDialogs();return;}
+      closeDetail();
+    }
+  });
+  ['events-query','catalog-query'].forEach(id=>{$(`#${id}`).addEventListener('input',()=>{clearTimeout(listSearchTimer);listSearchTimer=setTimeout(()=>id==='events-query'?loadEvents():loadCatalog(),300);});});
+  ['events-source','events-type'].forEach(id=>$(`#${id}`).addEventListener('change',loadEvents)); $('#events-refresh').addEventListener('click',loadEvents);
+  ['catalog-source','catalog-active','catalog-detail'].forEach(id=>$(`#${id}`).addEventListener('change',loadCatalog)); $('#catalog-refresh').addEventListener('click',loadCatalog); $('#catalog-export').addEventListener('click',exportCatalog);
+  $$('[data-close-dialog]').forEach(el=>el.addEventListener('click',()=>{const d=el.closest('dialog');if(d){try{d.close('cancel');}catch{}}})); $$('[data-close-drawer]').forEach(el=>el.addEventListener('click',closeDetail));
+  $('#add-channel').addEventListener('click',openChannelModal); $('#channel-type').addEventListener('change',e=>$('#channel-fields').innerHTML=channelFieldMarkup(e.target.value));
+  $('#channel-form').addEventListener('submit',submitChannel); $('#add-rule').addEventListener('click',()=>openRuleModal()); $('#rule-form').addEventListener('submit',submitRule);
+  $('#add-user').addEventListener('click',()=>{$('#user-form').reset();$('#user-modal').showModal();}); $('#user-form').addEventListener('submit',submitUser);
+  $('#add-api-key').addEventListener('click',()=>{$('#api-key-form').reset();$('#api-key-modal').showModal();}); $('#api-key-form').addEventListener('submit',submitApiKey);
+  $('#change-password').addEventListener('click',()=>{$('#password-form').reset();$('#password-modal').showModal();}); $('#password-form').addEventListener('submit',submitPassword);
+  $$('[data-close-secret]').forEach(el=>el.addEventListener('click',()=>$('#secret-modal').close())); $('#copy-secret').addEventListener('click',()=>navigator.clipboard.writeText($('#secret-value').textContent).then(()=>toast('已复制','','success')));
+  $('#test-env-notifications').addEventListener('click',async event=>{setLoading(event.currentTarget,true);try{const result=await api('/notifications/test-environment',{method:'POST'});toast('环境通知测试完成',JSON.stringify(result),'success');}catch(e){toast('测试失败',e.message,'error');}finally{setLoading(event.currentTarget,false);}});
+  $('#add-library-item').addEventListener('click',()=>openLibraryModal()); $('#library-item-form').addEventListener('submit',submitLibraryItem);
+  ['library-status','library-enabled'].forEach(id=>$(`#${id}`).addEventListener('change',()=>{state.libraryOffset=0;loadLibrary();})); $('#library-refresh').addEventListener('click',loadLibrary); $('#library-prev').addEventListener('click',()=>{state.libraryOffset=Math.max(0,state.libraryOffset-state.libraryLimit);loadLibrary();}); $('#library-next').addEventListener('click',()=>{state.libraryOffset+=state.libraryLimit;loadLibrary();});
+  $('#library-query').addEventListener('input',()=>{clearTimeout(listSearchTimer);listSearchTimer=setTimeout(()=>{state.libraryOffset=0;loadLibrary();},300);});
+  $('#check-all-library').addEventListener('click',async event=>{setLoading(event.currentTarget,true);try{const r=await api('/library/check-all',{method:'POST'});toast('全库检查已排队',`批量任务 ${r.task_id.slice(0,8)}`,'success');setPage('tasks');}catch(e){toast('操作失败',e.message,'error');}finally{setLoading(event.currentTarget,false);}});
+  $('#export-library').addEventListener('click',()=>location.assign('/api/v1/library/export.csv'));
+  $('#open-import-modal').addEventListener('click',()=>{$('#import-form').reset();$('#import-modal').showModal();}); $('#import-form').addEventListener('submit',submitImport); $('#imports-refresh').addEventListener('click',loadImports);
+  $('#version-search-form').addEventListener('submit',submitVersionSearch);
+  ['tasks-type','tasks-status'].forEach(id=>$(`#${id}`).addEventListener('change',loadTasks)); $('#tasks-refresh').addEventListener('click',loadTasks);
+  $('#quality-refresh').addEventListener('click',loadQuality); $('#review-status').addEventListener('change',loadQuality); $('#artifact-status').addEventListener('change',loadQuality); $('#open-artifact-form').addEventListener('click',()=>openArtifactModal()); $('#artifact-form').addEventListener('submit',submitArtifact); $$('[data-close-review]').forEach(el=>el.addEventListener('click',()=>$('#review-modal').close())); $('#review-approve').addEventListener('click',()=>decideReview('approve')); $('#review-reject').addEventListener('click',()=>decideReview('reject')); $('#review-ignore').addEventListener('click',()=>decideReview('ignore'));
+  $('#monitoring-refresh').addEventListener('click',event=>{setLoading(event.currentTarget,true);loadMonitoring().then(()=>toast('运行状态已刷新','','success')).catch(e=>toast('刷新失败',e.message,'error')).finally(()=>setLoading(event.currentTarget,false));}); $('#monitoring-window').addEventListener('change',loadMonitoring); $('#monitoring-refresh-rate').addEventListener('change',configureMonitoringTimer); $('#copy-diagnostics').addEventListener('click',()=>copyRuntimeDiagnostics().catch(e=>toast('复制失败',e.message,'error')));
+  $('#open-api-docs').addEventListener('click',()=>location.assign('/docs'));
+  $('#copy-health-url').addEventListener('click',()=>navigator.clipboard.writeText(`${location.origin}/api/v1/health`).then(()=>toast('健康检查地址已复制','','success')));
+}
+
+async function submitChannel(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const type=fd.get('channel_type');const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const config={};for(const [key,value] of fd.entries())if(!['name','channel_type','is_enabled'].includes(key))config[key]=value;try{await api('/channels',{method:'POST',body:JSON.stringify({name:fd.get('name'),channel_type:type,is_enabled:fd.get('is_enabled')==='on',config})});$('#channel-modal').close();toast('通知渠道已创建','建议立即发送测试消息','success');loadNotificationsPage();}catch(e){toast('创建失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
+async function submitRule(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const id=fd.get('id');const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const split=value=>String(value||'').split(/[,，]/).map(s=>s.trim()).filter(Boolean);const body={name:fd.get('name'),is_enabled:fd.get('is_enabled')==='on',event_types:fd.getAll('event_types'),sources:fd.getAll('sources'),keywords:split(fd.get('keywords')),categories:split(fd.get('categories')),channel_ids:fd.getAll('channel_ids')};try{await api(id?`/watch-rules/${id}`:'/watch-rules',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('#rule-modal').close();toast('订阅规则已保存','','success');loadNotificationsPage();}catch(e){toast('保存失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
+async function submitUser(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const body=Object.fromEntries(new FormData(form));try{await api('/team',{method:'POST',body:JSON.stringify(body)});$('#user-modal').close();toast('成员已添加','','success');loadTeam();}catch(e){toast('添加失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
+async function submitApiKey(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const body={name:fd.get('name'),expires_in_days:fd.get('expires_in_days')?Number(fd.get('expires_in_days')):null};try{const data=await api('/api-keys',{method:'POST',body:JSON.stringify(body)});$('#api-key-modal').close();$('#secret-value').textContent=data.key;$('#secret-modal').showModal();loadTeam();}catch(e){toast('创建失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
+async function submitPassword(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);if(fd.get('new_password')!==fd.get('confirm_password')){toast('密码不一致','两次输入的新密码必须一致','error');return;}const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);try{await api('/auth/change-password',{method:'POST',body:JSON.stringify({current_password:fd.get('current_password'),new_password:fd.get('new_password')})});$('#password-modal').close();form.reset();toast('密码已更新','下次登录请使用新密码','success');}catch(e){toast('修改失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
+
+async function init(){
+  document.documentElement.dataset.theme=localStorage.getItem('radar-theme')||'light';
+  wireEvents();
+  window.addEventListener('hashchange', () => {
+    const page = (location.hash || '#overview').slice(1) || 'overview';
+    if (page && page !== state.page) setPage(page, false);
+  });
+  try{await loadMe();applyRoleVisibility();const params=new URLSearchParams(location.search);const page=params.get('page')||location.hash.slice(1)||'overview';setPage(page,false);const reviewId=params.get('review');if(page==='quality'&&reviewId){await loadQuality();await openReview(reviewId);}}catch(error){console.error(error);}
+  setInterval(()=>{if(document.visibilityState==='visible'&&['overview','events','notifications','sources'].includes(state.page))loadPage(state.page).catch(()=>{});},60000);
+}
+
+init();

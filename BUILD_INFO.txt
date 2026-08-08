@@ -1,0 +1,14 @@
+Product: PC Software Radar
+Version: 6.0.0
+Edition: Self-hosted SaaS-grade Ultimate MVP · Quality Gate & Artifact Verification
+Build date: 2026-08-06
+Architecture: FastAPI + PostgreSQL + NATS JetStream + distributed workers
+Alembic head: 20260806_0003
+Payment/billing modules: none
+
+Automated tests: 53
+Database tables: 25
+Compose services: 17
+Quality gate: enabled
+Artifact verification: SHA-256 + Windows Authenticode metadata
+Signed webhook: HMAC-SHA256

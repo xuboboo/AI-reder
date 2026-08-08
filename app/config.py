@@ -1,0 +1,304 @@
+from __future__ import annotations
+
+import json
+import secrets
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    app_name: str = "PC Software Radar"
+    app_version: str = "6.0.1"
+    environment: str = "development"
+    database_url: str = "sqlite+aiosqlite:///./data/radar.db"
+    snapshot_dir: Path = Path("./data/snapshots")
+    import_dir: Path = Path("./data/imports")
+    user_agent: str = "PCSoftwareRadar/6.0 (+https://example.com/bot)"
+    contact_email: str = "ops@example.com"
+    respect_robots: bool = True
+    request_timeout_seconds: float = 25.0
+    max_retries: int = 3
+    dashboard_base_url: str = "http://127.0.0.1:8000"
+
+    # Authentication and SaaS bootstrap.
+    app_secret_key: str = "change-this-before-production"
+    field_encryption_key: str = ""
+    access_token_minutes: int = 720
+    login_max_attempts: int = 8
+    login_window_seconds: int = 900
+    cookie_secure: bool = False
+    cookie_domain: str = ""
+    bootstrap_workspace_name: str = "默认工作区"
+    bootstrap_workspace_slug: str = "default"
+    bootstrap_admin_email: str = "admin@example.com"
+    bootstrap_admin_password: str = "ChangeMe123!"
+    bootstrap_admin_name: str = "管理员"
+    allow_public_registration: bool = False
+    trusted_hosts: list[str] = Field(default_factory=lambda: ["*"])
+
+    # Optional legacy administrator API key for automation.
+    admin_api_key: str = ""
+
+    tencent_enabled: bool = True
+    tencent_interval_minutes: int = 60
+    tencent_list_urls: list[str] = Field(default_factory=lambda: [
+        "https://pc.qq.com/category/c0.html",
+        "https://pc.qq.com/category/c1.html",
+        "https://pc.qq.com/category/c2.html",
+        "https://pc.qq.com/category/c3.html",
+        "https://pc.qq.com/category/c4.html",
+        "https://pc.qq.com/category/c5.html",
+        "https://pc.qq.com/category/c6.html",
+        "https://pc.qq.com/category/c7.html",
+        "https://pc.qq.com/category/c8.html",
+        "https://pc.qq.com/category/c9.html",
+        "https://pc.qq.com/category/c10.html",
+        "https://pc.qq.com/category/c11.html",
+        "https://pc.qq.com/category/c12.html",
+        "https://pc.qq.com/category/c13.html",
+        "https://pc.qq.com/category/c14.html",
+        "https://pc.qq.com/category/c15.html",
+        "https://pc.qq.com/category/c16.html",
+        "https://pc.qq.com/category/c17.html",
+        "https://pc.qq.com/category/c18.html",
+        "https://pc.qq.com/category/c99.html",
+        "https://pc.qq.com/category/c99.html?type=add_time",
+    ])
+    tencent_max_list_pages: int = 2000
+    tencent_detail_concurrency: int = 4
+    tencent_request_delay_seconds: float = 1.0
+    # Category pages are JS-rendered past page 1; the canonical full-inventory
+    # source is the luban getSoftList API (used in collect()). Sitemap stays
+    # empty: it only lists a subset and would reintroduce de-listed ids.
+    tencent_sitemap_url: str = ""
+    # Detail pages fetched per run for sitemap-only candidates; catalog backfill
+    # completes over several runs, then steady-state cost drops to new items only.
+    tencent_sitemap_detail_budget: int = 600
+
+    qihoo360_enabled: bool = True
+    qihoo360_interval_minutes: int = 60
+    qihoo360_list_urls: list[str] = Field(default_factory=lambda: [
+        "https://baoku.360.cn/soft/list?catId=0",
+    ])
+    qihoo360_max_list_pages: int = 2000
+    qihoo360_detail_concurrency: int = 4
+    qihoo360_request_delay_seconds: float = 1.0
+
+    # Source health, distributed cooldown and circuit breaker.
+    source_health_enabled: bool = True
+    source_health_worker_poll_seconds: int = 15
+    source_health_probe_interval_seconds: int = 600
+    source_health_degraded_probe_seconds: int = 300
+    source_health_blocked_probe_seconds: int = 21600
+    source_health_failure_threshold: int = 3
+    source_health_success_threshold: int = 2
+    source_health_half_open_requests: int = 1
+    source_health_429_base_seconds: int = 1800
+    source_health_403_seconds: int = 86400
+    source_health_5xx_base_seconds: int = 300
+    source_health_timeout_base_seconds: int = 60
+    source_health_parser_base_seconds: int = 600
+    source_health_max_cooldown_seconds: int = 86400
+    source_health_jitter_ratio: float = 0.20
+    source_health_probe_timeout_seconds: float = 20.0
+    source_health_probe_batch_size: int = 20
+    source_health_probe_concurrency: int = 3
+    source_health_sample_retention_days: int = 30
+    source_health_event_retention_days: int = 90
+    source_health_notify_transitions: bool = True
+    source_health_recovery_ratios: list[float] = Field(default_factory=lambda: [0.10, 0.30, 0.60, 1.0])
+
+    winget_path: str = "winget"
+
+    notifications_enabled: bool = True
+    notify_new_software: bool = True
+    notify_version_changed: bool = True
+    notify_metadata_changed: bool = False
+    notify_monitor_failures: bool = True
+    monitor_failure_notify_threshold: int = 3
+    notification_poll_seconds: int = 10
+    notification_batch_size: int = 100
+    notification_max_attempts: int = 8
+    notification_retry_base_seconds: int = 30
+    notification_retry_max_seconds: int = 3600
+    notification_send_delay_seconds: float = 0.2
+    notification_source_allowlist: list[str] = Field(default_factory=list)
+    notification_name_keywords: list[str] = Field(default_factory=list)
+
+
+    # Distributed task fabric and monitoring engine.
+    nats_url: str = "nats://127.0.0.1:4222"
+    # Workers use a separate NATS credential that cannot publish tasks
+    # (component isolation); falls back to nats_url when unset.
+    nats_worker_url: str = ""
+    nats_task_stream: str = "RADAR_TASKS"
+    nats_event_stream: str = "RADAR_EVENTS"
+    nats_monitor_url: str = "http://127.0.0.1:8222"
+    runtime_monitor_timeout_seconds: float = 3.0
+    dispatcher_poll_seconds: float = 1.0
+    worker_fetch_batch: int = 20
+    task_unclaimed_failure_minutes: int = 30
+    worker_concurrency: int = 16
+    import_worker_concurrency: int = 2
+    resolver_worker_concurrency: int = 24
+    search_worker_concurrency: int = 12
+    windows_worker_concurrency: int = 6
+    task_max_attempts: int = 8
+    task_lease_seconds: int = 300
+    monitor_item_lease_seconds: int = 900
+    task_dispatch_timeout_seconds: int = 180
+    task_retention_days: int = 30
+    import_file_retention_days: int = 14
+    search_retention_days: int = 30
+    maintenance_interval_seconds: int = 60
+    maintenance_batch_size: int = 1000
+    service_heartbeat_stale_seconds: int = 45
+    service_heartbeat_retention_days: int = 7
+    # Periodic verification of store detail links (qihoo360's baoku serves a
+    # 200 + redirect to 404.html for delisted software, so dead links can only
+    # be caught by probing). Runs once per interval over listings touched
+    # within the window.
+    source_link_verify_interval_hours: int = 24
+    source_link_verify_window_days: int = 7
+    source_link_verify_concurrency: int = 10
+    source_link_verify_timeout_seconds: float = 10.0
+    # Dead-detail recovery: per interval, re-probe up to this many listings
+    # whose detail URL was cleared, restoring it when the store page returns.
+    # Bounded so the ~6k dead links are re-checked over several rounds instead
+    # of hammering the source in one pass.
+    source_link_recover_batch: int = 500
+
+    import_max_bytes: int = 25 * 1024 * 1024
+    import_max_rows: int = 200000
+    import_batch_commit_size: int = 1000
+
+    monitor_scheduler_poll_seconds: int = 15
+    monitor_default_interval_minutes: int = 360
+    monitor_min_interval_minutes: int = 15
+    monitor_max_interval_minutes: int = 43200
+    monitor_claim_batch: int = 500
+    resolver_timeout_seconds: float = 30.0
+    resolver_max_response_bytes: int = 8 * 1024 * 1024
+    allow_private_source_urls: bool = False
+    custom_source_allowed_ports: list[int] = Field(default_factory=lambda: [80, 443])
+    github_token: str = ""
+    github_discovery_enabled: bool = True
+    github_discovery_max_candidates: int = 5
+    search_max_pending_per_workspace: int = 100
+    import_max_pending_per_workspace: int = 10
+    metrics_enabled: bool = True
+    db_pool_size: int = 20
+    db_max_overflow: int = 40
+    db_pool_recycle_seconds: int = 1800
+
+    # Update review gate and artifact verification.
+    review_enabled: bool = True
+    review_risk_threshold: float = 45.0
+    review_low_confidence_threshold: float = 0.72
+    review_low_identity_threshold: float = 0.68
+    review_low_trust_threshold: float = 0.70
+    review_expiry_days: int = 30
+    artifact_dir: Path = Path("./data/artifacts")
+    artifact_max_bytes: int = 512 * 1024 * 1024
+    artifact_timeout_seconds: float = 120.0
+    artifact_allowed_ports: list[int] = Field(default_factory=lambda: [80, 443])
+    artifact_worker_concurrency: int = 2
+    artifact_retention_days: int = 14
+    webhook_signing_secret: str = ""
+
+    # Environment-backed notification channels remain supported for the fastest setup.
+    feishu_webhook_url: str = ""
+    feishu_secret: str = ""
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    ntfy_server_url: str = "https://ntfy.sh"
+    ntfy_topic: str = ""
+    ntfy_token: str = ""
+    ntfy_priority: int = 3
+    generic_webhook_url: str = ""
+    generic_webhook_bearer_token: str = ""
+
+    @field_validator(
+        "tencent_list_urls",
+        "qihoo360_list_urls",
+        "notification_source_allowlist",
+        "notification_name_keywords",
+        "trusted_hosts",
+        "custom_source_allowed_ports",
+        "source_health_recovery_ratios",
+        "artifact_allowed_ports",
+        mode="before",
+    )
+    @classmethod
+    def parse_list_value(cls, value: Any) -> Any:
+        if isinstance(value, list):
+            return value
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return []
+            if text.startswith("["):
+                return json.loads(text)
+            return [part.strip() for part in text.split(",") if part.strip()]
+        return value
+
+    def ensure_directories(self) -> None:
+        self.snapshot_dir.mkdir(parents=True, exist_ok=True)
+        self.import_dir.mkdir(parents=True, exist_ok=True)
+        self.artifact_dir.mkdir(parents=True, exist_ok=True)
+        if self.database_url.startswith("sqlite"):
+            db_path = self.database_url.rsplit("///", 1)[-1]
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+
+    def enabled_notification_channels(self) -> list[str]:
+        channels: list[str] = []
+        if self.feishu_webhook_url:
+            channels.append("feishu")
+        if self.telegram_bot_token and self.telegram_chat_id:
+            channels.append("telegram")
+        if self.ntfy_topic:
+            channels.append("ntfy")
+        if self.generic_webhook_url:
+            channels.append("webhook")
+        return channels
+
+    def production_warnings(self) -> list[str]:
+        warnings: list[str] = []
+        if self.webhook_signing_secret == "" and self.generic_webhook_url:
+            warnings.append("WEBHOOK_SIGNING_SECRET should be configured for signed generic webhooks")
+        return warnings
+
+    def production_errors(self) -> list[str]:
+        """Fatal configuration problems that must block a production boot."""
+        errors: list[str] = []
+        if self.app_secret_key == "change-this-before-production" or len(self.app_secret_key) < 32:
+            errors.append("APP_SECRET_KEY 必须是至少 32 位的随机值")
+        if self.bootstrap_admin_password == "ChangeMe123!":
+            errors.append("BOOTSTRAP_ADMIN_PASSWORD 仍是默认值")
+        if not self.cookie_secure:
+            errors.append("COOKIE_SECURE 必须为 true（生产环境走 HTTPS）")
+        if self.trusted_hosts == ["*"]:
+            errors.append("TRUSTED_HOSTS 必须限制为实际域名")
+        return errors
+
+    @staticmethod
+    def generate_secret() -> str:
+        return secrets.token_urlsafe(48)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    settings = Settings()
+    settings.ensure_directories()
+    return settings

@@ -1,0 +1,27 @@
+groups:
+  - name: pc-software-radar-source-health
+    rules:
+      - alert: RadarSourceHealthLow
+        expr: radar_db_source_health_score < 50
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Software Radar source health is low"
+          description: "Source {{ $labels.source }} health score has remained below 50 for 15 minutes."
+      - alert: RadarSourceCoolingTooLong
+        expr: radar_db_source_cooldown_remaining_seconds > 21600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Software Radar source is in a long cooldown"
+          description: "Source {{ $labels.source }} has more than six hours of cooldown remaining."
+      - alert: RadarSourceHealthCritical
+        expr: radar_db_source_health_score < 25
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Software Radar source health is critical"
+          description: "Source {{ $labels.source }} health score has remained below 25 for five minutes."

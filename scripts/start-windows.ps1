@@ -1,0 +1,58 @@
+$ErrorActionPreference = "Stop"
+Set-Location (Split-Path $PSScriptRoot -Parent)
+if (!(Test-Path .venv\Scripts\python.exe)) { throw "Run scripts\setup-windows.ps1 first" }
+if (!(Test-Path .env)) { throw "Missing .env, copy .env.example and configure it" }
+$python = (Resolve-Path .venv\Scripts\python.exe).Path
+$root = (Get-Location).Path
+$logsDir = Join-Path $root "logs"
+New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
+
+# Guard against double-launch: kill any leftover service processes from a previous
+# stack (any Python interpreter), otherwise two scheduler/dispatcher generations
+# fight over NATS subjects, SQLite and source leases.
+Get-CimInstance Win32_Process -Filter "Name like '%python%'" | Where-Object {
+  $_.CommandLine -match 'app\.workers\.|app\.scheduler|app\.notifier|app\.main:app|uvicorn app\.main'
+} | ForEach-Object {
+  Write-Host "killing leftover service pid=$($_.ProcessId) ($($_.CommandLine.Substring(0, [Math]::Min(90, $_.CommandLine.Length))))"
+  Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+}
+Start-Sleep -Seconds 1
+
+& $python -m alembic upgrade head
+& $python -m app.cli bootstrap
+
+# Service name -> python module. "api" is handled specially (uvicorn CLI).
+$services = [ordered]@{
+  "api"                 = $null
+  "dispatcher"          = "app.workers.dispatcher"
+  "import_worker"       = "app.workers.import_worker"
+  "bulk_worker"         = "app.workers.bulk_worker"
+  "resolver_worker"     = "app.workers.resolver_worker"
+  "search_worker"       = "app.workers.search_worker"
+  "windows_worker"      = "app.workers.windows_worker"
+  "artifact_worker"     = "app.workers.artifact_worker"
+  "monitor_scheduler"   = "app.workers.monitor_scheduler"
+  "collector_scheduler" = "app.scheduler"
+  "notifier"            = "app.notifier"
+  "maintenance"         = "app.workers.maintenance"
+  "source_health"       = "app.workers.source_health_worker"
+}
+
+$launcher = Join-Path $PSScriptRoot "_run_service.ps1"
+$pids = [ordered]@{}
+foreach ($name in $services.Keys) {
+  # Detached background processes; stdout/stderr go to logs\, so closing this window will not kill them.
+  if ($name -eq "api") {
+    # Loopback only: public traffic must go through the Caddy reverse proxy
+    # (TLS termination); the app itself is never exposed directly.
+    $proc = Start-Process -FilePath $python -ArgumentList "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000" -WorkingDirectory $root -RedirectStandardOutput (Join-Path $logsDir "api.out.log") -RedirectStandardError (Join-Path $logsDir "api.err.log") -PassThru -WindowStyle Hidden
+  } else {
+    $proc = Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $launcher, "-Python", $python, "-Module", $services[$name] -WorkingDirectory $root -RedirectStandardOutput (Join-Path $logsDir "$name.out.log") -RedirectStandardError (Join-Path $logsDir "$name.err.log") -PassThru -WindowStyle Hidden
+  }
+  $pids[$name] = $proc.Id
+}
+
+# pids.json records every service PID for stop-windows.ps1 and ops triage.
+$pids | ConvertTo-Json | Set-Content (Join-Path $logsDir "pids.json") -Encoding utf8
+Write-Host "Full Windows stack started: http://127.0.0.1:8000 ($($pids.Count) services, PIDs in logs\pids.json)"
+Write-Host "Stop everything: scripts\stop-windows.ps1"

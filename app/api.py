@@ -1,0 +1,1266 @@
+from __future__ import annotations
+
+import csv
+import io
+import json
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Any, Literal
+from urllib.parse import urlparse
+
+import httpx
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
+from sqlalchemy import and_, delete, desc, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.collectors import COLLECTOR_TYPES
+from app.config import Settings, get_settings
+from app.db import get_session
+from app.models import (
+    ApiKey,
+    AuditLog,
+    ChannelType,
+    CrawlRun,
+    DiscoveryEvent,
+    EventType,
+    LoginAttempt,
+    NotificationChannel,
+    NotificationOutbox,
+    NotificationStatus,
+    SoftwareEntity,
+    ServiceHeartbeat,
+    SourceHealthEvent,
+    SourceHealthSample,
+    SourceHealthStatus,
+    SourceState,
+    StoreListing,
+    User,
+    UserRole,
+    WatchRule,
+    Workspace,
+)
+from app.schemas import (
+    ApiKeyCreate,
+    ApiKeyCreated,
+    ApiKeyOut,
+    AuditLogOut,
+    ChangePasswordIn,
+    CrawlRunOut,
+    DashboardStats,
+    EventOut,
+    ListingOut,
+    LoginIn,
+    MeOut,
+    NotificationChannelCreate,
+    NotificationChannelOut,
+    NotificationChannelUpdate,
+    NotificationOut,
+    SoftwareOut,
+    SourceCooldownIn,
+    SourceHealthEventOut,
+    SourceHealthSampleOut,
+    SourceModeIn,
+    SourcePolicyUpdate,
+    SourceStateOut,
+    TeamUserCreate,
+    TeamUserUpdate,
+    UserOut,
+    WatchRuleCreate,
+    WatchRuleOut,
+    WatchRuleUpdate,
+    WorkspaceOut,
+)
+from app.security import (
+    COOKIE_NAME,
+    CSRF_COOKIE_NAME,
+    create_access_token,
+    decrypt_secret,
+    encrypt_secret,
+    generate_csrf_token,
+    get_current_user,
+    hash_api_key,
+    hash_password,
+    require_csrf,
+    require_role,
+    verify_password,
+)
+from app.services.audit import write_audit
+from app.services.collector_runner import run_collector
+from app.services.normalization import like_escape
+from app.services.source_health import (
+    ensure_source_state,
+    force_half_open,
+    manual_cooldown,
+    run_source_probe,
+    set_source_mode,
+    source_health_snapshot,
+    update_source_policy,
+)
+from app.services.notifications import send_channel_config, send_test_notifications, test_payload
+
+router = APIRouter(prefix="/api/v1")
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def ensure_utc(value: datetime | None) -> datetime | None:
+    """SQLite often returns naive datetimes even for timezone=True columns."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _notification_scope(user: User):
+    return or_(NotificationOutbox.workspace_id == user.workspace_id, NotificationOutbox.workspace_id.is_(None))
+
+
+def _validate_channel_config(channel_type: ChannelType, config: dict[str, Any]) -> dict[str, Any]:
+    clean = {str(key): value for key, value in config.items() if value is not None}
+    required = {
+        ChannelType.FEISHU: ["webhook_url"],
+        ChannelType.TELEGRAM: ["bot_token", "chat_id"],
+        ChannelType.NTFY: ["topic"],
+        ChannelType.WEBHOOK: ["url"],
+    }[channel_type]
+    missing = [field for field in required if not str(clean.get(field) or "").strip()]
+    if missing:
+        raise HTTPException(status_code=422, detail=f"缺少通知配置：{', '.join(missing)}")
+    for key in ("webhook_url", "url", "server_url"):
+        value = clean.get(key)
+        if value and urlparse(str(value)).scheme not in {"http", "https"}:
+            raise HTTPException(status_code=422, detail=f"{key} 必须是 http/https 地址")
+    return clean
+
+
+def _mask(value: str | None, keep: int = 5) -> str:
+    if not value:
+        return ""
+    if len(value) <= keep:
+        return "•" * len(value)
+    return "•" * min(10, len(value) - keep) + value[-keep:]
+
+
+def _channel_hint(channel: NotificationChannel, settings: Settings) -> dict[str, Any]:
+    try:
+        config = json.loads(decrypt_secret(channel.config_encrypted, settings))
+    except Exception:
+        return {"status": "unreadable"}
+    if channel.channel_type == ChannelType.FEISHU:
+        return {"endpoint": urlparse(config.get("webhook_url", "")).netloc, "secret": bool(config.get("secret"))}
+    if channel.channel_type == ChannelType.TELEGRAM:
+        return {"chat_id": str(config.get("chat_id", "")), "bot_token": _mask(str(config.get("bot_token", "")))}
+    if channel.channel_type == ChannelType.NTFY:
+        return {"server": config.get("server_url", "https://ntfy.sh"), "topic": config.get("topic", "")}
+    return {"endpoint": urlparse(config.get("url", "")).netloc, "auth": bool(config.get("bearer_token"))}
+
+
+@router.get("/health")
+async def health(settings: Settings = Depends(get_settings)) -> dict[str, object]:
+    now = utcnow()
+    return {
+        "status": "ok",
+        "version": settings.app_version,
+        "environment": settings.environment,
+        "notifications_enabled": settings.notifications_enabled,
+        # Explicit clock fields help diagnose host/container skew during ops.
+        "server_time_utc": now.isoformat().replace("+00:00", "Z"),
+        "server_unix": int(now.timestamp()),
+    }
+
+
+@router.get("/ready")
+async def ready(session: AsyncSession = Depends(get_session)) -> dict[str, object]:
+    await session.scalar(select(func.count()).select_from(Workspace))
+    now = utcnow()
+    return {
+        "status": "ready",
+        "server_time_utc": now.isoformat().replace("+00:00", "Z"),
+        "server_unix": int(now.timestamp()),
+    }
+
+
+@router.post("/auth/login", response_model=MeOut)
+async def login(
+    data: LoginIn,
+    response: Response,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> MeOut:
+    email = data.email.lower().strip()
+    client_ip = request.client.host if request.client else "unknown"
+    window_start = utcnow() - timedelta(seconds=settings.login_window_seconds)
+    # Shared DB-backed ledger: counts failures across all API workers.
+    attempt_count = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(LoginAttempt)
+            .where(
+                LoginAttempt.client_ip == client_ip,
+                LoginAttempt.email == email,
+                LoginAttempt.created_at >= window_start,
+            )
+        )
+        or 0
+    )
+    if attempt_count >= settings.login_max_attempts:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="登录尝试过多，请稍后再试")
+    users = list((await session.scalars(select(User).where(User.email == email, User.is_active.is_(True)))).all())
+    if len(users) != 1 or not verify_password(data.password, users[0].password_hash):
+        session.add(LoginAttempt(client_ip=client_ip, email=email))
+        await write_audit(
+            session,
+            action="auth.login_failed",
+            user=None,
+            request=request,
+            resource_type="auth",
+            metadata={"email": email, "client_ip": client_ip},
+        )
+        await session.commit()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="邮箱或密码错误")
+    user = users[0]
+    await session.execute(delete(LoginAttempt).where(LoginAttempt.client_ip == client_ip, LoginAttempt.email == email))
+    workspace = await session.get(Workspace, user.workspace_id)
+    if workspace is None or not workspace.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="工作区已停用")
+    user.last_login_at = utcnow()
+    csrf = generate_csrf_token()
+    token = create_access_token(user, settings)
+    response.set_cookie(
+        COOKIE_NAME,
+        token,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        max_age=settings.access_token_minutes * 60,
+        domain=settings.cookie_domain or None,
+        path="/",
+    )
+    response.set_cookie(
+        CSRF_COOKIE_NAME,
+        csrf,
+        httponly=False,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        max_age=settings.access_token_minutes * 60,
+        domain=settings.cookie_domain or None,
+        path="/",
+    )
+    await write_audit(session, action="auth.login", user=user, request=request)
+    await session.commit()
+    return MeOut(user=UserOut.model_validate(user), workspace=WorkspaceOut.model_validate(workspace), csrf_token=csrf)
+
+
+@router.post("/auth/logout")
+async def logout(
+    response: Response,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, str]:
+    response.delete_cookie(COOKIE_NAME, domain=settings.cookie_domain or None, path="/")
+    response.delete_cookie(CSRF_COOKIE_NAME, domain=settings.cookie_domain or None, path="/")
+    await write_audit(session, action="auth.logout", user=user, request=request)
+    await session.commit()
+    return {"status": "logged_out"}
+
+
+@router.post("/auth/change-password")
+async def change_password(
+    data: ChangePasswordIn,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    if not verify_password(data.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="当前密码不正确")
+    if data.current_password == data.new_password:
+        raise HTTPException(status_code=400, detail="新密码不能与当前密码相同")
+    user.password_hash = hash_password(data.new_password)
+    user.token_version = (user.token_version or 0) + 1
+    await write_audit(session, action="auth.password_changed", user=user, request=request, resource_type="user", resource_id=user.id)
+    await session.commit()
+    return {"status": "password_changed"}
+
+
+@router.get("/auth/me", response_model=MeOut)
+async def me(
+    response: Response,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> MeOut:
+    workspace = await session.get(Workspace, user.workspace_id)
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="工作区不存在")
+    csrf = generate_csrf_token()
+    response.set_cookie(
+        CSRF_COOKIE_NAME,
+        csrf,
+        httponly=False,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        max_age=settings.access_token_minutes * 60,
+        domain=settings.cookie_domain or None,
+        path="/",
+    )
+    return MeOut(user=UserOut.model_validate(user), workspace=WorkspaceOut.model_validate(workspace), csrf_token=csrf)
+
+
+@router.get("/dashboard/stats", response_model=DashboardStats)
+async def dashboard_stats(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> DashboardStats:
+    now = utcnow()
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    seven_days = today - timedelta(days=6)
+    fourteen_days = today - timedelta(days=13)
+
+    total_software = int(await session.scalar(select(func.count()).select_from(SoftwareEntity)) or 0)
+    total_listings = int(await session.scalar(select(func.count()).select_from(StoreListing)) or 0)
+    new_today = int(
+        await session.scalar(
+            select(func.count()).select_from(DiscoveryEvent).where(
+                DiscoveryEvent.event_type == EventType.STORE_FIRST_SEEN,
+                DiscoveryEvent.created_at >= today,
+            )
+        )
+        or 0
+    )
+    updates_today = int(
+        await session.scalar(
+            select(func.count()).select_from(DiscoveryEvent).where(
+                DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
+                DiscoveryEvent.created_at >= today,
+            )
+        )
+        or 0
+    )
+    events_7d = int(
+        await session.scalar(select(func.count()).select_from(DiscoveryEvent).where(DiscoveryEvent.created_at >= seven_days))
+        or 0
+    )
+    pending = int(
+        await session.scalar(
+            select(func.count()).select_from(NotificationOutbox).where(
+                _notification_scope(user),
+                NotificationOutbox.status.in_([NotificationStatus.PENDING, NotificationStatus.SENDING, NotificationStatus.RETRY]),
+            )
+        )
+        or 0
+    )
+    sent = int(
+        await session.scalar(
+            select(func.count()).select_from(NotificationOutbox).where(
+                _notification_scope(user), NotificationOutbox.status == NotificationStatus.SENT
+            )
+        )
+        or 0
+    )
+    dead = int(
+        await session.scalar(
+            select(func.count()).select_from(NotificationOutbox).where(
+                _notification_scope(user), NotificationOutbox.status == NotificationStatus.DEAD
+            )
+        )
+        or 0
+    )
+    success_rate = round((sent / (sent + dead) * 100), 1) if sent + dead else 100.0
+    source_states = list((await session.scalars(select(SourceState))).all())
+    active_cutoff = now - timedelta(days=2)
+    active_sources = sum(
+        1
+        for row in source_states
+        if (last_success := ensure_utc(row.last_success_at)) is not None and last_success >= active_cutoff
+    )
+
+    rows = (
+        await session.execute(
+            select(func.date(DiscoveryEvent.created_at), DiscoveryEvent.event_type, func.count())
+            .where(DiscoveryEvent.created_at >= fourteen_days)
+            .group_by(func.date(DiscoveryEvent.created_at), DiscoveryEvent.event_type)
+            .order_by(func.date(DiscoveryEvent.created_at))
+        )
+    ).all()
+    trend_map: dict[str, dict[str, Any]] = {}
+    for day_offset in range(14):
+        day = (fourteen_days + timedelta(days=day_offset)).date().isoformat()
+        trend_map[day] = {"date": day, "new": 0, "updates": 0, "other": 0}
+    for day_value, event_type, count in rows:
+        day = str(day_value)
+        target = trend_map.setdefault(day, {"date": day, "new": 0, "updates": 0, "other": 0})
+        value = event_type.value if hasattr(event_type, "value") else str(event_type)
+        if value == EventType.STORE_FIRST_SEEN.value:
+            target["new"] += int(count)
+        elif value == EventType.STORE_VERSION_CHANGED.value:
+            target["updates"] += int(count)
+        else:
+            target["other"] += int(count)
+
+    source_rows = (
+        await session.execute(
+            select(StoreListing.source, func.count(StoreListing.id)).group_by(StoreListing.source).order_by(desc(func.count(StoreListing.id)))
+        )
+    ).all()
+    category_rows = (
+        await session.execute(
+            select(StoreListing.category, func.count(StoreListing.id))
+            .where(StoreListing.category.is_not(None), StoreListing.category != "")
+            .group_by(StoreListing.category)
+            .order_by(desc(func.count(StoreListing.id)))
+            .limit(8)
+        )
+    ).all()
+    return DashboardStats(
+        total_software=total_software,
+        total_listings=total_listings,
+        new_today=new_today,
+        updates_today=updates_today,
+        events_7d=events_7d,
+        notifications_pending=pending,
+        notification_success_rate=success_rate,
+        active_sources=active_sources,
+        source_total=len(COLLECTOR_TYPES),
+        trend=list(trend_map.values()),
+        source_breakdown=[{"source": source, "count": int(count)} for source, count in source_rows],
+        top_categories=[{"category": category, "count": int(count)} for category, count in category_rows],
+    )
+
+
+@router.get("/events", response_model=list[EventOut])
+async def list_events(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    source: str | None = None,
+    event_type: EventType | None = None,
+    q: str | None = None,
+    since: datetime | None = None,
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> list[DiscoveryEvent]:
+    del user
+    statement = (
+        select(DiscoveryEvent)
+        .options(selectinload(DiscoveryEvent.listing))
+        .join(DiscoveryEvent.listing)
+        .order_by(desc(DiscoveryEvent.created_at))
+        .offset(offset)
+        .limit(limit)
+    )
+    if source:
+        statement = statement.where(StoreListing.source == source)
+    if event_type:
+        statement = statement.where(DiscoveryEvent.event_type == event_type)
+    if q:
+        statement = statement.where(StoreListing.name.ilike(f"%{like_escape(q.strip())}%", escape="\\"))
+    if since:
+        statement = statement.where(DiscoveryEvent.created_at >= since)
+    return list((await session.scalars(statement)).all())
+
+
+@router.get("/listings", response_model=list[ListingOut])
+async def list_listings(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    source: str | None = None,
+    q: str | None = None,
+    category: str | None = None,
+    active: bool | None = None,
+    detail_state: Literal["live", "dead", "placeholder"] | None = None,
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> list[StoreListing]:
+    del user
+    statement = select(StoreListing).order_by(desc(StoreListing.last_seen_at)).offset(offset).limit(limit)
+    if source:
+        statement = statement.where(StoreListing.source == source)
+    if q:
+        statement = statement.where(or_(StoreListing.name.ilike(f"%{like_escape(q.strip())}%", escape="\\"), StoreListing.publisher_claimed.ilike(f"%{like_escape(q.strip())}%", escape="\\")))
+    if category:
+        statement = statement.where(StoreListing.category == category)
+    if active is not None:
+        statement = statement.where(StoreListing.is_active == active)
+    if detail_state:
+        no_detail = or_(StoreListing.detail_url.is_(None), StoreListing.detail_url == "")
+        # dead vs placeholder mirrors schemas._APPID_RE: well-formed appids are
+        # >= 6 chars (32-hex or long numeric), featured-slot sids are shorter.
+        if detail_state == "live":
+            statement = statement.where(StoreListing.detail_url.is_not(None), StoreListing.detail_url != "")
+        elif detail_state == "dead":
+            statement = statement.where(no_detail, func.length(StoreListing.store_item_id) >= 6)
+        else:
+            statement = statement.where(no_detail, func.length(StoreListing.store_item_id) < 6)
+    return list((await session.scalars(statement)).all())
+
+
+@router.get("/listings/export", response_class=Response)
+async def export_listings(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    source: str | None = None,
+    q: str | None = None,
+    detail_state: Literal["live", "dead", "placeholder"] | None = None,
+) -> Response:
+    """CSV export of listings (filtered like /listings) for offline review.
+
+    Useful for triaging entries whose store detail page is dead (verified 404)
+    without paging through the UI.
+    """
+    del user
+    statement = select(StoreListing).order_by(desc(StoreListing.last_seen_at))
+    if source:
+        statement = statement.where(StoreListing.source == source)
+    if q:
+        statement = statement.where(or_(StoreListing.name.ilike(f"%{like_escape(q.strip())}%", escape="\\"), StoreListing.publisher_claimed.ilike(f"%{like_escape(q.strip())}%", escape="\\")))
+    if detail_state:
+        no_detail = or_(StoreListing.detail_url.is_(None), StoreListing.detail_url == "")
+        if detail_state == "live":
+            statement = statement.where(StoreListing.detail_url.is_not(None), StoreListing.detail_url != "")
+        elif detail_state == "dead":
+            statement = statement.where(no_detail, func.length(StoreListing.store_item_id) >= 6)
+        else:
+            statement = statement.where(no_detail, func.length(StoreListing.store_item_id) < 6)
+    rows = list((await session.scalars(statement)).all())
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["source", "store_item_id", "name", "publisher_claimed", "version_claimed", "category", "detail_url", "is_active", "first_seen_at", "last_seen_at"])
+    for r in rows:
+        writer.writerow([
+            r.source, r.store_item_id, r.name, r.publisher_claimed, r.version_claimed,
+            r.category, r.detail_url, r.is_active,
+            r.first_seen_at.isoformat() if r.first_seen_at else "",
+            r.last_seen_at.isoformat() if r.last_seen_at else "",
+        ])
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="listings.csv"'},
+    )
+
+
+@router.get("/software", response_model=list[SoftwareOut])
+async def list_software(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    q: str | None = None,
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> list[SoftwareEntity]:
+    del user
+    statement = select(SoftwareEntity).order_by(desc(SoftwareEntity.last_seen_at)).offset(offset).limit(limit)
+    if q:
+        statement = statement.where(SoftwareEntity.canonical_name.ilike(f"%{like_escape(q.strip())}%", escape="\\"))
+    return list((await session.scalars(statement)).all())
+
+
+@router.get("/crawl-runs", response_model=list[CrawlRunOut])
+async def list_crawl_runs(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    source: str | None = None,
+    limit: int = Query(50, ge=1, le=500),
+) -> list[CrawlRun]:
+    del user
+    statement = select(CrawlRun).order_by(desc(CrawlRun.started_at)).limit(limit)
+    if source:
+        statement = statement.where(CrawlRun.source == source)
+    return list((await session.scalars(statement)).all())
+
+
+@router.get("/source-states", response_model=list[SourceStateOut])
+async def list_source_states(
+    user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)
+) -> list[SourceState]:
+    del user
+    for source in COLLECTOR_TYPES:
+        await ensure_source_state(session, source)
+    await session.commit()
+    return list((await session.scalars(select(SourceState).order_by(SourceState.source))).all())
+
+
+@router.get("/source-health/{source}/samples", response_model=list[SourceHealthSampleOut])
+async def list_source_health_samples(
+    source: str,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    hours: int = Query(24, ge=1, le=720),
+    limit: int = Query(300, ge=1, le=2000),
+) -> list[SourceHealthSample]:
+    del user
+    if source not in COLLECTOR_TYPES:
+        raise HTTPException(status_code=404, detail="未知数据源")
+    cutoff = utcnow() - timedelta(hours=hours)
+    return list((await session.scalars(
+        select(SourceHealthSample)
+        .where(SourceHealthSample.source == source, SourceHealthSample.created_at >= cutoff)
+        .order_by(desc(SourceHealthSample.created_at))
+        .limit(limit)
+    )).all())
+
+
+@router.get("/source-health/{source}/events", response_model=list[SourceHealthEventOut])
+async def list_source_health_events(
+    source: str,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    limit: int = Query(100, ge=1, le=1000),
+) -> list[SourceHealthEvent]:
+    del user
+    if source not in COLLECTOR_TYPES:
+        raise HTTPException(status_code=404, detail="未知数据源")
+    return list((await session.scalars(
+        select(SourceHealthEvent).where(SourceHealthEvent.source == source).order_by(desc(SourceHealthEvent.created_at)).limit(limit)
+    )).all())
+
+
+@router.get("/source-health/{source}/summary")
+async def get_source_health_summary(
+    source: str,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    hours: int = Query(24, ge=1, le=720),
+) -> dict[str, Any]:
+    del user
+    if source not in COLLECTOR_TYPES:
+        raise HTTPException(status_code=404, detail="未知数据源")
+    snapshot = await source_health_snapshot(session, source, hours=hours)
+    state_row = snapshot.pop("state")
+    return {**snapshot, "state": SourceStateOut.model_validate(state_row).model_dump(mode="json")}
+
+
+@router.post("/source-health/{source}/probe")
+async def probe_source_now(
+    source: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    if source not in COLLECTOR_TYPES:
+        raise HTTPException(status_code=404, detail="未知数据源")
+    await write_audit(session, action="source.probe_requested", user=user, request=request, resource_type="source", resource_id=source)
+    await session.commit()
+    result = await run_source_probe(source, manual=True)
+    return {
+        "source": result.source, "success": result.success, "state": result.state,
+        "http_status": result.http_status, "latency_ms": result.latency_ms,
+        "parsed_records": result.parsed_records, "error": result.error,
+        "next_probe_at": result.next_probe_at.isoformat() if result.next_probe_at else None,
+    }
+
+
+@router.post("/source-health/{source}/cooldown", response_model=SourceStateOut)
+async def cooldown_source(
+    source: str,
+    payload: SourceCooldownIn,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> SourceState:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    if source not in COLLECTOR_TYPES:
+        raise HTTPException(status_code=404, detail="未知数据源")
+    row = await manual_cooldown(session, source, minutes=payload.minutes, reason=payload.reason)
+    await write_audit(session, action="source.cooldown", user=user, request=request, resource_type="source", resource_id=source, metadata=payload.model_dump())
+    await session.commit()
+    await session.refresh(row)
+    return row
+
+
+@router.post("/source-health/{source}/half-open", response_model=SourceStateOut)
+async def half_open_source(
+    source: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> SourceState:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    if source not in COLLECTOR_TYPES:
+        raise HTTPException(status_code=404, detail="未知数据源")
+    row = await force_half_open(session, source)
+    await write_audit(session, action="source.half_open", user=user, request=request, resource_type="source", resource_id=source)
+    await session.commit()
+    await session.refresh(row)
+    return row
+
+
+@router.post("/source-health/{source}/mode/{mode}", response_model=SourceStateOut)
+async def change_source_mode(
+    source: str,
+    mode: str,
+    payload: SourceModeIn,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> SourceState:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    if source not in COLLECTOR_TYPES:
+        raise HTTPException(status_code=404, detail="未知数据源")
+    mapping = {
+        "enable": SourceHealthStatus.HEALTHY,
+        "healthy": SourceHealthStatus.HEALTHY,
+        "disable": SourceHealthStatus.DISABLED,
+        "maintenance": SourceHealthStatus.MAINTENANCE,
+    }
+    if mode not in mapping:
+        raise HTTPException(status_code=422, detail="mode 必须为 enable/disable/maintenance")
+    row = await set_source_mode(session, source, mapping[mode], reason=payload.reason)
+    await write_audit(session, action=f"source.mode.{mode}", user=user, request=request, resource_type="source", resource_id=source, metadata=payload.model_dump())
+    await session.commit()
+    await session.refresh(row)
+    return row
+
+
+@router.patch("/source-health/{source}/policy", response_model=SourceStateOut)
+async def patch_source_policy(
+    source: str,
+    payload: SourcePolicyUpdate,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> SourceState:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    if source not in COLLECTOR_TYPES:
+        raise HTTPException(status_code=404, detail="未知数据源")
+    changes = payload.model_dump(exclude_none=True)
+    row = await update_source_policy(session, source, changes)
+    await write_audit(session, action="source.policy_updated", user=user, request=request, resource_type="source", resource_id=source, metadata=changes)
+    await session.commit()
+    await session.refresh(row)
+    return row
+
+
+@router.get("/notifications", response_model=list[NotificationOut])
+async def list_notifications(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    status_filter: NotificationStatus | None = Query(default=None, alias="status"),
+    channel: str | None = None,
+    limit: int = Query(100, ge=1, le=1000),
+) -> list[NotificationOutbox]:
+    statement = (
+        select(NotificationOutbox)
+        .where(_notification_scope(user))
+        .order_by(desc(NotificationOutbox.created_at))
+        .limit(limit)
+    )
+    if status_filter:
+        statement = statement.where(NotificationOutbox.status == status_filter)
+    if channel:
+        statement = statement.where(NotificationOutbox.channel == channel)
+    return list((await session.scalars(statement)).all())
+
+
+@router.post("/crawl/{source}", response_model=CrawlRunOut)
+async def trigger_crawl(
+    source: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> CrawlRun:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    if source not in COLLECTOR_TYPES:
+        raise HTTPException(status_code=404, detail=f"未知数据源：{source}")
+    await write_audit(session, action="source.crawl_requested", user=user, request=request, resource_type="source", resource_id=source)
+    await session.commit()
+    return await run_collector(source)
+
+
+@router.post("/notifications/test-environment")
+async def test_environment_notifications(
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    result = await send_test_notifications()
+    await write_audit(session, action="notification.environment_test", user=user, request=request, metadata=result)
+    await session.commit()
+    return result
+
+
+@router.post("/notifications/{notification_id}/retry")
+async def retry_notification(
+    notification_id: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    row = await session.get(NotificationOutbox, notification_id)
+    if row is None or (row.workspace_id not in {None, user.workspace_id}):
+        raise HTTPException(status_code=404, detail="通知不存在")
+    row.status = NotificationStatus.PENDING
+    row.next_attempt_at = utcnow()
+    row.last_error = None
+    await write_audit(session, action="notification.retry", user=user, request=request, resource_type="notification", resource_id=row.id)
+    await session.commit()
+    return {"status": "queued"}
+
+
+@router.post("/source-states/{source}/reset-baseline")
+async def reset_baseline(
+    source: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    if source not in COLLECTOR_TYPES:
+        raise HTTPException(status_code=404, detail=f"未知数据源：{source}")
+    state = await session.get(SourceState, source)
+    if state is None:
+        state = SourceState(source=source)
+        session.add(state)
+    state.baseline_completed_at = None
+    await write_audit(session, action="source.baseline_reset", user=user, request=request, resource_type="source", resource_id=source)
+    await session.commit()
+    return {"status": "reset", "source": source}
+
+
+@router.get("/channels", response_model=list[NotificationChannelOut])
+async def list_channels(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> list[NotificationChannelOut]:
+    rows = list(
+        (
+            await session.scalars(
+                select(NotificationChannel)
+                .where(NotificationChannel.workspace_id == user.workspace_id)
+                .order_by(NotificationChannel.created_at)
+            )
+        ).all()
+    )
+    return [
+        NotificationChannelOut(
+            **{key: getattr(row, key) for key in NotificationChannelOut.model_fields if key != "config_hint"},
+            config_hint=_channel_hint(row, settings),
+        )
+        for row in rows
+    ]
+
+
+@router.post("/channels", response_model=NotificationChannelOut)
+async def create_channel(
+    data: NotificationChannelCreate,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> NotificationChannelOut:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    config = _validate_channel_config(data.channel_type, data.config)
+    row = NotificationChannel(
+        workspace_id=user.workspace_id,
+        name=data.name.strip(),
+        channel_type=data.channel_type,
+        is_enabled=data.is_enabled,
+        config_encrypted=encrypt_secret(json.dumps(config, ensure_ascii=False), settings),
+    )
+    session.add(row)
+    await session.flush()
+    await write_audit(session, action="channel.created", user=user, request=request, resource_type="channel", resource_id=row.id, metadata={"name": row.name, "type": row.channel_type.value})
+    await session.commit()
+    await session.refresh(row)
+    return NotificationChannelOut(
+        **{key: getattr(row, key) for key in NotificationChannelOut.model_fields if key != "config_hint"},
+        config_hint=_channel_hint(row, settings),
+    )
+
+
+@router.patch("/channels/{channel_id}", response_model=NotificationChannelOut)
+async def update_channel(
+    channel_id: str,
+    data: NotificationChannelUpdate,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> NotificationChannelOut:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    row = await session.get(NotificationChannel, channel_id)
+    if row is None or row.workspace_id != user.workspace_id:
+        raise HTTPException(status_code=404, detail="通知渠道不存在")
+    if data.name is not None:
+        row.name = data.name.strip()
+    if data.is_enabled is not None:
+        row.is_enabled = data.is_enabled
+    if data.config is not None:
+        config = _validate_channel_config(row.channel_type, data.config)
+        row.config_encrypted = encrypt_secret(json.dumps(config, ensure_ascii=False), settings)
+    await write_audit(session, action="channel.updated", user=user, request=request, resource_type="channel", resource_id=row.id)
+    await session.commit()
+    await session.refresh(row)
+    return NotificationChannelOut(
+        **{key: getattr(row, key) for key in NotificationChannelOut.model_fields if key != "config_hint"},
+        config_hint=_channel_hint(row, settings),
+    )
+
+
+@router.delete("/channels/{channel_id}")
+async def delete_channel(
+    channel_id: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    row = await session.get(NotificationChannel, channel_id)
+    if row is None or row.workspace_id != user.workspace_id:
+        raise HTTPException(status_code=404, detail="通知渠道不存在")
+    await write_audit(session, action="channel.deleted", user=user, request=request, resource_type="channel", resource_id=row.id, metadata={"name": row.name})
+    await session.delete(row)
+    await session.commit()
+    return {"status": "deleted"}
+
+
+@router.post("/channels/{channel_id}/test")
+async def test_channel(
+    channel_id: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, str]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    row = await session.get(NotificationChannel, channel_id)
+    if row is None or row.workspace_id != user.workspace_id:
+        raise HTTPException(status_code=404, detail="通知渠道不存在")
+    try:
+        config = json.loads(decrypt_secret(row.config_encrypted, settings))
+        async with httpx.AsyncClient(timeout=settings.request_timeout_seconds, follow_redirects=True) as client:
+            await send_channel_config(row.channel_type.value, config, test_payload(settings), settings=settings, client=client)
+        row.last_test_status = "success"
+        row.last_error = None
+        result = {"status": "sent"}
+    except Exception as exc:
+        row.last_test_status = "failed"
+        row.last_error = str(exc)[:2000]
+        result = {"status": "failed", "error": str(exc)}
+    row.last_test_at = utcnow()
+    await write_audit(session, action="channel.tested", user=user, request=request, resource_type="channel", resource_id=row.id, metadata=result)
+    await session.commit()
+    return result
+
+
+@router.get("/watch-rules", response_model=list[WatchRuleOut])
+async def list_watch_rules(
+    user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)
+) -> list[WatchRule]:
+    return list((await session.scalars(select(WatchRule).where(WatchRule.workspace_id == user.workspace_id).order_by(WatchRule.created_at))).all())
+
+
+@router.post("/watch-rules", response_model=WatchRuleOut)
+async def create_watch_rule(
+    data: WatchRuleCreate,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> WatchRule:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    row = WatchRule(workspace_id=user.workspace_id, **data.model_dump())
+    session.add(row)
+    await session.flush()
+    await write_audit(session, action="watch_rule.created", user=user, request=request, resource_type="watch_rule", resource_id=row.id)
+    await session.commit()
+    await session.refresh(row)
+    return row
+
+
+@router.patch("/watch-rules/{rule_id}", response_model=WatchRuleOut)
+async def update_watch_rule(
+    rule_id: str,
+    data: WatchRuleUpdate,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> WatchRule:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    row = await session.get(WatchRule, rule_id)
+    if row is None or row.workspace_id != user.workspace_id:
+        raise HTTPException(status_code=404, detail="订阅规则不存在")
+    for key, value in data.model_dump(exclude_unset=True).items():
+        setattr(row, key, value)
+    await write_audit(session, action="watch_rule.updated", user=user, request=request, resource_type="watch_rule", resource_id=row.id)
+    await session.commit()
+    await session.refresh(row)
+    return row
+
+
+@router.delete("/watch-rules/{rule_id}")
+async def delete_watch_rule(
+    rule_id: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    row = await session.get(WatchRule, rule_id)
+    if row is None or row.workspace_id != user.workspace_id:
+        raise HTTPException(status_code=404, detail="订阅规则不存在")
+    await write_audit(session, action="watch_rule.deleted", user=user, request=request, resource_type="watch_rule", resource_id=row.id)
+    await session.delete(row)
+    await session.commit()
+    return {"status": "deleted"}
+
+
+@router.get("/team", response_model=list[UserOut])
+async def list_team(user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> list[User]:
+    return list((await session.scalars(select(User).where(User.workspace_id == user.workspace_id).order_by(User.created_at))).all())
+
+
+@router.post("/team", response_model=UserOut)
+async def create_team_user(
+    data: TeamUserCreate,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> User:
+    if user.role != UserRole.OWNER:
+        raise HTTPException(status_code=403, detail="仅工作区所有者可添加成员")
+    email = data.email.lower().strip()
+    existing = await session.scalar(select(User).where(User.email == email))
+    if existing:
+        raise HTTPException(status_code=409, detail="该邮箱已存在")
+    row = User(
+        workspace_id=user.workspace_id,
+        email=email,
+        display_name=data.display_name.strip(),
+        password_hash=hash_password(data.password),
+        role=data.role,
+    )
+    session.add(row)
+    await session.flush()
+    await write_audit(session, action="team.user_created", user=user, request=request, resource_type="user", resource_id=row.id, metadata={"email": row.email, "role": row.role.value})
+    await session.commit()
+    await session.refresh(row)
+    return row
+
+
+@router.patch("/team/{target_user_id}", response_model=UserOut)
+async def update_team_user(
+    target_user_id: str,
+    data: TeamUserUpdate,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> User:
+    if user.role != UserRole.OWNER:
+        raise HTTPException(status_code=403, detail="仅工作区所有者可管理成员")
+    row = await session.get(User, target_user_id)
+    if row is None or row.workspace_id != user.workspace_id:
+        raise HTTPException(status_code=404, detail="成员不存在")
+    changes = data.model_dump(exclude_unset=True)
+    password = changes.pop("password", None)
+    for key, value in changes.items():
+        setattr(row, key, value)
+    if password:
+        row.password_hash = hash_password(password)
+    if row.id == user.id and row.is_active is False:
+        raise HTTPException(status_code=400, detail="不能停用当前登录账号")
+    await write_audit(session, action="team.user_updated", user=user, request=request, resource_type="user", resource_id=row.id)
+    await session.commit()
+    await session.refresh(row)
+    return row
+
+
+@router.get("/api-keys", response_model=list[ApiKeyOut])
+async def list_api_keys(user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> list[ApiKey]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    return list((await session.scalars(select(ApiKey).where(ApiKey.workspace_id == user.workspace_id).order_by(desc(ApiKey.created_at)))).all())
+
+
+@router.post("/api-keys", response_model=ApiKeyCreated)
+async def create_api_key(
+    data: ApiKeyCreate,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> ApiKeyCreated:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    raw = "psr_" + secrets.token_urlsafe(36)
+    expires_at = utcnow() + timedelta(days=data.expires_in_days) if data.expires_in_days else None
+    row = ApiKey(
+        workspace_id=user.workspace_id,
+        name=data.name.strip(),
+        prefix=raw[:12],
+        key_hash=hash_api_key(raw),
+        created_by_user_id=user.id,
+        expires_at=expires_at,
+    )
+    session.add(row)
+    await session.flush()
+    await write_audit(session, action="api_key.created", user=user, request=request, resource_type="api_key", resource_id=row.id, metadata={"name": row.name})
+    await session.commit()
+    return ApiKeyCreated(id=row.id, name=row.name, prefix=row.prefix, key=raw, created_at=row.created_at, expires_at=row.expires_at)
+
+
+@router.delete("/api-keys/{key_id}")
+async def revoke_api_key(
+    key_id: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    row = await session.get(ApiKey, key_id)
+    if row is None or row.workspace_id != user.workspace_id:
+        raise HTTPException(status_code=404, detail="API Key 不存在")
+    row.is_active = False
+    await write_audit(session, action="api_key.revoked", user=user, request=request, resource_type="api_key", resource_id=row.id)
+    await session.commit()
+    return {"status": "revoked"}
+
+
+@router.get("/audit-logs", response_model=list[AuditLogOut])
+async def list_audit_logs(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    limit: int = Query(100, ge=1, le=500),
+) -> list[AuditLog]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    return list(
+        (
+            await session.scalars(
+                select(AuditLog)
+                .where(AuditLog.workspace_id == user.workspace_id)
+                .order_by(desc(AuditLog.created_at))
+                .limit(limit)
+            )
+        ).all()
+    )
+
+
+@router.get("/system/runtime-health")
+async def system_runtime_health(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    cutoff = utcnow() - timedelta(seconds=settings.service_heartbeat_stale_seconds)
+    rows = list(
+        (
+            await session.scalars(
+                select(ServiceHeartbeat)
+                .order_by(ServiceHeartbeat.service_name, ServiceHeartbeat.last_seen_at.desc())
+                .limit(1000)
+            )
+        ).all()
+    )
+    instances = []
+    for row in rows:
+        last_seen = ensure_utc(row.last_seen_at)
+        instances.append(
+            {
+                "id": row.id,
+                "service_name": row.service_name,
+                "lane": row.lane,
+                "hostname": row.hostname,
+                "process_id": row.process_id,
+                "metadata": row.metadata_json or {},
+                "started_at": row.started_at,
+                "last_seen_at": row.last_seen_at,
+                "healthy": last_seen is not None and last_seen >= cutoff,
+            }
+        )
+    healthy_services = sorted({row["service_name"] for row in instances if row["healthy"]})
+    return {
+        "stale_after_seconds": settings.service_heartbeat_stale_seconds,
+        "healthy_services": healthy_services,
+        "healthy_instance_count": sum(1 for row in instances if row["healthy"]),
+        "stale_instance_count": sum(1 for row in instances if not row["healthy"]),
+        "instances": instances,
+    }
+
+
+@router.get("/system/config")
+async def system_config(
+    user: User = Depends(get_current_user), settings: Settings = Depends(get_settings)
+) -> dict[str, Any]:
+    return {
+        "app_name": settings.app_name,
+        "version": settings.app_version,
+        "environment": settings.environment,
+        "warnings": settings.production_warnings() if user.role in {UserRole.OWNER, UserRole.ADMIN} else [],
+        "sources": {
+            "tencent": {"enabled": settings.tencent_enabled, "interval_minutes": settings.tencent_interval_minutes},
+            "qihoo360": {"enabled": settings.qihoo360_enabled, "interval_minutes": settings.qihoo360_interval_minutes},
+        },
+        "environment_channels": settings.enabled_notification_channels(),
+        "notifications_enabled": settings.notifications_enabled,
+        "dashboard_base_url": settings.dashboard_base_url,
+        "architecture": {
+            "mode": "event-driven-distributed",
+            "message_bus": "NATS JetStream",
+            "task_stream": settings.nats_task_stream,
+            "services": [
+                "api",
+                "task-dispatcher",
+                "import-worker",
+                "bulk-worker",
+                "resolver-worker",
+                "search-worker",
+                "windows-worker (external)",
+                "monitor-scheduler",
+                "collector-scheduler",
+                "source-health-worker",
+                "notifier",
+                "maintenance-worker",
+            ],
+            "task_lanes": ["default", "windows", "bulk", "import"],
+            "worker_concurrency": {
+                "generic": settings.worker_concurrency,
+                "resolver": settings.resolver_worker_concurrency,
+                "search": settings.search_worker_concurrency,
+                "windows": settings.windows_worker_concurrency,
+                "import": settings.import_worker_concurrency,
+            },
+            "metrics_enabled": settings.metrics_enabled,
+            "source_health": {
+                "enabled": settings.source_health_enabled,
+                "probe_interval_seconds": settings.source_health_probe_interval_seconds,
+                "failure_threshold": settings.source_health_failure_threshold,
+                "success_threshold": settings.source_health_success_threshold,
+                "max_cooldown_seconds": settings.source_health_max_cooldown_seconds,
+            },
+        },
+        "library": {
+            "import_max_bytes": settings.import_max_bytes,
+            "import_max_rows": settings.import_max_rows,
+            "default_interval_minutes": settings.monitor_default_interval_minutes,
+            "min_interval_minutes": settings.monitor_min_interval_minutes,
+            "max_interval_minutes": settings.monitor_max_interval_minutes,
+        },
+    }

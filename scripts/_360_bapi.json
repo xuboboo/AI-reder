@@ -1,0 +1,398 @@
+{
+  "errno": 0,
+  "errmsg": "",
+  "data": {
+    "list": [
+      {
+        "softid": 2000003297,
+        "softname": "乐涂涂视频转换器",
+        "desc": "乐涂涂视频转换器是一款万能视频格式转换器，格式工厂，音频格式转换器，支持webm/f4v/ogv/3gp/avi/flv/mkv/mka/mov/mp4/mgp/rmvb/vob/wmv/wtv/mpeg/rm/asf/m4v/mxf/qsv/mp3/wav/flac/aac/ogg/m4a/wma/m4r/amr等。支持 m4a转mp3，flac转mp3，ogg转mp3，amr转mp3 等，是极易操作的视频转换大师，音频转换大师，功能：视频转mp3，视频转音频，视频剪辑，视频编辑，视频压缩，视频剪切，视频分割，视频切割，视频合并，视频/音频提取。",
+        "date": "2024-02-20",
+        "version": "3.6.6.18",
+        "size": "2.36 MB",
+        "logo": "//p1.ssl.qhimg.com/dm/72_72_100/t01d50f254a42725d73.png",
+        "poll": 6,
+        "soft_download": "http://softdl.360tpcdn.com/auto/20240220/2000003297_1b7958f15a4497e55815f1ddab9acb14.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1",
+          "WinXp",
+          "Win2003",
+          "Vista"
+        ],
+        "snapshot": "//p4.ssl.qhimg.com/t013cc06cce58357410.jpg",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup乐涂涂视频转换器_2000003297_9510044.exe"
+      },
+      {
+        "softid": 104693057,
+        "softname": "WPS Office",
+        "desc": "WPS Office“焕新升级”，满足一站式智能办公需求，开启AI高效新时代\r\nWPS 灵犀——AI办公智能体\r\n“WPS灵犀”与 WPS Office 深度协同，通过与“WPS灵犀”对话即可完成搜索、阅读、文档创作、演示文稿生成、图像生成、数据分析等众多场景任务，全程无需复杂操作和外部跳转，助力实现 AI 办公生产力的全新飞跃\r\nPPT换代——边聊边改，PPT制作本就如此简单\r\n适配各类演示场景，依托 AI 能力，输入 PPT 主题，即可快速生成逻辑连贯的提纲，同步匹配模板生成完整 PPT，无需繁琐排版，轻松开启高效创作\r\n文字革新——高效创作不用愁\r\n编辑功能全面，适配报告、文案等多种创作场景，可快速生成结构完整、内容详实的文章，无需从零构思，高效搞定文字创作\r\n表格升级——数据分析快人一步\r\n支持各类复杂数据运算与格式设置，自动生成精准表格内容，涵盖计算结果、数据对比等，搭配直观图表，让数据洞察一目了然，助力高效决策\r\nPDF焕新——快速获取重要信息\r\n支持文档查看、批注、格式转换等基础操作，AI 可自动梳理内容逻辑，快速生成关键信息总结，无需逐页阅读，助力高效获取文档核心价值\r\n自动保存——再也不担心忘记保存\r\n无需手动保存，系统将实时备份内容，意外关闭、设备故障等场景可精准恢复文档最新版本，避免因忘记保存导致的内容丢失，让办公创作更安心",
+        "date": "2026-08-06",
+        "version": "12.1.0.28043",
+        "size": "300.53 MB",
+        "logo": "https://p6.qhimg.com/dm/72_72_100/t11eec6e52f3cc247e2e1f30741.png",
+        "poll": 8,
+        "soft_download": "https://pc-package.wpscdn.cn/wps/download/W.P.S.50.513.exe",
+        "soft_os": [
+          "Win10",
+          "Win7"
+        ],
+        "snapshot": "//p1.ssl.qhimg.com/t111116d7b7a2ec1e193947263c.jpg",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setupWPS Office_104693057_9510044.exe"
+      },
+      {
+        "softid": 102139314,
+        "softname": "优酷",
+        "desc": "全网海量优质超清影视资源",
+        "date": "2026-08-06",
+        "version": "9.2.73.1001",
+        "size": "269.07 MB",
+        "logo": "https://p7.qhimg.com/dm/72_72_100/t11eec6e52fa5c54d69d3dbd3c0.png",
+        "poll": 7.3,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260729/102139314_866c0ea6541a223dc4310672c5f9fbaa.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1"
+        ],
+        "snapshot": "//p4.ssl.qhimg.com/t111116d7b72f2fcbac80345438.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup优酷_102139314_9510044.exe"
+      },
+      {
+        "softid": 2000003468,
+        "softname": "360极速浏览器X 64位",
+        "desc": "全新Chromium内核，64位双核浏览器，性能更高，体验更佳",
+        "date": "2026-08-06",
+        "version": "23.1.1253.64",
+        "size": "144.25 MB",
+        "logo": "//p2.ssl.qhimg.com/dm/72_72_100/t01764fdc8828a3dbf1.png",
+        "poll": 8,
+        "soft_download": "https://sedl.360tpcdn.com/cse/360csex_23.1.1253.64.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1"
+        ],
+        "snapshot": "//p0.ssl.qhimg.com/t11098f6bcd7795e6ee3391d89f.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup360极速浏览器X 64位_2000003468_9510044.exe"
+      },
+      {
+        "softid": 25,
+        "softname": "腾讯视频",
+        "desc": "海量高清视频",
+        "date": "2026-08-06",
+        "version": "11.178.5334.0",
+        "size": "101.77 MB",
+        "logo": "https://p2.qhimg.com/dm/72_72_100/t11eec6e52f863584b2f5bb6ed4.png",
+        "poll": 8.1,
+        "soft_download": "https://dldir1.qq.com/qqtv/qt/QQliveSetup_20_840.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1",
+          "WinXp"
+        ],
+        "snapshot": "https://p7.qhimg.com/t11eec6e52f29109ecd918615f3.webp",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup腾讯视频_25_9510044.exe"
+      },
+      {
+        "softid": 600009424,
+        "softname": "CAD极速看图-幂果",
+        "desc": "CAD极速看图是一款支持DXF文件查看及转换的CAD快速看图工具，操作便捷，页面清晰，无须多余的操作便可简单的完成看图及编辑。当前支持DXF、DWG、CGM、HPGL、PLT、STL、PDF、SVG、GBR、EMF、WMF、GDSII、BMP、JPG、GIF、TIFF、PNGc等格式，适用于建筑、机械、家居装饰装修、施工等行业使用。",
+        "date": "2026-08-06",
+        "version": "5.9.51",
+        "size": "61.95 MB",
+        "logo": "https://p5.qhimg.com/dm/72_72_100/t11eec6e52f44e21457ef72b3f5.png",
+        "poll": 0,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260804/600009424_63556776d1094c2c44788a6ccf289af0.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1"
+        ],
+        "snapshot": "https://p8.qhimg.com/t11eec6e52fe176522facc843b8.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setupCAD极速看图-幂果_600009424_9510044.exe"
+      },
+      {
+        "softid": 600013439,
+        "softname": "全能文本编辑器",
+        "desc": "一款专为Windows系统设计的轻巧高效、功能全面的文本编辑工具，专注为用户提供流畅、便捷的文本处理体验。无论是编写代码、编辑配置文件，还是处理日常文档，它都能轻松胜任，是普通用户和软件开发者的得力助手。\n\n软件特点：\n1、兼容性强\n支持打开超过200种文本格式如txt、xml、pri、pro、java、js、json、bat、php、py、cs、css、go、htm、html等，全面兼容主流编程语言，如Python、Java、C++、C、HTML等，启动迅速且资源占用低，运行流畅。\n2、专业编码，清晰高效\n支持超过90种编程语言的高亮显示，可选择标记不同颜色、复制管理书签，同时还支持代码折叠，方便编写与调试，提升开发效率。\n3、多文件便捷管理\n支持多标签页同时编辑，轻松阅读和对比多个文档。\n4、搜索与替换\n提供强大的查找替换功能，支持正则表达式和跨文件全局搜索，精准高效。\n5、操作自动化\n内置宏录制功能，可记录并重复执行常用操作，大幅提升效率。\n6、字符编码高效转换\n支持一键转换为UTF8、ANSI、GBK等多种编码格式，轻松处理不同语言文本\n",
+        "date": "2026-08-06",
+        "version": "3.2.0.1",
+        "size": "29.92 MB",
+        "logo": "https://p0.qhimg.com/t11eec6e52fd8015d4d79005801.png",
+        "poll": 7.9,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260622/600013439_4aff8cdebef6642dfe30ed2e62ed37fc.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1"
+        ],
+        "snapshot": "https://p3.qhimg.com/t11eec6e52f1d59f09bfbdf3e1e.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup全能文本编辑器_600013439_9510044.exe"
+      },
+      {
+        "softid": 600011679,
+        "softname": "迅读看图编辑王",
+        "desc": "一款界面简洁、体验良好的产品，它提供纯净的看图模式，能秒开各种图片，丝滑无卡顿，图片色彩显示效果极佳，同时支持200+种图片格式，功能丰富却体积很小，是学习工作必备的高效率图片软件。",
+        "date": "2026-08-06",
+        "version": "2.2.5.2",
+        "size": "97.27 MB",
+        "logo": "https://p2.qhimg.com/t11eec6e52f723f1144b254a014.png",
+        "poll": 0,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260617/600011679_0b8ccb3ec7b0692caba9fde920cf4bcc.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1"
+        ],
+        "snapshot": "https://p5.qhimg.com/t11eec6e52ff030cbfc1462230c.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup迅读看图编辑王_600011679_9510044.exe"
+      },
+      {
+        "softid": 600011673,
+        "softname": "完美播放器-迅读",
+        "desc": "一款专为影音爱好者打造的全能型播放软件，软件界面纯净、无广、拥有海量媒体格式的强大兼容性，它不仅支持超清4K、蓝光HDR等极致视频播放，也提供倍速调整功能，确保播放过程流畅不卡顿，满足用户多样化的观看需求。\n支持解码超过100+视频与音频文件格式随心观看，如：\nWindows媒体：asf、avi、wm、wmp、wmv\nReal媒体：ram、rm、rmvb、rp、rpm、rt、smil、scm\nFlash媒体：flv、f4v、swf、hlv\nApple媒体：mov、qt\nMPEG媒体：m4b、m4r、m4p、m4v、mp4、mpeg4、mpeg1、mpeg2、mpg、mpv2、pva等\n3GPP媒体：3g2、3gp、3gp2、3gpp\n其他视频文件：amv、csf、evo、mkv、bik等。\n音频文件：aac、ac3、acc、amr、m4a、m1a、m2a、mp2、mp3、mpa、wav、flac、mpc等。\n个性化设置方面，完美播放器提供了视频画面比例调整、旋转及色彩校正等功能；声音方面支持左声道、右声道、混合声道、立体声的选择，以及多音轨切换。同时，它也支持外挂字幕导入及同步，",
+        "date": "2026-08-06",
+        "version": "6.0.1.2",
+        "size": "53.55 MB",
+        "logo": "https://p8.qhimg.com/t11eec6e52fc0cfb8e0f60f272b.png",
+        "poll": 7.8,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260617/600011673_72cd65fa7e98b76e51b52b0ce0eb2d81.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1"
+        ],
+        "snapshot": "https://p7.qhimg.com/t11eec6e52f2d00a0a6075b5fda.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup完美播放器-迅读_600011673_9510044.exe"
+      },
+      {
+        "softid": 600004658,
+        "softname": "Windows优化C盘清理·迅读",
+        "desc": "一款专为提升Windows系统性能而设计的全能型清理与优化工具。提供全面高效的系统清理、系统优化、软件专清、C盘瘦身、弹窗拦截、垃圾清理、隐私清理、碎片清理等多项功能，帮助电脑运行更加快速稳定。 主要功能： 系统全面扫描与深度清理：智能检测并清除系统垃圾（如回收站、临时文件、缓存、日志文件等）、聊天软件（如QQ、微信、钉钉）及浏览器上网产生的各种冗余数据。安全移除无效或错误的注册表项，并通过C盘瘦身功能释放宝贵空间，让电脑更加流畅高效。 系统优化：针对开机速度、内存占用、上网痕迹、电脑加速、用户隐私等场景提供全面优化方案，一键解决电脑卡顿，开机缓慢等电脑性能问题。 C盘专清：智能识别并清理C盘不常用的系统文件，支持特定软件的清理以解决存储占用问题，如微信专清、QQ专清、软件专清等，轻松C盘瘦身，一键解决C盘空间不足。 垃圾清理：一键清除系统垃圾、注册表残留、软件冗余文件及恶意程序，深度净化电脑，释放更多磁盘空间。 电脑加速：关闭不必要的后台进程和服务，减少资源占用，提升系统整体性能。",
+        "date": "2026-08-06",
+        "version": "1.3.5.2",
+        "size": "29.86 MB",
+        "logo": "https://p4.qhimg.com/t11eec6e52f8bdd70d3ebd74961.png",
+        "poll": 7.7,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260615/600004658_a98fddb589e6f5c9a704b7f24a876c4c.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1"
+        ],
+        "snapshot": "https://p7.qhimg.com/t11eec6e52f592cf08dbd658763.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setupWindows优化C盘清理·迅读_600004658_9510044.exe"
+      },
+      {
+        "softid": 600011671,
+        "softname": "迅读CAD极速看图",
+        "desc": "一款小巧、简约、专业的CAD看图软件。它能极速打开多种格式的CAD图纸，精准渲染图纸的工程细节；支持多种视图的图纸打印、颜色选择与线宽调整打印；快速测量轻松解决各种复杂的测量问题；转PDF、转图片、转版本、转格式、dxf转dwg等，支持多种格式互转；优秀的交互设计，简单的图层管理，丰富的引导提示，轻松提取表格与文字。",
+        "date": "2026-08-06",
+        "version": "2.1.8.1",
+        "size": "65.85 MB",
+        "logo": "https://p1.qhimg.com/dm/72_72_100/t11eec6e52ff61648c29b9499db.png",
+        "poll": 7.9,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260724/600011671_ee7e569fbe45f12f56e188bf39f3d203.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1"
+        ],
+        "snapshot": "https://p5.qhimg.com/t11eec6e52f5e1bbdd2c98e92d9.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup迅读CAD极速看图_600011671_9510044.exe"
+      },
+      {
+        "softid": 600004656,
+        "softname": "全能王Pot播放器",
+        "desc": "全能王Pot支持网络上所有主流的视频音频格式文件，是一款非常优秀的影音全能格式播放器。支持32位和64位系统。内置硬件加速解码，支持MPEG1/2(IDCT/MoComp)，WMV2(MoComp)，WMV3(IDCT/MoComp)，H.264/AVC1(VLD)，内置 E_AC3 音频解码。网络流媒体播放支持。",
+        "date": "2026-08-06",
+        "version": "1.0.2.3",
+        "size": "99.45 MB",
+        "logo": "https://p1.qhimg.com/t11eec6e52fa6a469d7f076191a.png",
+        "poll": 7.8,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260512/600004656_eb64910b7bc806946ddcae590a59febf.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8"
+        ],
+        "snapshot": "https://p3.qhimg.com/t11eec6e52f57aa90d9f8066c2e.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup全能王Pot播放器_600004656_9510044.exe"
+      },
+      {
+        "softid": 600004813,
+        "softname": "可牛看图",
+        "desc": "推荐理由：可牛看图支持多达98种图片格式、看图流畅速度快，同时具备图片编辑、转格式、转PDF、高清打印、AI变清晰、抠图、消除、压缩、多图批量处理等丰富而强大的图片编辑转换能力，结合AI图像算法，轻松搞定各种图片需求。\n产品特点：\n1. 多格式支持：支持JPG、PNG、GIF、BMP、WEBP、PSD等多达98种图片格式查看，全面覆盖日常办公和生活中的常见图片浏览需求。\n2. 丰富图片编辑工具集：内置超多的图片编辑处理工具，结合先进的AI图像处理技术，让您的图片编辑美化更加简单高效。\n3. 特色功能：\n【图片编辑】：包含丰富图片编辑工具，支持图片裁剪改尺寸、加图文标注、加水印、调整色彩等，操作简单，高效改图。\n【AI抠图】：一键实现物品抠图、人像抠图等，精准还原人像发丝细节。\n【AI变清晰】：通过智能算法将模糊图片变清晰，还支持图片无损放大，提升图像画质。\n【AI消除】：智能识别并一键消除图片中多余的元素或物体，让图片更加干净。\n【AI去水印】：智能检测并一键去除图片中的水印，恢复图片原貌。\n【图片高清打印】：支持单图和多图一键打印，具备一键高清、自动矫正图片变形、去除图片黑底等多种图",
+        "date": "2026-08-06",
+        "version": "1.3.0.8",
+        "size": "71.64 MB",
+        "logo": "https://p6.qhimg.com/t11eec6e52f0ac0607d4013f9f3.png",
+        "poll": 0,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260527/600004813_e2496e34c3e04ae1c444b1aecf1cb976.exe",
+        "soft_os": [
+          "Win10",
+          "Win7"
+        ],
+        "snapshot": "https://p0.qhimg.com/t11eec6e52f6d6f17776e44a69d.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup可牛看图_600004813_9510044.exe"
+      },
+      {
+        "softid": 104694013,
+        "softname": "360看图",
+        "desc": "好用且兼容多种图片格式",
+        "date": "2026-08-06",
+        "version": "1.0.1.1290",
+        "size": "45.57 MB",
+        "logo": "//p0.ssl.qhimg.com/dm/72_72_100/t012190aeec6cbaff22.png",
+        "poll": 6.1,
+        "soft_download": "http://sfdw.360safe.com/pic360/pic360Setup1.0.1.1290.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1",
+          "Vista"
+        ],
+        "snapshot": "//p3.ssl.qhimg.com/t011c24e811429f9e9d.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup360看图_104694013_9510044.exe"
+      },
+      {
+        "softid": 600023518,
+        "softname": "打印机万能驱动",
+        "desc": "可自动识别打印机品牌和型号，并快速匹配安装对应的驱动程序。同时，它还具备强大的故障修复能力，能够智能扫描并一键快速修复因打印机连接故障、打印机驱动文件损坏或丢失、打印机脱机、打印机出错等问题导致的打印机无法正常使用的状况。\n功能特色：\n 【一键修复打印机故障】：利用先进的扫描技术，快速识别已连接的打印机，全面检测并修复打印机各种驱动问题、环境设置和共享问题，一键解决打印机故障，不再为打印机使用异常而烦恼。\n【海量驱动资源库】：内置庞大的打印机驱动数据库，汇聚万个不同品牌和型号的打印机驱动程序，无论是常见的还是小众的打印机型号都可以搜寻到，一键即可完成驱动的安装和修复。\n【定期更新】：紧跟各打印机制造商发布的最新驱动程序，以提升性能和修复安全漏洞。软件会自动提供最新的官方驱动，确保打印机始终处于最佳状态。\n【用户友好界面】：简洁直观的界面设计，无需专业知识也能轻松管理和维护打印机驱动程序。\n【详尽的帮助文档】：内置丰富的打印机常见问题解决方案，无论是初学者还是资深用户，遇到任何打印机问题时都能快速找到答案，轻松解决问题。",
+        "date": "2026-08-06",
+        "version": "3.0.1.5",
+        "size": "13.76 MB",
+        "logo": "https://p2.qhimg.com/t11eec6e52f5691dc97c2caddf2.png",
+        "poll": 6.1,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260630/600023518_2911e79a174667f4e58e949ea7ef7a33.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1"
+        ],
+        "snapshot": "https://p5.qhimg.com/t11eec6e52f98c3c48fb0510ec2.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup打印机万能驱动_600023518_9510044.exe"
+      },
+      {
+        "softid": 600022588,
+        "softname": "迅读OFD阅读转换器",
+        "desc": "一款专业的OFD阅读器件，秒开各种OFD文档，精准解析OFD格式，一键轻松实现OFD格式与PDF、Word等文件互转，支持批量将OFD格式转换成PDF、DOC、DOCX、TXT文件格式，有效轻松提高办公、学习效率。",
+        "date": "2026-08-06",
+        "version": "3.6.5.3",
+        "size": "38.18 MB",
+        "logo": "https://p2.qhimg.com/dm/72_72_100/t11eec6e52f5fbbcc37c2182cc4.png",
+        "poll": 0,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260803/600022588_a97e87001f23086561634cf263e14731.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1"
+        ],
+        "snapshot": "https://p7.qhimg.com/t11eec6e52fc1e8bb9465b22334.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup迅读OFD阅读转换器_600022588_9510044.exe"
+      },
+      {
+        "softid": 600004660,
+        "softname": "WinR解压缩",
+        "desc": "WinR解压缩，是一款纯净安全的官方老牌解压缩工具，包含常见的文件压缩跟解压缩功能，并且支持图片压缩，视频压缩，音频压缩，GIF压缩，PDF压缩，WORD压缩，PPT压缩，EXCEL压缩，软件压缩9大文件类型\n\n软件核心特点：\n1、极速处理能力\n    智能压缩引擎：全面支持ZIP、7Z、TAR、WIM等主流格式，提供多级压缩模式可选\n    加密安全保障：支持密码保护功能，确保压缩文件安全可靠\n    超高速解压：采用智能解压算法，大幅缩短大文件解压等待时间\n    软件压缩：新增软件压缩功能，有效节省磁盘空间\n2、全格式兼容\n支持所有常见的压缩格式:\nRAR、7z、ZIP、XZ、BZIP2、GZIP、WIM、ARJ、CAB、CHM、CPIO、CramFS、DEB、DMG、FAT、HFS、ISO、LZH、LZMA、MBR、MSI、NSIS、NTFS、RPM、UDF、VHD、WIM、XARZ等共64种\n还支持无损格式压缩：\n图片压缩：GIF、JPG、PNG、ICO、CUR、JNG、PCX、CU、TSG1 WEBP、PPM、XBM、EXR、JXR、BMP、KOA、RAS、XPM、J2K、",
+        "date": "2026-08-06",
+        "version": "6.0.0.16",
+        "size": "106.04 MB",
+        "logo": "https://p4.qhimg.com/t11eec6e52f30fac746d94b631f.png",
+        "poll": 7.9,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260624/600004660_d452a07d4a0d7d949c0ed0d9662efde9.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1"
+        ],
+        "snapshot": "https://p2.qhimg.com/t11eec6e52f4228d9e4b9b4852d.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setupWinR解压缩_600004660_9510044.exe"
+      },
+      {
+        "softid": 600004661,
+        "softname": "格式转换工厂-全方位",
+        "desc": "格式工厂-全方位 包含视频转换，音频转换，图片转换，PDF文档转换，文件转pdf，文件压缩。 全方位格式工厂是一款文件格式转换集合软件，包含功能如下 视频格式支持：MP4、AVI、3GP、WMV、MKV、FLV、VOB、MOV、SWF、RM等等 音频格式支持：MP3、WAV、OGG、FLAC、MP2、M4A、M4R、AC3、MMF、WMA等等 PDF文档支持：PDF转Word,PDF转Excel，PDF转PPT，PDF转图片JPG,PDF转HTML,PDF转TXT，文件格式支持：Word转PDF，Excel转PDF，PPT转PDF,包含视频转换器,音频格式转换器,PDF转换器,图片转换器,文件大小压缩软件",
+        "date": "2026-08-06",
+        "version": "3.1.6.8",
+        "size": "307.48 MB",
+        "logo": "https://p2.qhimg.com/dm/72_72_100/t11eec6e52f6a9ad0d40048fbfa.png",
+        "poll": 7.2,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260722/600004661_f930608b9da2c1bddd03c6d692fbcda8.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1",
+          "WinXp",
+          "Win2003",
+          "Vista"
+        ],
+        "snapshot": "https://p5.qhimg.com/t11eec6e52ffbcb8d511b5ad685.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup格式转换工厂-全方位_600004661_9510044.exe"
+      },
+      {
+        "softid": 600005180,
+        "softname": "格式转换工厂-金舟",
+        "desc": "免费的，视频转换，音频转换，图片转换，PDF文档转换，文件转pdf，文件压缩。格式工厂-金舟是一款文件格式转换集合软件，集合了视频格式转换、音频格式转换、图片格式转换、PDF文件格式转换功能。具体内容如下：视频格式支持:MP4、AVL、3GP、WMV、MKV、FLV、VOB、MOV、SWF、RM等等，音频格式支持:MP3、WAV、OGG、FLAC、MP2、M4A、M4R、AC3、MME、WMA等等，PDF文档支持:PDF转Wor、PDF转ExCEI、PDF转PPT、PDF转图片JPG、PDF转HTML、PDF转TXT，文件格式支持:Word转PDF、ExceI转PDF、PPT转PDF，包含视频转换器、音频格式转换器、PDF转换器、图片转换器、视频大小压缩软件。界面简单，功能稳定，支持批量转换，操作起来 非常方便；文件转换都是在本地完成的，无须上传，能够有效的保证文档安全性；",
+        "date": "2026-08-06",
+        "version": "2.8.9.0",
+        "size": "211.99 MB",
+        "logo": "https://p1.qhimg.com/t11eec6e52f8bc06d8d699e8b5e.png",
+        "poll": 8,
+        "soft_download": "https://sh.callmysoft.com/JZFFPro360UIns/JZFFPro360UIns_097_289.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1"
+        ],
+        "snapshot": "https://p4.qhimg.com/t11eec6e52f029ca38a80f1a97b.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setup格式转换工厂-金舟_600005180_9510044.exe"
+      },
+      {
+        "softid": 600004653,
+        "softname": "DotPlayer播放器",
+        "desc": "DotPlayer播放器是一款专为影音爱好者打造的全能型视频播放软件，为您开启极致的观影新体验，具备以下核心特点：\n【全格式支持】：兼容100款主流视频：FLV、RMVB、AVI、MP3、MP4、MOV、AMV、MKV等主流音频格式，轻松播放本地与在线资源。\n【极速解码】：搭载高性能解码引擎，支持高清4K/HDR/杜比音效，畅享极致视听体验\n【个性化播放体验】高画质渲染、画面着色器、无边框播放、灵活倍速播放，沉浸式观影体验，快速调整自己想要的观影效果\n【无广告干扰】：界面清爽，功能纯粹，专注观影体验，拒绝广告打扰",
+        "date": "2026-08-06",
+        "version": "1.0.2",
+        "size": "77.5 MB",
+        "logo": "https://p7.qhimg.com/dm/72_72_100/t11eec6e52f96f0392b428556d8.png",
+        "poll": 8,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260715/600004653_71461a01d2a358fec5ee1de051d135b9.exe",
+        "soft_os": [
+          "Win10",
+          "Win7",
+          "Win8",
+          "Win8.1"
+        ],
+        "snapshot": "https://p2.qhimg.com/t11eec6e52f0b666522423b6b63.png",
+        "safe_download": "https://softdl6.360tpcdn.com/pcrj/setupDotPlayer播放器_600004653_9510044.exe"
+      },
+      {
+        "softid": 600022590,
+        "softname": "迅读CAJ阅读转换器",
+        "desc": "迅读CAJ阅读器是一款专业的CAJ阅读器件，秒开各种CAJ文档，一键轻松实现CAJ格式与PDF、Word等文件互转，支持批量将CAJ格式转换成PDF、DOC、DOCX、TXT、OFD文件格式，CAJ格式转换成JPG、PNG、BMP图片格式，PDF、DOC、DOCX文件格式转换成CAJ格式，有效轻松提高办公、学习效率。",
+        "date": "2026-08-06",
+        "version": "3.6.5.2",
+        "size": "37.57 MB",
+        "logo": "https://p7.qhimg.com/dm/72_72_100/t11eec6e52f564b08943b01603e.png",
+        "poll": 0,
+        "soft_download": "https://cdn-download.soft.360.cn/softmanager-installation/20260803/600022590_fb6946bf8

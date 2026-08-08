@@ -1,0 +1,370 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+from sqlalchemy import delete, or_, select, update
+
+from app.collectors.qihoo360 import APPID_RE
+from app.config import get_settings
+from app.db import SessionLocal, init_db
+from app.models import ArtifactVerification, CrawlRun, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
+from app.services.heartbeat import heartbeat_context
+from app.services.runtime_monitoring import ensure_utc
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logger = logging.getLogger(__name__)
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+async def recover_stale_tasks() -> int:
+    settings = get_settings()
+    now = utcnow()
+    dispatched_before = now - timedelta(seconds=settings.task_dispatch_timeout_seconds)
+    # RUNNING without lease_expires_at can never trip the old "lease < now" predicate and
+    # permanently inflates "oldest backlog" alerts after worker crashes or scripted runs.
+    running_orphan_before = now - timedelta(seconds=max(settings.task_lease_seconds * 2, 600))
+    statement = (
+        select(TaskRecord)
+        .where(
+            or_(
+                (TaskRecord.status == TaskStatus.DISPATCHED) & (TaskRecord.dispatched_at < dispatched_before),
+                (TaskRecord.status == TaskStatus.RUNNING) & (TaskRecord.lease_expires_at.is_not(None)) & (TaskRecord.lease_expires_at < now),
+                (TaskRecord.status == TaskStatus.RUNNING)
+                & (TaskRecord.lease_expires_at.is_(None))
+                & (
+                    ((TaskRecord.started_at.is_not(None)) & (TaskRecord.started_at < running_orphan_before))
+                    | ((TaskRecord.started_at.is_(None)) & (TaskRecord.created_at < running_orphan_before))
+                ),
+            )
+        )
+        .order_by(TaskRecord.created_at)
+        .limit(settings.maintenance_batch_size)
+        .with_for_update(skip_locked=True)
+    )
+    async with SessionLocal() as session:
+        rows = list((await session.scalars(statement)).all())
+        for task in rows:
+            if task.attempt_count >= task.max_attempts:
+                task.status = TaskStatus.FAILED
+                task.finished_at = now
+                task.last_error = task.last_error or "任务租约过期且已达到最大重试次数"
+            else:
+                task.status = TaskStatus.RETRY
+                task.not_before = now
+                task.last_error = task.last_error or "任务投递或执行租约过期，已由维护进程恢复"
+            task.lease_owner = None
+            task.lease_expires_at = None
+            task.dispatched_at = None
+        await session.commit()
+        return len(rows)
+
+
+async def recover_source_leases() -> int:
+    """Reclaim expired collector leases and close orphaned RUNNING crawl runs.
+
+    Killing the collector scheduler mid-run leaves SourceState.lease_* set and a
+    CrawlRun stuck in RUNNING; the next scheduled run then skips for up to the
+    full lease window. Compare timestamps in Python (ensure_utc) because SQLite
+    may hand back naive datetimes.
+    """
+    now = utcnow()
+    # Runs older than the 45-minute lease plus grace are definitively orphaned.
+    orphan_before = now - timedelta(minutes=50)
+    recovered = 0
+    async with SessionLocal() as session:
+        states = list((await session.scalars(select(SourceState))).all())
+        for state in states:
+            lease_expires = ensure_utc(state.lease_expires_at) if state.lease_expires_at else None
+            if lease_expires and lease_expires < now:
+                state.lease_owner = None
+                state.lease_expires_at = None
+                recovered += 1
+        runs = list((await session.scalars(select(CrawlRun).where(CrawlRun.status == CrawlStatus.RUNNING))).all())
+        for run in runs:
+            started = ensure_utc(run.started_at) if run.started_at else None
+            if started and started < orphan_before:
+                run.status = CrawlStatus.FAILED
+                run.finished_at = now
+                run.message = "orphaned run reclaimed by maintenance worker"
+                recovered += 1
+        if recovered:
+            await session.commit()
+    return recovered
+
+
+async def cleanup_history() -> dict[str, int]:
+    settings = get_settings()
+    now = utcnow()
+    task_before = now - timedelta(days=settings.task_retention_days)
+    search_before = now - timedelta(days=settings.search_retention_days)
+    import_before = now - timedelta(days=settings.import_file_retention_days)
+    heartbeat_before = now - timedelta(days=settings.service_heartbeat_retention_days)
+    source_sample_before = now - timedelta(days=settings.source_health_sample_retention_days)
+    source_event_before = now - timedelta(days=settings.source_health_event_retention_days)
+    artifact_before = now - timedelta(days=settings.artifact_retention_days)
+    cleaned_files = 0
+    async with SessionLocal() as session:
+        batches = list(
+            (
+                await session.scalars(
+                    select(ImportBatch)
+                    .where(
+                        ImportBatch.finished_at.is_not(None),
+                        ImportBatch.finished_at < import_before,
+                        ImportBatch.status.in_([ImportStatus.SUCCEEDED, ImportStatus.PARTIAL, ImportStatus.FAILED]),
+                    )
+                    .limit(settings.maintenance_batch_size)
+                )
+            ).all()
+        )
+        for batch in batches:
+            path = Path(batch.storage_path)
+            if path.exists():
+                path.unlink(missing_ok=True)
+                cleaned_files += 1
+            options = dict(batch.options_json or {})
+            if not options.get("source_file_deleted_at"):
+                options["source_file_deleted_at"] = now.isoformat()
+                batch.options_json = options
+
+        artifacts = list((await session.scalars(select(ArtifactVerification).where(ArtifactVerification.finished_at.is_not(None), ArtifactVerification.finished_at < artifact_before).limit(settings.maintenance_batch_size))).all())
+        artifact_files = 0
+        for artifact in artifacts:
+            metadata = dict(artifact.metadata_json or {})
+            storage_path = metadata.get("storage_path")
+            if storage_path:
+                path = Path(str(storage_path))
+                if path.exists():
+                    path.unlink(missing_ok=True)
+                    artifact_files += 1
+                try:
+                    path.parent.rmdir()
+                except OSError:
+                    pass
+                metadata["file_deleted_at"] = now.isoformat()
+                metadata.pop("storage_path", None)
+                artifact.metadata_json = metadata
+
+        expired_reviews = await session.execute(
+            UpdateReviewCase.__table__.update()
+            .where(UpdateReviewCase.status == ReviewStatus.PENDING, UpdateReviewCase.expires_at.is_not(None), UpdateReviewCase.expires_at < now)
+            .values(status=ReviewStatus.EXPIRED, decided_at=now, resolution_note="超过复核有效期，自动过期")
+        )
+
+        search_result = await session.execute(
+            delete(SearchRequest).where(
+                SearchRequest.created_at < search_before,
+                SearchRequest.status.in_([TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELED]),
+            )
+        )
+        task_result = await session.execute(
+            delete(TaskRecord).where(
+                TaskRecord.created_at < task_before,
+                TaskRecord.status.in_([TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELED]),
+            )
+        )
+        # Long retention kept forensic noise: every worker restart left a dead row and
+        # "stale instance" alerts stayed red for days. Prune anything past the live cutoff
+        # plus a short grace, while still sweeping ancient rows via retention.
+        heartbeat_stale_before = now - timedelta(seconds=max(settings.service_heartbeat_stale_seconds * 3, 180))
+        heartbeat_result = await session.execute(
+            delete(ServiceHeartbeat).where(
+                or_(
+                    ServiceHeartbeat.last_seen_at < heartbeat_before,
+                    ServiceHeartbeat.last_seen_at < heartbeat_stale_before,
+                    ServiceHeartbeat.last_seen_at.is_(None),
+                )
+            )
+        )
+        source_sample_result = await session.execute(
+            delete(SourceHealthSample).where(SourceHealthSample.created_at < source_sample_before)
+        )
+        source_event_result = await session.execute(
+            delete(SourceHealthEvent).where(SourceHealthEvent.created_at < source_event_before)
+        )
+        login_attempt_result = await session.execute(
+            delete(LoginAttempt).where(LoginAttempt.created_at < source_sample_before)
+        )
+        await session.commit()
+        return {
+            "import_files": cleaned_files,
+            "artifact_files": artifact_files,
+            "expired_reviews": int(expired_reviews.rowcount or 0),
+            "search_requests": int(search_result.rowcount or 0),
+            "tasks": int(task_result.rowcount or 0),
+            "service_heartbeats": int(heartbeat_result.rowcount or 0),
+            "source_health_samples": int(source_sample_result.rowcount or 0),
+            "source_health_events": int(source_event_result.rowcount or 0),
+            "login_attempts": int(login_attempt_result.rowcount or 0),
+        }
+
+
+async def verify_source_detail_links() -> int:
+    """NULL out store detail URLs that resolve to a 404 page.
+
+    baoku.360.cn serves a 200 redirect to 404.html for delisted software, so a
+    well-formed appid can still be a dead link. Probe listings touched within
+    the window once per interval and clear the dead ones.
+    """
+    settings = get_settings()
+    now = utcnow()
+    window = now - timedelta(days=settings.source_link_verify_window_days)
+    async with SessionLocal() as session:
+        rows = list(
+            (
+                await session.execute(
+                    select(StoreListing.id, StoreListing.detail_url).where(
+                        StoreListing.source == "qihoo360",
+                        StoreListing.detail_url.is_not(None),
+                        StoreListing.detail_url != "",
+                        StoreListing.last_seen_at >= window,
+                    )
+                )
+            ).all()
+        )
+    if not rows:
+        return 0
+
+    sem = asyncio.Semaphore(settings.source_link_verify_concurrency)
+    dead: list[str] = []
+    client = httpx.AsyncClient(
+        timeout=settings.source_link_verify_timeout_seconds,
+        follow_redirects=True,
+        headers={"User-Agent": settings.user_agent},
+        limits=httpx.Limits(
+            max_connections=settings.source_link_verify_concurrency,
+            max_keepalive_connections=settings.source_link_verify_concurrency,
+        ),
+    )
+
+    async def check(rid: str, url: str) -> None:
+        async with sem:
+            try:
+                response = await client.get(url)
+                final = str(response.url)
+                is_dead = response.status_code == 404 or "404.html" in final or "404.htm" in final
+            except Exception:
+                # Network failures (timeout, DNS, reset) are NOT evidence the
+                # link is dead — clearing on those would mass-kill healthy
+                # links during a source outage. Skip and re-probe next round.
+                return
+            if is_dead:
+                dead.append(rid)
+
+    try:
+        await asyncio.gather(*(check(rid, url) for rid, url in rows))
+    finally:
+        await client.aclose()
+    if dead:
+        async with SessionLocal() as session:
+            await session.execute(update(StoreListing).where(StoreListing.id.in_(dead)).values(detail_url=None))
+            await session.commit()
+        logger.info("source link verify cleared %d dead detail urls (checked %d)", len(dead), len(rows))
+    return len(dead)
+
+
+async def recover_dead_detail_links() -> int:
+    """Re-probe listings whose detail URL was cleared as dead and restore it
+    when the store page comes back (delisted software can be re-listed).
+
+    Walks a bounded batch of the oldest-touched listings per interval so the
+    dead pool is re-checked over several rounds instead of one burst against
+    the source site.
+    """
+    settings = get_settings()
+    now = utcnow()
+    window = now - timedelta(days=settings.source_link_verify_window_days)
+    async with SessionLocal() as session:
+        rows = list(
+            (
+                await session.execute(
+                    select(StoreListing.id, StoreListing.store_item_id)
+                    .where(
+                        StoreListing.source == "qihoo360",
+                        or_(StoreListing.detail_url.is_(None), StoreListing.detail_url == ""),
+                        StoreListing.last_seen_at >= window,
+                    )
+                    .order_by(StoreListing.last_seen_at.asc())
+                    .limit(settings.source_link_recover_batch)
+                )
+            ).all()
+        )
+    # Placeholder sids (short featured-slot ids) never had a public detail
+    # page and have no candidate URL to probe; only well-formed appids do.
+    rows = [(rid, sid) for rid, sid in rows if APPID_RE.fullmatch(sid)]
+    if not rows:
+        return 0
+
+    sem = asyncio.Semaphore(settings.source_link_verify_concurrency)
+    restored: list[tuple[str, str]] = []
+    client = httpx.AsyncClient(
+        timeout=settings.source_link_verify_timeout_seconds,
+        follow_redirects=True,
+        headers={"User-Agent": settings.user_agent},
+        limits=httpx.Limits(
+            max_connections=settings.source_link_verify_concurrency,
+            max_keepalive_connections=settings.source_link_verify_concurrency,
+        ),
+    )
+
+    async def check(rid: str, sid: str) -> None:
+        async with sem:
+            url = f"https://baoku.360.cn/soft/show/appid/{sid}"
+            try:
+                response = await client.get(url)
+                final = str(response.url)
+                alive = response.status_code == 200 and "404.html" not in final and "404.htm" not in final
+            except Exception:
+                alive = False  # transient failure; retry on a later round
+            if alive:
+                restored.append((rid, url))
+
+    try:
+        await asyncio.gather(*(check(rid, sid) for rid, sid in rows))
+    finally:
+        await client.aclose()
+    if restored:
+        async with SessionLocal() as session:
+            for rid, url in restored:
+                await session.execute(
+                    update(StoreListing).where(StoreListing.id == rid).values(detail_url=url)
+                )
+            await session.commit()
+        logger.info("source link recover restored %d detail urls (probed %d)", len(restored), len(rows))
+    return len(restored)
+
+
+async def main() -> None:
+    settings = get_settings()
+    await init_db()
+    logger.info("maintenance worker started")
+    last_link_verify = datetime.min.replace(tzinfo=timezone.utc)
+    async with heartbeat_context("maintenance-worker", lane="control"):
+        while True:
+            try:
+                recovered = await recover_stale_tasks()
+                leases = await recover_source_leases()
+                cleaned = await cleanup_history()
+                if recovered or leases or any(cleaned.values()):
+                    logger.info("maintenance recovered=%s source_leases=%s cleaned=%s", recovered, leases, cleaned)
+                now = utcnow()
+                if now - last_link_verify >= timedelta(hours=settings.source_link_verify_interval_hours):
+                    cleared = await verify_source_detail_links()
+                    restored = await recover_dead_detail_links()
+                    last_link_verify = now
+                    if cleared or restored:
+                        logger.info("maintenance source link verify cleared=%s restored=%s", cleared, restored)
+            except Exception:
+                logger.exception("maintenance iteration failed")
+            await asyncio.sleep(settings.maintenance_interval_seconds)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

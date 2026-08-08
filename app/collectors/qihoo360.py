@@ -1,0 +1,142 @@
+"""Qihoo 360 collector backed by baoku.360.cn category pagination.
+
+The old open.soft.360.cn newest.php only exposed a handful of rows; the real
+catalog lives on baoku.360.cn/soft/list?catId=N&page=P (SSR, 50/page). catId is
+ignored by the server (every category returns the same ranking), so a single
+walk over catId=0 covers the whole catalog.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from datetime import datetime, timezone
+
+import httpx
+from bs4 import BeautifulSoup
+
+from app.collectors.base import BaseCollector, CollectedItem
+from app.services.normalization import clean_text
+
+logger = logging.getLogger(__name__)
+
+BAOKU_CATS = [0, 149, 150, 151, 153, 100000409, 157, 154, 155, 156, 152,
+              158, 159, 100000186, 161, 162, 163, 165, 167, 168, 100000376, 169]
+EMPTY_STOP = 5
+# Baoku's featured/hot slots use short placeholder sids (e.g. "11", "10256")
+# that have no detail page — appid/11 returns 404. Real appids are either
+# 32-hex or long numeric ids, so only those get a detail_url.
+APPID_RE = re.compile(r"(?:[0-9a-f]{32}|\d{6,})")
+
+
+class Qihoo360Collector(BaseCollector):
+    source = "qihoo360"
+
+    @property
+    def request_delay_seconds(self) -> float:
+        return self.settings.qihoo360_request_delay_seconds
+
+    def parse_list_page(self, html: str, page_url: str) -> tuple[list[CollectedItem], list[str]]:
+        soup = BeautifulSoup(html, "lxml")
+        items: list[CollectedItem] = []
+        for li in soup.select("li[sid]"):
+            sid = (li.get("sid") or "").strip()
+            if not sid:
+                continue
+            h1 = li.select_one("h1")
+            name = clean_text(h1.get("title") or h1.get_text(" ", strip=True)) if h1 else ""
+            if not name:
+                continue
+            desc_node = li.select_one("p[title]")
+            desc = clean_text(desc_node.get("title")) if desc_node else None
+            size_node = li.select_one(".sizeViewer span")
+            size_text = size_node.get_text(" ", strip=True) if size_node else None
+            dl_a = li.select_one("a.safeDownloadButton")
+            dl_url = dl_a.get("safe_url") if dl_a else None
+            star_node = li.select_one(".activeStars")
+            rating = star_node.get("data-width") if star_node else None
+            img = li.select_one("img.mainListIcon")
+            # src attributes on baoku carry a leading space; strip before
+            # normalizing so scheme detection actually matches.
+            icon = (img.get("src") or "").strip() or None
+            # qhimg CDN serves both schemes; pin to https so the strict
+            # img-src CSP (self, data:, https:) never blocks the icon.
+            if icon and icon.startswith("http://"):
+                icon = "https://" + icon[len("http://"):]
+            items.append(
+                CollectedItem(
+                    source=self.source,
+                    store_item_id=sid,
+                    name=name,
+                    description=desc,
+                    download_reference=dl_url,
+                    icon_url=icon,
+                    # Only real appids have a public detail page; placeholder
+                    # sids from featured slots would render a 404.
+                    detail_url=f"https://baoku.360.cn/soft/show/appid/{sid}" if APPID_RE.fullmatch(sid) else None,
+                    raw_metadata={"baoku_list": page_url, "size_text": size_text, "rating": rating},
+                    evidence_url=page_url,
+                )
+            )
+        # Baoku does not render pagination anchors; pages are walked numerically.
+        return items, []
+
+    async def collect(self) -> list[CollectedItem]:
+        sem = asyncio.Semaphore(self.effective_concurrency(min(3, self.settings.qihoo360_detail_concurrency)))
+        collected: dict[str, CollectedItem] = {}
+        list_evidence: dict[str, tuple[bytes, int, str | None, dict[str, str]]] = {}
+        page_count = 0
+
+        async def fetch_page(url: str) -> httpx.Response | None:
+            nonlocal page_count
+            if page_count >= self.settings.qihoo360_max_list_pages:
+                return None
+            try:
+                async with sem:
+                    response = await self.fetch(url)
+                page_count += 1
+                return response
+            except Exception as exc:
+                logger.warning("baoku list page failed %s: %s", url, exc)
+                return None
+
+        for cat_id in BAOKU_CATS:
+            empties = 0
+            page = 1
+            while empties < EMPTY_STOP:
+                url = f"https://baoku.360.cn/soft/list?catId={cat_id}&page={page}"
+                response = await fetch_page(url)
+                if response is None:
+                    break
+                items, _ = self.parse_list_page(response.text, str(response.url))
+                evidence = (response.content, response.status_code, response.headers.get("content-type"), dict(response.headers))
+                if not items:
+                    empties += 1
+                else:
+                    empties = 0
+                    for item in items:
+                        collected[item.store_item_id] = item
+                        list_evidence[item.store_item_id] = evidence
+                page += 1
+                await asyncio.sleep(0.30)
+
+        return list(collected.values())
+
+    @staticmethod
+    def _extract_item_id(url: str | None) -> str | None:
+        if not url:
+            return None
+        match = re.search(r"(?:soft|id|sid|product)[_=/.-]?(\d{2,})", url, re.I)
+        return match.group(1) if match else None
+
+    @staticmethod
+    def _parse_date(value: str | None) -> datetime | None:
+        if not value:
+            return None
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed
+        except ValueError:
+            return None

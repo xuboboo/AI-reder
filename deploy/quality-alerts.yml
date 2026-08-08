@@ -1,0 +1,38 @@
+groups:
+  - name: pc-software-radar-authoritative-state
+    rules:
+      - alert: RadarDatabaseMetricSnapshotFailed
+        expr: radar_db_snapshot_success == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Software Radar database metric snapshot failed"
+          description: "The API cannot render authoritative queue, review, artifact or source metrics from PostgreSQL."
+
+      - alert: RadarHighRiskReviewPending
+        expr: sum(radar_db_review_cases{status="pending",severity=~"high|critical"}) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High-risk software update candidates are waiting for review"
+          description: "One or more high or critical update candidates have remained pending for 30 minutes."
+
+      - alert: RadarArtifactVerificationFailed
+        expr: sum(radar_db_artifact_verifications{status="failed"}) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Software artifact verification failures are present"
+          description: "Review failed artifact checks for hash mismatches, download restrictions or Windows signature errors."
+
+      - alert: RadarNotificationDeadLetters
+        expr: sum(radar_db_notification_outbox{status="dead"}) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Software Radar notification dead letters are present"
+          description: "At least one notification exhausted its retry budget."

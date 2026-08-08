@@ -1,0 +1,575 @@
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import case, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.algorithms.versions import normalize_version
+from app.config import Settings, get_settings
+from app.db import get_session
+from app.importer import build_import_template, infer_source_type
+from app.models import (
+    ImportBatch,
+    ImportStatus,
+    LibraryItemStatus,
+    MonitorEvent,
+    MonitorSourceType,
+    MonitoringCheck,
+    SearchRequest,
+    SoftwareLibraryItem,
+    TaskRecord,
+    TaskStatus,
+    User,
+    UserRole,
+    VersionObservation,
+)
+from app.security import get_current_user, require_csrf, require_role, require_role_csrf
+from app.services.audit import write_audit
+from app.services.normalization import normalize_name, like_escape
+from app.routing import monitor_subject, search_subject
+from app.tasks import create_task
+
+router = APIRouter(prefix="/api/v1", tags=["software-library"])
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def safe_csv_cell(value: Any) -> Any:
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+class LibraryItemCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=500)
+    publisher: str | None = Field(default=None, max_length=500)
+    aliases: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    official_url: str | None = None
+    source_type: MonitorSourceType = MonitorSourceType.AUTO
+    source_ref: str | None = None
+    source_config: dict[str, Any] = Field(default_factory=dict)
+    current_version: str | None = Field(default=None, max_length=200)
+    version_channel: str = Field(default="stable", max_length=40)
+    check_interval_minutes: int = Field(default=360, ge=15, le=43200)
+    priority: int = Field(default=50, ge=0, le=100)
+    is_enabled: bool = True
+    notify_on_update: bool = True
+    check_now: bool = True
+
+
+class LibraryItemUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=500)
+    publisher: str | None = Field(default=None, max_length=500)
+    aliases: list[str] | None = None
+    tags: list[str] | None = None
+    official_url: str | None = None
+    source_type: MonitorSourceType | None = None
+    source_ref: str | None = None
+    source_config: dict[str, Any] | None = None
+    current_version: str | None = Field(default=None, max_length=200)
+    version_channel: str | None = Field(default=None, max_length=40)
+    check_interval_minutes: int | None = Field(default=None, ge=15, le=43200)
+    priority: int | None = Field(default=None, ge=0, le=100)
+    is_enabled: bool | None = None
+    notify_on_update: bool | None = None
+
+
+class ImportOptions(BaseModel):
+    default_interval_minutes: int = Field(default=360, ge=15, le=43200)
+    check_after_import: bool = True
+
+
+class SearchCreate(BaseModel):
+    query: str = Field(min_length=1, max_length=500)
+    publisher: str | None = Field(default=None, max_length=500)
+    official_url: str | None = None
+    source_type: MonitorSourceType = MonitorSourceType.AUTO
+    source_ref: str | None = None
+    source_config: dict[str, Any] = Field(default_factory=dict)
+
+
+def item_dict(item: SoftwareLibraryItem) -> dict[str, Any]:
+    return {
+        "id": item.id,
+        "workspace_id": item.workspace_id,
+        "name": item.name,
+        "publisher": item.publisher,
+        "aliases": item.aliases or [],
+        "tags": item.tags or [],
+        "official_url": item.official_url,
+        "source_type": item.source_type.value,
+        "source_ref": item.source_ref,
+        "source_config": item.source_config or {},
+        "current_version": item.current_version,
+        "normalized_version": item.normalized_version,
+        "version_channel": item.version_channel,
+        "confidence": item.confidence,
+        "evidence_count": item.evidence_count,
+        "check_interval_minutes": item.check_interval_minutes,
+        "priority": item.priority,
+        "status": item.status.value,
+        "is_enabled": item.is_enabled,
+        "notify_on_update": item.notify_on_update,
+        "last_checked_at": item.last_checked_at,
+        "last_success_at": item.last_success_at,
+        "next_check_at": item.next_check_at,
+        "consecutive_failures": item.consecutive_failures,
+        "last_error": item.last_error,
+        "created_at": item.created_at,
+        "updated_at": item.updated_at,
+    }
+
+
+def import_dict(batch: ImportBatch) -> dict[str, Any]:
+    return {
+        "id": batch.id,
+        "filename": batch.filename,
+        "status": batch.status.value,
+        "total_rows": batch.total_rows,
+        "valid_rows": batch.valid_rows,
+        "imported_rows": batch.imported_rows,
+        "updated_rows": batch.updated_rows,
+        "skipped_rows": batch.skipped_rows,
+        "error_rows": batch.error_rows,
+        "errors": batch.errors_json or [],
+        "options": batch.options_json or {},
+        "created_at": batch.created_at,
+        "started_at": batch.started_at,
+        "finished_at": batch.finished_at,
+    }
+
+
+@router.get("/library/stats")
+async def library_stats(user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    now = utcnow()
+    statement = select(
+        func.count(SoftwareLibraryItem.id),
+        func.sum(case((SoftwareLibraryItem.is_enabled.is_(True), 1), else_=0)),
+        func.sum(case((SoftwareLibraryItem.status == LibraryItemStatus.ERROR, 1), else_=0)),
+        func.sum(case(((SoftwareLibraryItem.is_enabled.is_(True)) & (SoftwareLibraryItem.next_check_at <= now), 1), else_=0)),
+        func.sum(case(((SoftwareLibraryItem.current_version.is_not(None)) & (SoftwareLibraryItem.confidence >= 0.7), 1), else_=0)),
+    ).where(SoftwareLibraryItem.workspace_id == user.workspace_id)
+    total, enabled, errors, due, verified = (await session.execute(statement)).one()
+    return {
+        "total": int(total or 0),
+        "enabled": int(enabled or 0),
+        "errors": int(errors or 0),
+        "due": int(due or 0),
+        "verified_versions": int(verified or 0),
+    }
+
+
+@router.get("/library/items")
+async def list_library_items(
+    q: str = "",
+    status_filter: str = Query(default="", alias="status"),
+    enabled: bool | None = None,
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> list[dict[str, Any]]:
+    statement = select(SoftwareLibraryItem).where(SoftwareLibraryItem.workspace_id == user.workspace_id)
+    if q.strip():
+        pattern = f"%{like_escape(q.strip())}%"
+        statement = statement.where(or_(SoftwareLibraryItem.name.ilike(pattern, escape="\\"), SoftwareLibraryItem.publisher.ilike(pattern, escape="\\")))
+    if status_filter:
+        try:
+            statement = statement.where(SoftwareLibraryItem.status == LibraryItemStatus(status_filter))
+        except ValueError as exc:
+            raise HTTPException(400, "无效状态") from exc
+    if enabled is not None:
+        statement = statement.where(SoftwareLibraryItem.is_enabled == enabled)
+    rows = list((await session.scalars(statement.order_by(SoftwareLibraryItem.updated_at.desc()).offset(offset).limit(limit))).all())
+    return [item_dict(row) for row in rows]
+
+
+@router.post("/library/items", status_code=status.HTTP_201_CREATED)
+async def create_library_item(
+    data: LibraryItemCreate,
+    request: Request,
+    user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    normalized = normalize_name(data.name)
+    existing = await session.scalar(
+        select(SoftwareLibraryItem).where(
+            SoftwareLibraryItem.workspace_id == user.workspace_id,
+            SoftwareLibraryItem.normalized_name == normalized,
+            SoftwareLibraryItem.source_type == data.source_type,
+            SoftwareLibraryItem.source_ref == data.source_ref,
+        )
+    )
+    if existing:
+        raise HTTPException(409, "监控库中已存在相同软件和来源")
+    item = SoftwareLibraryItem(
+        workspace_id=user.workspace_id,
+        name=data.name.strip(),
+        normalized_name=normalized,
+        publisher=data.publisher.strip() if data.publisher else None,
+        aliases=sorted(set(data.aliases)),
+        tags=sorted(set(data.tags)),
+        official_url=data.official_url,
+        source_type=data.source_type,
+        source_ref=data.source_ref,
+        source_config=data.source_config,
+        current_version=data.current_version,
+        normalized_version=normalize_version(data.current_version),
+        version_channel=data.version_channel.casefold(),
+        check_interval_minutes=data.check_interval_minutes,
+        priority=data.priority,
+        is_enabled=data.is_enabled,
+        notify_on_update=data.notify_on_update,
+        status=LibraryItemStatus.ACTIVE if data.is_enabled else LibraryItemStatus.PAUSED,
+        next_check_at=utcnow(),
+        created_by_user_id=user.id,
+    )
+    session.add(item)
+    await session.flush()
+    task_id = None
+    if data.check_now and item.is_enabled:
+        task, _ = await create_task(
+            session,
+            task_type="monitor.check",
+            subject=monitor_subject(item.source_type),
+            dedupe_key=f"manual-create:{item.id}:{uuid.uuid4().hex}",
+            payload={"library_item_id": item.id, "trigger": "manual"},
+            workspace_id=user.workspace_id,
+            priority=item.priority,
+        )
+        task_id = task.id
+    await write_audit(session, action="library.item_created", user=user, request=request, resource_type="library_item", resource_id=item.id)
+    await session.commit()
+    return {**item_dict(item), "task_id": task_id}
+
+
+@router.patch("/library/items/{item_id}")
+async def update_library_item(
+    item_id: str,
+    data: LibraryItemUpdate,
+    request: Request,
+    user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    item = await session.get(SoftwareLibraryItem, item_id)
+    if item is None or item.workspace_id != user.workspace_id:
+        raise HTTPException(404, "软件不存在")
+    values = data.model_dump(exclude_unset=True)
+    if "name" in values:
+        values["name"] = values["name"].strip()
+        values["normalized_name"] = normalize_name(values["name"])
+    if "current_version" in values:
+        values["normalized_version"] = normalize_version(values["current_version"])
+    for key, value in values.items():
+        setattr(item, key, value)
+    if "is_enabled" in values:
+        item.status = LibraryItemStatus.ACTIVE if item.is_enabled else LibraryItemStatus.PAUSED
+        if item.is_enabled:
+            item.next_check_at = utcnow()
+    await write_audit(session, action="library.item_updated", user=user, request=request, resource_type="library_item", resource_id=item.id, metadata=values)
+    await session.commit()
+    return item_dict(item)
+
+
+@router.delete("/library/items/{item_id}")
+async def delete_library_item(
+    item_id: str,
+    request: Request,
+    user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    item = await session.get(SoftwareLibraryItem, item_id)
+    if item is None or item.workspace_id != user.workspace_id:
+        raise HTTPException(404, "软件不存在")
+    await write_audit(session, action="library.item_deleted", user=user, request=request, resource_type="library_item", resource_id=item.id, metadata={"name": item.name})
+    await session.delete(item)
+    await session.commit()
+    return {"status": "deleted"}
+
+
+@router.post("/library/items/{item_id}/check")
+async def check_library_item(
+    item_id: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    item = await session.get(SoftwareLibraryItem, item_id)
+    if item is None or item.workspace_id != user.workspace_id:
+        raise HTTPException(404, "软件不存在")
+    request_bucket = int(utcnow().timestamp() // 60)
+    task, _ = await create_task(
+        session,
+        task_type="monitor.check",
+        subject=monitor_subject(item.source_type),
+        dedupe_key=f"manual:{item.id}:{request_bucket}",
+        payload={"library_item_id": item.id, "trigger": "manual"},
+        workspace_id=user.workspace_id,
+        priority=100,
+    )
+    item.next_check_at = utcnow()
+    await write_audit(session, action="library.check_requested", user=user, request=request, resource_type="library_item", resource_id=item.id)
+    await session.commit()
+    return {"task_id": task.id, "status": task.status.value}
+
+
+@router.post("/library/check-all")
+async def check_all_library_items(
+    request: Request,
+    user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    active = await session.scalar(
+        select(TaskRecord).where(
+            TaskRecord.workspace_id == user.workspace_id,
+            TaskRecord.task_type == "library.check_all",
+            TaskRecord.status.in_([TaskStatus.QUEUED, TaskStatus.DISPATCHED, TaskStatus.RUNNING, TaskStatus.RETRY]),
+        ).order_by(TaskRecord.created_at.desc())
+    )
+    if active is not None:
+        return {"task_id": active.id, "status": active.status.value, "existing": True}
+    task, _ = await create_task(
+        session,
+        task_type="library.check_all",
+        subject="radar.task.bulk",
+        dedupe_key=f"manual-all:{user.workspace_id}:{uuid.uuid4().hex}",
+        payload={},
+        workspace_id=user.workspace_id,
+        priority=85,
+    )
+    await write_audit(session, action="library.check_all_requested", user=user, request=request, resource_type="library", resource_id=task.id)
+    await session.commit()
+    return {"task_id": task.id, "status": task.status.value}
+
+
+@router.get("/library/items/{item_id}/history")
+async def library_item_history(
+    item_id: str,
+    limit: int = Query(default=50, ge=1, le=500),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    item = await session.get(SoftwareLibraryItem, item_id)
+    if item is None or item.workspace_id != user.workspace_id:
+        raise HTTPException(404, "软件不存在")
+    checks = list((await session.scalars(select(MonitoringCheck).where(MonitoringCheck.library_item_id == item.id).order_by(MonitoringCheck.created_at.desc()).limit(limit))).all())
+    observations = list((await session.scalars(select(VersionObservation).where(VersionObservation.library_item_id == item.id).order_by(VersionObservation.fetched_at.desc()).limit(limit * 5))).all())
+    events = list((await session.scalars(select(MonitorEvent).where(MonitorEvent.library_item_id == item.id).order_by(MonitorEvent.created_at.desc()).limit(limit))).all())
+    return {
+        "item": item_dict(item),
+        "checks": [
+            {"id": row.id, "trigger": row.trigger.value, "status": row.status.value, "old_version": row.old_version, "selected_version": row.selected_version, "changed": row.changed, "confidence": row.confidence, "evidence_summary": row.evidence_summary, "error": row.error, "created_at": row.created_at, "finished_at": row.finished_at}
+            for row in checks
+        ],
+        "observations": [
+            {"id": row.id, "check_id": row.check_id, "source_type": row.source_type, "source_name": row.source_name, "source_url": row.source_url, "observed_version": row.observed_version, "normalized_version": row.normalized_version, "channel": row.channel, "published_at": row.published_at, "fetched_at": row.fetched_at, "source_trust": row.source_trust, "identity_score": row.identity_score, "freshness_score": row.freshness_score, "consensus_score": row.consensus_score, "final_score": row.final_score, "is_selected": row.is_selected, "evidence": row.evidence_json}
+            for row in observations
+        ],
+        "events": [
+            {"id": row.id, "old_version": row.old_version, "new_version": row.new_version, "confidence": row.confidence, "payload": row.payload_json, "created_at": row.created_at}
+            for row in events
+        ],
+    }
+
+
+@router.get("/library/export.csv")
+async def export_library(user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> StreamingResponse:
+    rows = list((await session.scalars(select(SoftwareLibraryItem).where(SoftwareLibraryItem.workspace_id == user.workspace_id).order_by(SoftwareLibraryItem.name))).all())
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["软件名称", "发布者", "官网", "来源类型", "来源标识", "当前版本", "可信度", "监控间隔分钟", "状态", "下次检查", "标签"])
+    for row in rows:
+        writer.writerow([safe_csv_cell(value) for value in [row.name, row.publisher, row.official_url, row.source_type.value, row.source_ref, row.current_version, row.confidence, row.check_interval_minutes, row.status.value, row.next_check_at.isoformat(), ",".join(row.tags or [])]])
+    return StreamingResponse(iter(["\ufeff" + output.getvalue()]), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=software-library.csv"})
+
+
+@router.get("/library/import-template.xlsx")
+async def import_template(_: User = Depends(get_current_user)) -> Response:
+    return Response(build_import_template(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": "attachment; filename=software-monitor-template.xlsx"})
+
+
+@router.post("/library/imports", status_code=status.HTTP_202_ACCEPTED)
+async def create_import(
+    request: Request,
+    file: UploadFile = File(...),
+    default_interval_minutes: int = 360,
+    check_after_import: bool = True,
+    user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    pending = await session.scalar(
+        select(func.count()).select_from(ImportBatch).where(
+            ImportBatch.workspace_id == user.workspace_id,
+            ImportBatch.status.in_([ImportStatus.QUEUED, ImportStatus.PROCESSING]),
+        )
+    )
+    if int(pending or 0) >= settings.import_max_pending_per_workspace:
+        raise HTTPException(429, "待处理导入任务过多，请等待现有任务完成")
+    suffix = Path(file.filename or "").suffix.casefold()
+    if suffix not in {".xlsx", ".xlsm", ".csv"}:
+        raise HTTPException(400, "仅支持 .xlsx、.xlsm、.csv")
+    import_id = str(uuid.uuid4())
+    target_dir = settings.import_dir / user.workspace_id
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / f"{import_id}{suffix}"
+    digest = hashlib.sha256()
+    size = 0
+    with target.open("wb") as handle:
+        while chunk := await file.read(1024 * 1024):
+            size += len(chunk)
+            if size > settings.import_max_bytes:
+                handle.close()
+                target.unlink(missing_ok=True)
+                raise HTTPException(413, f"文件超过 {settings.import_max_bytes // 1024 // 1024} MB 限制")
+            digest.update(chunk)
+            handle.write(chunk)
+    batch = ImportBatch(
+        id=import_id,
+        workspace_id=user.workspace_id,
+        filename=Path(file.filename or target.name).name,
+        storage_path=str(target),
+        sha256=digest.hexdigest(),
+        options_json={"default_interval_minutes": max(settings.monitor_min_interval_minutes, min(settings.monitor_max_interval_minutes, default_interval_minutes)), "check_after_import": check_after_import},
+        created_by_user_id=user.id,
+    )
+    session.add(batch)
+    await session.flush()
+    task, _ = await create_task(
+        session,
+        task_type="library.import",
+        subject="radar.task.import",
+        dedupe_key=f"import:{batch.id}",
+        payload={"import_batch_id": batch.id},
+        workspace_id=user.workspace_id,
+        priority=80,
+    )
+    await write_audit(session, action="library.import_created", user=user, request=request, resource_type="import_batch", resource_id=batch.id, metadata={"filename": batch.filename, "size": size, "sha256": batch.sha256})
+    await session.commit()
+    return {**import_dict(batch), "task_id": task.id}
+
+
+@router.get("/library/imports")
+async def list_imports(limit: int = Query(default=50, ge=1, le=500), user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> list[dict[str, Any]]:
+    rows = list((await session.scalars(select(ImportBatch).where(ImportBatch.workspace_id == user.workspace_id).order_by(ImportBatch.created_at.desc()).limit(limit))).all())
+    return [import_dict(row) for row in rows]
+
+
+@router.post("/search/resolve", status_code=status.HTTP_202_ACCEPTED)
+async def create_search(
+    data: SearchCreate,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    pending = await session.scalar(
+        select(func.count()).select_from(SearchRequest).where(
+            SearchRequest.workspace_id == user.workspace_id,
+            SearchRequest.status.in_([TaskStatus.QUEUED, TaskStatus.DISPATCHED, TaskStatus.RUNNING, TaskStatus.RETRY]),
+        )
+    )
+    if int(pending or 0) >= settings.search_max_pending_per_workspace:
+        raise HTTPException(429, "待处理搜索任务过多，请稍后再试")
+    search = SearchRequest(
+        workspace_id=user.workspace_id,
+        query=data.query.strip(),
+        publisher=data.publisher,
+        official_url=data.official_url,
+        source_type=data.source_type,
+        source_ref=data.source_ref,
+        created_by_user_id=user.id,
+    )
+    session.add(search)
+    await session.flush()
+    task, _ = await create_task(
+        session,
+        task_type="software.search",
+        subject=search_subject(search.source_type),
+        dedupe_key=f"search:{search.id}",
+        payload={"search_request_id": search.id, "source_config": data.source_config},
+        workspace_id=user.workspace_id,
+        priority=100,
+    )
+    await write_audit(session, action="search.created", user=user, request=request, resource_type="search_request", resource_id=search.id, metadata={"query": search.query, "source_type": search.source_type.value})
+    await session.commit()
+    return {"id": search.id, "task_id": task.id, "status": search.status.value}
+
+
+@router.get("/search/requests/{request_id}")
+async def get_search(request_id: str, user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    row = await session.get(SearchRequest, request_id)
+    if row is None or row.workspace_id != user.workspace_id:
+        raise HTTPException(404, "搜索请求不存在")
+    return {"id": row.id, "query": row.query, "publisher": row.publisher, "official_url": row.official_url, "source_type": row.source_type.value, "source_ref": row.source_ref, "status": row.status.value, "result": row.result_json, "error": row.error, "created_at": row.created_at, "finished_at": row.finished_at}
+
+
+@router.get("/tasks")
+async def list_tasks(
+    task_type: str = "",
+    task_status: str = Query(default="", alias="status"),
+    limit: int = Query(default=100, ge=1, le=1000),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> list[dict[str, Any]]:
+    statement = select(TaskRecord).where(or_(TaskRecord.workspace_id == user.workspace_id, TaskRecord.workspace_id.is_(None)))
+    if task_type:
+        statement = statement.where(TaskRecord.task_type == task_type)
+    if task_status:
+        try:
+            statement = statement.where(TaskRecord.status == TaskStatus(task_status))
+        except ValueError as exc:
+            raise HTTPException(400, "无效任务状态") from exc
+    rows = list((await session.scalars(statement.order_by(TaskRecord.created_at.desc()).limit(limit))).all())
+    return [
+        {"id": row.id, "task_type": row.task_type, "subject": row.subject, "status": row.status.value, "priority": row.priority, "attempt_count": row.attempt_count, "max_attempts": row.max_attempts, "not_before": row.not_before, "last_error": row.last_error, "payload": row.payload_json, "result": row.result_json, "created_at": row.created_at, "started_at": row.started_at, "finished_at": row.finished_at}
+        for row in rows
+    ]
+
+
+@router.post("/tasks/{task_id}/retry")
+async def retry_task(task_id: str, request: Request, user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)), session: AsyncSession = Depends(get_session)) -> dict[str, str]:
+    task = await session.get(TaskRecord, task_id)
+    if task is None or task.workspace_id not in {None, user.workspace_id}:
+        raise HTTPException(404, "任务不存在")
+    task.status = TaskStatus.RETRY
+    task.not_before = utcnow()
+    task.last_error = None
+    task.dispatched_at = None
+    task.started_at = None
+    task.finished_at = None
+    task.lease_owner = None
+    task.lease_expires_at = None
+    await write_audit(session, action="task.retried", user=user, request=request, resource_type="task", resource_id=task.id)
+    await session.commit()
+    return {"status": "retry"}
+
+
+@router.post("/tasks/{task_id}/cancel")
+async def cancel_task(task_id: str, request: Request, user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)), session: AsyncSession = Depends(get_session)) -> dict[str, str]:
+    task = await session.get(TaskRecord, task_id)
+    if task is None or task.workspace_id not in {None, user.workspace_id}:
+        raise HTTPException(404, "任务不存在")
+    if task.status == TaskStatus.RUNNING:
+        raise HTTPException(409, "运行中的任务不能直接取消")
+    task.status = TaskStatus.CANCELED
+    task.lease_owner = None
+    task.lease_expires_at = None
+    task.finished_at = utcnow()
+    await write_audit(session, action="task.canceled", user=user, request=request, resource_type="task", resource_id=task.id)
+    await session.commit()
+    return {"status": "canceled"}
+

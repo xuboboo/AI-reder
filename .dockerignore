@@ -1,0 +1,19 @@
+# Secrets and local state must never enter the image.
+.env
+.env.*
+!.env.example
+data/
+logs/
+*.db
+*.sqlite
+*.sqlite3
+cookies.txt
+*.local-admin-credentials*
+scripts/_*.py
+scripts/_*.json
+scripts/_*.html
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.git/
