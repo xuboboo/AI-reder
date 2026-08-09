@@ -77,13 +77,16 @@ def assess_update(current_version: str | None, proposed_version: str, fusion: Fu
     ):
         _add(reasons, "single_catalog_evidence", 6, "仅有一条商店目录证据，建议后续补充官方来源", source_type=selected.observation.source_type)
 
+    # Credible conflict uses the same credibility bar as fusion (0.55): a
+    # weaker source reporting a different version is still a signal that the
+    # environment disagrees and must be reviewed, not silently ignored.
     credible_versions = {
         row.normalized_version
         for row in fusion.observations
-        if row.final_score >= 0.70 and row.observation.identity_score >= 0.65
+        if row.final_score >= 0.55 and row.observation.identity_score >= 0.48
     }
     if len(credible_versions) >= 2:
-        _add(reasons, "credible_conflict", min(32, 12 + 6 * len(credible_versions)), "多个较可信来源给出了不同版本", versions=sorted(credible_versions))
+        _add(reasons, "credible_conflict", min(35, 22 + 5 * len(credible_versions)), "多个较可信来源给出了不同版本", versions=sorted(credible_versions))
 
     old_major, new_major = _semantic_jump(current_version, proposed_version)
     if old_major is not None and new_major is not None:

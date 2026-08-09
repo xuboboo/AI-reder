@@ -103,9 +103,20 @@ def fuse_observations(observations: list[CandidateObservation], *, stable_only: 
         for row in scored
         if row.final_score >= 0.55 and row.observation.identity_score >= 0.48
     ] or scored
-    newest_version = max((ComparableVersion(row.normalized_version) for row in credible), default=None)
-    newest_rows = [row for row in credible if ComparableVersion(row.normalized_version) == newest_version]
-    selected = max(newest_rows, key=lambda row: (row.final_score, row.observation.published_at or row.observation.fetched_at))
+    distinct_versions = {row.normalized_version for row in credible}
+    if len(distinct_versions) > 1:
+        # Conflicting credible versions: trust the best-scored evidence instead
+        # of the numerically largest — bogus catalog versions (e.g. 9026.05.18)
+        # are usually the largest and would otherwise always win the "newest"
+        # selection.
+        selected = max(
+            credible,
+            key=lambda row: (row.final_score, row.observation.published_at or row.observation.fetched_at),
+        )
+    else:
+        newest_version = max((ComparableVersion(row.normalized_version) for row in credible), default=None)
+        newest_rows = [row for row in credible if ComparableVersion(row.normalized_version) == newest_version]
+        selected = max(newest_rows, key=lambda row: (row.final_score, row.observation.published_at or row.observation.fetched_at))
     confidence = min(1.0, selected.final_score + 0.04 * max(counts[selected.normalized_version] - 1, 0))
     return FusionResult(
         selected,

@@ -25,10 +25,13 @@ from app.models import (
     DiscoveryEvent,
     EventType,
     LoginAttempt,
+    MonitoringCheck,
+    MonitorEvent,
     NotificationChannel,
     NotificationOutbox,
     NotificationStatus,
     SoftwareEntity,
+    SoftwareLibraryItem,
     ServiceHeartbeat,
     SourceHealthEvent,
     SourceHealthSample,
@@ -40,6 +43,7 @@ from app.models import (
     WatchRule,
     Workspace,
 )
+from app.collectors.qihoo360 import APPID_RE
 from app.schemas import (
     ApiKeyCreate,
     ApiKeyCreated,
@@ -434,18 +438,20 @@ async def dashboard_stats(
     )
 
 
-@router.get("/events", response_model=list[EventOut])
+@router.get("/events", response_model=None)
 async def list_events(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
     source: str | None = None,
-    event_type: EventType | None = None,
+    event_type: str | None = None,
     q: str | None = None,
     since: datetime | None = None,
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
-) -> list[DiscoveryEvent]:
-    del user
+) -> list[dict[str, Any]]:
+    # Store events (global discovery log) + monitor-library events (per-workspace),
+    # merged into one timeline so the events page can filter and acknowledge both.
+    store: list[dict[str, Any]] = []
     statement = (
         select(DiscoveryEvent)
         .options(selectinload(DiscoveryEvent.listing))
@@ -462,7 +468,78 @@ async def list_events(
         statement = statement.where(StoreListing.name.ilike(f"%{like_escape(q.strip())}%", escape="\\"))
     if since:
         statement = statement.where(DiscoveryEvent.created_at >= since)
-    return list((await session.scalars(statement)).all())
+    for row in (await session.scalars(statement)).all():
+        store.append(
+            {
+                "kind": "store",
+                "id": row.id,
+                "event_type": row.event_type,
+                "old_version": row.old_version,
+                "new_version": row.new_version,
+                "changed_fields": row.changed_fields,
+                "created_at": row.created_at,
+                "listing": {
+                    "id": row.listing.id,
+                    "name": row.listing.name,
+                    "publisher_claimed": row.listing.publisher_claimed,
+                    "version_claimed": row.listing.version_claimed,
+                    "source": row.listing.source,
+                    "category": row.listing.category,
+                    "icon_url": row.listing.icon_url,
+                    "detail_url": row.listing.detail_url,
+                    "detail_url_state": (
+                        "live"
+                        if row.listing.detail_url
+                        else ("dead" if _APPID_RE.fullmatch(row.listing.store_item_id) else "placeholder")
+                    ),
+                },
+            }
+        )
+
+    monitor: list[dict[str, Any]] = []
+    if not event_type or event_type.startswith("library_"):
+        monitor_stmt = (
+            select(
+                MonitorEvent,
+                SoftwareLibraryItem.name,
+                SoftwareLibraryItem.publisher,
+                MonitoringCheck.acknowledged_at,
+                MonitoringCheck.acknowledged_by,
+            )
+            .join(SoftwareLibraryItem, SoftwareLibraryItem.id == MonitorEvent.library_item_id)
+            .join(MonitoringCheck, MonitoringCheck.id == MonitorEvent.check_id)
+            .where(MonitorEvent.workspace_id == user.workspace_id)
+            .order_by(desc(MonitorEvent.created_at))
+            .offset(offset)
+            .limit(limit)
+        )
+        if event_type:
+            monitor_stmt = monitor_stmt.where(MonitorEvent.event_type == event_type)
+        if q:
+            monitor_stmt = monitor_stmt.where(
+                SoftwareLibraryItem.name.ilike(f"%{like_escape(q.strip())}%", escape="\\")
+            )
+        if since:
+            monitor_stmt = monitor_stmt.where(MonitorEvent.created_at >= since)
+        for row in (await session.execute(monitor_stmt)).all():
+            monitor.append(
+                {
+                    "kind": "monitor",
+                    "id": row[0].id,
+                    "event_type": row[0].event_type,
+                    "old_version": row[0].old_version,
+                    "new_version": row[0].new_version,
+                    "created_at": row[0].created_at,
+                    "confidence": row[0].confidence,
+                    "check_id": row[0].check_id,
+                    "acknowledged_at": row[3],
+                    "acknowledged_by": row[4],
+                    "item": {"name": row[1], "publisher": row[2]},
+                }
+            )
+
+    merged = sorted(store + monitor, key=lambda e: e["created_at"], reverse=True)
+    return merged[offset : offset + limit]
 
 
 @router.get("/listings", response_model=list[ListingOut])

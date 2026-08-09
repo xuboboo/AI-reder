@@ -25,9 +25,11 @@ from app.models import (
     MonitorEvent,
     MonitorSourceType,
     MonitoringCheck,
+    ReviewStatus,
     SearchRequest,
     SoftwareLibraryItem,
     TaskRecord,
+    UpdateReviewCase,
     TaskStatus,
     User,
     UserRole,
@@ -101,7 +103,7 @@ class SearchCreate(BaseModel):
     source_config: dict[str, Any] = Field(default_factory=dict)
 
 
-def item_dict(item: SoftwareLibraryItem) -> dict[str, Any]:
+def item_dict(item: SoftwareLibraryItem, pending_review: bool = False) -> dict[str, Any]:
     return {
         "id": item.id,
         "workspace_id": item.workspace_id,
@@ -121,6 +123,7 @@ def item_dict(item: SoftwareLibraryItem) -> dict[str, Any]:
         "check_interval_minutes": item.check_interval_minutes,
         "priority": item.priority,
         "status": item.status.value,
+        "pending_review": pending_review,
         "is_enabled": item.is_enabled,
         "notify_on_update": item.notify_on_update,
         "last_checked_at": item.last_checked_at,
@@ -194,7 +197,28 @@ async def list_library_items(
     if enabled is not None:
         statement = statement.where(SoftwareLibraryItem.is_enabled == enabled)
     rows = list((await session.scalars(statement.order_by(SoftwareLibraryItem.updated_at.desc()).offset(offset).limit(limit))).all())
-    return [item_dict(row) for row in rows]
+    if not rows:
+        return []
+    # Latest check per item: surface pending-review state so the UI never shows
+    # a stale baseline as the "latest version" while a review is in flight.
+    checks = list(
+        (
+            await session.execute(
+                select(
+                    MonitoringCheck.library_item_id,
+                    MonitoringCheck.evidence_summary,
+                )
+                .where(MonitoringCheck.library_item_id.in_([r.id for r in rows]))
+                .order_by(MonitoringCheck.created_at.desc())
+            )
+        ).all()
+    )
+    latest_review: dict[str, bool] = {}
+    for item_id, summary in checks:
+        if item_id in latest_review:
+            continue
+        latest_review[item_id] = bool((summary or {}).get("review_pending"))
+    return [item_dict(row, pending_review=latest_review.get(row.id, False)) for row in rows]
 
 
 @router.post("/library/items", status_code=status.HTTP_201_CREATED)
@@ -326,6 +350,48 @@ async def check_library_item(
     return {"task_id": task.id, "status": task.status.value}
 
 
+@router.post("/library/checks/{check_id}/acknowledge")
+async def acknowledge_library_check(
+    check_id: str,
+    request: Request,
+    user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Mark an applied update as handled in the update ledger."""
+    check = await session.get(MonitoringCheck, check_id)
+    if check is None or check.workspace_id != user.workspace_id:
+        raise HTTPException(404, "检查记录不存在")
+    # The owning library item must still exist: acknowledging an orphaned check
+    # (item deleted) would write a ledger entry no UI can ever show.
+    item = await session.get(SoftwareLibraryItem, check.library_item_id)
+    if item is None or item.workspace_id != user.workspace_id:
+        raise HTTPException(404, "监控条目不存在")
+    # A pending review must be resolved through the review queue — acknowledging
+    # here would bypass the human gate that decides whether the update applies.
+    if (check.evidence_summary or {}).get("review_pending"):
+        review_id = (check.evidence_summary or {}).get("review_id")
+        if review_id:
+            review = await session.get(UpdateReviewCase, review_id)
+            if review is not None and review.status == ReviewStatus.PENDING:
+                raise HTTPException(409, "该更新仍在复核队列中，请先在「质量与复核」处理")
+    if check.acknowledged_at:
+        # Idempotent: already acknowledged — return existing state unchanged.
+        return {
+            "id": check.id,
+            "acknowledged_at": check.acknowledged_at,
+            "acknowledged_by": check.acknowledged_by,
+            "already": True,
+        }
+    check.acknowledged_at = utcnow()
+    check.acknowledged_by = user.display_name or user.email
+    await write_audit(
+        session, action="library.update_acknowledged", user=user, request=request,
+        resource_type="library_check", resource_id=check.id,
+    )
+    await session.commit()
+    return {"id": check.id, "acknowledged_at": check.acknowledged_at, "acknowledged_by": check.acknowledged_by}
+
+
 @router.post("/library/check-all")
 async def check_all_library_items(
     request: Request,
@@ -368,11 +434,63 @@ async def library_item_history(
     checks = list((await session.scalars(select(MonitoringCheck).where(MonitoringCheck.library_item_id == item.id).order_by(MonitoringCheck.created_at.desc()).limit(limit))).all())
     observations = list((await session.scalars(select(VersionObservation).where(VersionObservation.library_item_id == item.id).order_by(VersionObservation.fetched_at.desc()).limit(limit * 5))).all())
     events = list((await session.scalars(select(MonitorEvent).where(MonitorEvent.library_item_id == item.id).order_by(MonitorEvent.created_at.desc()).limit(limit))).all())
+    # Resolve live review status (checks snapshot review_pending at creation;
+    # the ledger should reflect whether the review was actually approved or
+    # rejected since then).
+    review_ids = {
+        (row.evidence_summary or {}).get("review_id")
+        for row in checks
+        if (row.evidence_summary or {}).get("review_id")
+    }
+    review_status: dict[str, str] = {}
+    if review_ids:
+        for review in (
+            await session.scalars(select(UpdateReviewCase).where(UpdateReviewCase.id.in_(review_ids)))
+        ).all():
+            review_status[review.id] = review.status.value
     return {
         "item": item_dict(item),
         "checks": [
-            {"id": row.id, "trigger": row.trigger.value, "status": row.status.value, "old_version": row.old_version, "selected_version": row.selected_version, "changed": row.changed, "confidence": row.confidence, "evidence_summary": row.evidence_summary, "error": row.error, "created_at": row.created_at, "finished_at": row.finished_at}
+            {
+                "id": row.id,
+                "trigger": row.trigger.value,
+                "status": row.status.value,
+                "old_version": row.old_version,
+                "selected_version": row.selected_version,
+                "changed": row.changed,
+                "confidence": row.confidence,
+                "evidence_summary": row.evidence_summary,
+                "error": row.error,
+                "created_at": row.created_at,
+                "finished_at": row.finished_at,
+                "acknowledged_at": row.acknowledged_at,
+                "acknowledged_by": row.acknowledged_by,
+            }
             for row in checks
+        ],
+        # Update ledger: only checks that actually changed the version.
+        "updates": [
+            {
+                "check_id": row.id,
+                "trigger": row.trigger.value,
+                "old_version": row.old_version,
+                "new_version": row.selected_version,
+                "confidence": row.confidence,
+                "created_at": row.created_at,
+                "acknowledged_at": row.acknowledged_at,
+                "acknowledged_by": row.acknowledged_by,
+                "review_pending": bool((row.evidence_summary or {}).get("review_pending")),
+                "review_id": (row.evidence_summary or {}).get("review_id"),
+                # live status of the linked review case ("" when none)
+                "review_status": review_status.get((row.evidence_summary or {}).get("review_id"), ""),
+                "selected_source": (row.evidence_summary or {})
+                .get("diagnostics", [{}])[0]
+                .get("resolver")
+                if (row.evidence_summary or {}).get("diagnostics")
+                else None,
+            }
+            for row in checks
+            if row.changed
         ],
         "observations": [
             {"id": row.id, "check_id": row.check_id, "source_type": row.source_type, "source_name": row.source_name, "source_url": row.source_url, "observed_version": row.observed_version, "normalized_version": row.normalized_version, "channel": row.channel, "published_at": row.published_at, "fetched_at": row.fetched_at, "source_trust": row.source_trust, "identity_score": row.identity_score, "freshness_score": row.freshness_score, "consensus_score": row.consensus_score, "final_score": row.final_score, "is_selected": row.is_selected, "evidence": row.evidence_json}

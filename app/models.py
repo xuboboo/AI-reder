@@ -615,6 +615,10 @@ class MonitoringCheck(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Update ledger acknowledgement: when the owner confirms they handled an
+    # applied update, the timestamp is recorded here.
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acknowledged_by: Mapped[str | None] = mapped_column(String(160), nullable=True)
 
 
 class VersionObservation(Base):

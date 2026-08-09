@@ -50,13 +50,23 @@ class CatalogResolver:
                 context.item.official_url,
                 row.detail_url,
             )
-            # Name-only monitoring: accept slightly lower identity when normalized names nest.
+            # Name-only monitoring: accept slightly lower identity when normalized
+            # names nest. Nested containment (query "微信" hitting "企业微信") is
+            # only meaningful for sufficiently long names — short Chinese names
+            # nest into almost everything and must not lower the bar.
             row_norm = row.normalized_name or normalize_name(row.name)
-            nested = bool(normalized and row_norm and (normalized in row_norm or row_norm in normalized))
-            min_identity = 0.40 if nested else 0.48
+            nested = bool(
+                normalized
+                and row_norm
+                and len(normalized) >= 4
+                and (normalized in row_norm or row_norm in normalized)
+            )
+            min_identity = 0.62 if nested else 0.48
             if identity.score < min_identity:
                 continue
-            identity_score = max(identity.score, 0.84) if nested and identity.score >= 0.40 else identity.score
+            # Nested matches keep their raw score — never boost them to
+            # near-verified: a "微信" match on "企业微信" is not identity proof.
+            identity_score = identity.score
             if row.software_id and identity_score >= 0.78:
                 source_type = "catalog_verified"
             else:

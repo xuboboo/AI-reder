@@ -93,11 +93,22 @@ class StoreSearchResolver:
                 context.item.official_url,
                 detail_url,
             )
-            # Name-only UX: accept slightly weaker identity than catalog crawl matches.
-            if identity.score < 0.42:
+            # Name-only UX: accept slightly weaker identity than catalog crawl
+            # matches. Short-query containment (微信 matching 企业微信) is a weak
+            # signal: require a much higher score for it.
+            contained = bool(
+                query_norm and name_norm and (query_norm in name_norm or name_norm in query_norm) and query_norm != name_norm
+            )
+            min_identity = 0.62 if contained and len(query_norm) < 4 else 0.42
+            if identity.score < min_identity:
                 continue
-            # Boost near-exact Chinese name matches (e.g. 酷狗音乐 == 酷狗音乐).
-            if query_norm and name_norm and (query_norm == name_norm or query_norm in name_norm or name_norm in query_norm):
+            # Boost only exact matches, or containment for sufficiently long
+            # names; short Chinese names (微信) nest into unrelated software and
+            # must keep their raw score.
+            if query_norm and name_norm and (
+                query_norm == name_norm
+                or (len(query_norm) >= 4 and (query_norm in name_norm or name_norm in query_norm))
+            ):
                 identity_score = max(identity.score, 0.86)
             else:
                 identity_score = identity.score

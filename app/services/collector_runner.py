@@ -27,7 +27,7 @@ from app.models import (
     SourceProbeType,
     StoreListing,
 )
-from app.algorithms.versions import clean_version, version_is_newer
+from app.algorithms.versions import _truncation_equivalent, clean_version, version_is_newer
 from app.services.entity_resolution import resolve_or_create_software
 from app.services.normalization import clean_text, normalize_name, stable_fingerprint
 from app.services.notifications import enqueue_event_notifications
@@ -483,6 +483,17 @@ async def _upsert_item(session: AsyncSession, item: CollectedItem, notify: bool)
         # version); never clobber an existing value with missing data.
         if new_value is None and getattr(listing, field) is not None:
             continue
+        # Version precision guard: the store list page may report a shorthand
+        # form (12.4) of a full build we already have (12.4.12.4000, e.g. from
+        # detail-page backfill). Never shrink precision — only allow upgrades.
+        if field == "version_claimed" and new_value and getattr(listing, field):
+            try:
+                old_release = Version(getattr(listing, field)).release
+                new_release = Version(new_value).release
+            except InvalidVersion:
+                old_release = new_release = ()
+            if _truncation_equivalent(old_release, new_release) and len(new_release) <= len(old_release):
+                continue
         if getattr(listing, field) != new_value:
             changed_fields.append(field)
             setattr(listing, field, new_value)

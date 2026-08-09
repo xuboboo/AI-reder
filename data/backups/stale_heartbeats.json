@@ -1,0 +1,156 @@
+{
+ "exported_at": "2026-08-09T16:17:16.692167",
+ "count": 15,
+ "rows": [
+  {
+   "id": "monitor-scheduler:LAPTOP-2T2HGDVG:52104",
+   "service_name": "monitor-scheduler",
+   "lane": "control",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 52104,
+   "metadata_json": "{}",
+   "started_at": "2026-08-09 08:10:03.605726",
+   "last_seen_at": "2026-08-09 08:12:48.826797"
+  },
+  {
+   "id": "bulk-worker:LAPTOP-2T2HGDVG:63700",
+   "service_name": "bulk-worker",
+   "lane": "radar.task.bulk",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 63700,
+   "metadata_json": "{\"durable\": \"bulk-workers-v1\", \"concurrency\": 2}",
+   "started_at": "2026-08-09 08:10:04.698602",
+   "last_seen_at": "2026-08-09 08:12:49.925247"
+  },
+  {
+   "id": "search-default-worker:LAPTOP-2T2HGDVG:66608",
+   "service_name": "search-default-worker",
+   "lane": "radar.task.search.default",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 66608,
+   "metadata_json": "{\"durable\": \"search-default-v1\", \"concurrency\": 12}",
+   "started_at": "2026-08-09 08:10:04.693002",
+   "last_seen_at": "2026-08-09 08:12:49.987364"
+  },
+  {
+   "id": "task-dispatcher:LAPTOP-2T2HGDVG:78308",
+   "service_name": "task-dispatcher",
+   "lane": "control",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 78308,
+   "metadata_json": "{}",
+   "started_at": "2026-08-09 08:10:04.685475",
+   "last_seen_at": "2026-08-09 08:12:50.142223"
+  },
+  {
+   "id": "import-worker:LAPTOP-2T2HGDVG:21664",
+   "service_name": "import-worker",
+   "lane": "radar.task.import",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 21664,
+   "metadata_json": "{\"durable\": \"import-workers-v1\", \"concurrency\": 2}",
+   "started_at": "2026-08-09 08:10:05.006067",
+   "last_seen_at": "2026-08-09 08:12:50.265510"
+  },
+  {
+   "id": "api:LAPTOP-2T2HGDVG:75564",
+   "service_name": "api",
+   "lane": "http",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 75564,
+   "metadata_json": "{\"version\": \"6.0.1\"}",
+   "started_at": "2026-08-09 08:10:05.137794",
+   "last_seen_at": "2026-08-09 08:12:50.295537"
+  },
+  {
+   "id": "artifact-worker:LAPTOP-2T2HGDVG:78900",
+   "service_name": "artifact-worker",
+   "lane": "radar.task.artifact.default",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 78900,
+   "metadata_json": "{\"durable\": \"artifact-default-v1\", \"concurrency\": 2}",
+   "started_at": "2026-08-09 08:10:05.296737",
+   "last_seen_at": "2026-08-09 08:12:50.543389"
+  },
+  {
+   "id": "monitor-default-worker:LAPTOP-2T2HGDVG:64396",
+   "service_name": "monitor-default-worker",
+   "lane": "radar.task.monitor.default",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 64396,
+   "metadata_json": "{\"durable\": \"monitor-default-v1\", \"concurrency\": 24}",
+   "started_at": "2026-08-09 08:10:05.768277",
+   "last_seen_at": "2026-08-09 08:12:50.995650"
+  },
+  {
+   "id": "monitor-windows-worker:LAPTOP-2T2HGDVG:79264",
+   "service_name": "monitor-windows-worker",
+   "lane": "radar.task.monitor.windows",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 79264,
+   "metadata_json": "{\"durable\": \"monitor-windows-v1\", \"concurrency\": 6}",
+   "started_at": "2026-08-09 08:10:05.803878",
+   "last_seen_at": "2026-08-09 08:12:51.011073"
+  },
+  {
+   "id": "maintenance-worker:LAPTOP-2T2HGDVG:69000",
+   "service_name": "maintenance-worker",
+   "lane": "control",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 69000,
+   "metadata_json": "{}",
+   "started_at": "2026-08-09 08:10:05.986260",
+   "last_seen_at": "2026-08-09 08:12:51.078429"
+  },
+  {
+   "id": "search-windows-worker:LAPTOP-2T2HGDVG:79264",
+   "service_name": "search-windows-worker",
+   "lane": "radar.task.search.windows",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 79264,
+   "metadata_json": "{\"durable\": \"search-windows-v1\", \"concurrency\": 3}",
+   "started_at": "2026-08-09 08:10:05.898370",
+   "last_seen_at": "2026-08-09 08:12:51.088130"
+  },
+  {
+   "id": "artifact-windows-worker:LAPTOP-2T2HGDVG:79264",
+   "service_name": "artifact-windows-worker",
+   "lane": "radar.task.artifact.windows",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 79264,
+   "metadata_json": "{\"durable\": \"artifact-windows-v1\", \"concurrency\": 2}",
+   "started_at": "2026-08-09 08:10:05.912370",
+   "last_seen_at": "2026-08-09 08:12:51.163865"
+  },
+  {
+   "id": "source-health-worker:LAPTOP-2T2HGDVG:76176",
+   "service_name": "source-health-worker",
+   "lane": "availability",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 76176,
+   "metadata_json": "{}",
+   "started_at": "2026-08-09 08:10:06.262027",
+   "last_seen_at": "2026-08-09 08:12:51.456821"
+  },
+  {
+   "id": "collector-scheduler:LAPTOP-2T2HGDVG:76956",
+   "service_name": "collector-scheduler",
+   "lane": "catalog",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 76956,
+   "metadata_json": "{}",
+   "started_at": "2026-08-09 08:10:06.464367",
+   "last_seen_at": "2026-08-09 08:12:51.767422"
+  },
+  {
+   "id": "notifier:LAPTOP-2T2HGDVG:61992",
+   "service_name": "notifier",
+   "lane": "delivery",
+   "hostname": "LAPTOP-2T2HGDVG",
+   "process_id": 61992,
+   "metadata_json": "{}",
+   "started_at": "2026-08-09 08:10:05.946747",
+   "last_seen_at": "2026-08-09 08:12:53.341267"
+  }
+ ]
+}

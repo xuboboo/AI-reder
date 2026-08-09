@@ -22,9 +22,9 @@ class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# Mirrors app.collectors.qihoo360.APPID_RE: real appids are 32-hex or long
-# numeric ids; short featured-slot sids never had a public detail page.
-_APPID_RE = re.compile(r"(?:[0-9a-f]{32}|\d{6,})")
+# Mirrors app.collectors.qihoo360.APPID_RE: numeric sids of any length get a
+# detail page candidate; dead links are verified and cleared by maintenance.
+_APPID_RE = re.compile(r"(?:[0-9a-f]{32}|\d+)")
 
 
 class LoginIn(BaseModel):

@@ -23,10 +23,11 @@ logger = logging.getLogger(__name__)
 BAOKU_CATS = [0, 149, 150, 151, 153, 100000409, 157, 154, 155, 156, 152,
               158, 159, 100000186, 161, 162, 163, 165, 167, 168, 100000376, 169]
 EMPTY_STOP = 5
-# Baoku's featured/hot slots use short placeholder sids (e.g. "11", "10256")
-# that have no detail page — appid/11 returns 404. Real appids are either
-# 32-hex or long numeric ids, so only those get a detail_url.
-APPID_RE = re.compile(r"(?:[0-9a-f]{32}|\d{6,})")
+# Baoku sids are numeric of any length — short sids (e.g. "25" 腾讯视频, "202"
+# K-Lite) are real software with working detail pages. Generate detail_url for
+# every numeric sid; dead links are cleaned later by maintenance's link
+# verification, so no structural filter is needed here.
+APPID_RE = re.compile(r"(?:[0-9a-f]{32}|\d+)")
 
 
 class Qihoo360Collector(BaseCollector):
