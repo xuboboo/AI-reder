@@ -88,8 +88,54 @@ def _pid_alive(pid: int) -> bool:
         return True
 
 
+def _pid_start_epoch(pid: int) -> float:
+    """Process creation time as unix epoch; 0.0 when the process is gone or
+    the platform cannot report it. Used to detect Windows PID reuse, which
+    makes a plain OpenProcess liveness probe report dead collectors as alive."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return 0.0
+        try:
+            creation = wintypes.FILETIME()
+            exit_ = wintypes.FILETIME()
+            kernel = wintypes.FILETIME()
+            user = wintypes.FILETIME()
+            if not kernel32.GetProcessTimes(
+                handle, ctypes.byref(creation), ctypes.byref(exit_), ctypes.byref(kernel), ctypes.byref(user)
+            ):
+                return 0.0
+            filetime_100ns = (creation.dwHighDateTime << 32) | creation.dwLowDateTime
+            return filetime_100ns / 10_000_000.0 - 11644473600.0
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        # POSIX: /proc starttime (clock ticks) plus kernel boot time.
+        with open(f"/proc/{pid}/stat", encoding="ascii") as f:
+            start_ticks = float(f.read().rsplit(")", 1)[1].split()[19])
+        with open("/proc/stat", encoding="ascii") as f:
+            btime = float(next(line for line in f if line.startswith("btime")).split()[1])
+        hz = float(os.sysconf("SC_CLK_TCK"))
+        return btime + start_ticks / hz
+    except Exception:
+        return 0.0
+
+
+def make_lease_owner() -> str:
+    """Lease owner identity. The process creation epoch makes a lease
+    self-verifying: if Windows reuses the PID for an unrelated process, the
+    epoch mismatch reveals the original owner is gone."""
+    return f"{socket.gethostname()}:{os.getpid()}:{_pid_start_epoch(os.getpid()):.3f}:{uuid.uuid4().hex[:8]}"
+
+
 def _lease_owner_alive(lease_owner: str | None) -> bool:
-    """Lease owners look like 'hostname:pid:token'. A lease whose owner process on
+    """Lease owners look like 'hostname:pid:token' (v1) or
+    'hostname:pid:start_epoch:token' (v2). A lease whose owner process on
     this host is dead must not block collection until its natural expiry."""
     if not lease_owner:
         return False
@@ -100,9 +146,21 @@ def _lease_owner_alive(lease_owner: str | None) -> bool:
     if host != socket.gethostname():
         return True  # remote owner: only the expiry can decide
     try:
-        return _pid_alive(int(pid_text))
+        pid = int(pid_text)
     except ValueError:
         return True
+    if len(parts) >= 4:
+        # v2: verify the process is the *same* process that took the lease.
+        try:
+            expected = float(parts[2])
+        except ValueError:
+            return True
+        actual = _pid_start_epoch(pid)
+        if actual <= 0:
+            return False  # process gone (or start time unreadable): treat as dead
+        return abs(actual - expected) < 2.0
+    # v1 (legacy): PID liveness only; PID reuse may extend the block until expiry.
+    return _pid_alive(pid)
 
 
 def _item_payload(item: CollectedItem) -> dict[str, Any]:
@@ -137,7 +195,7 @@ async def run_collector(source: str) -> CrawlRun:
     if not collector_type:
         raise ValueError(f"unknown source: {source}")
 
-    lease_owner = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+    lease_owner = make_lease_owner()
     traffic_policy: dict[str, Any] = {}
     async with SessionLocal() as session:
         state, permit = await prepare_source_run(session, source, settings=settings)
@@ -172,7 +230,7 @@ async def run_collector(source: str) -> CrawlRun:
                 source=source,
                 status=CrawlStatus.SKIPPED,
                 finished_at=now,
-                message=f"source is already being collected by {state.lease_owner}",
+                message="该来源正在采集中（已有一轮采集在运行），稍后刷新即可看到结果",
                 metadata_json={"lease_owner": state.lease_owner, "health_status": state.health_status.value},
             )
             session.add(run)

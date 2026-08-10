@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
+import os
 import secrets
+import socket
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
@@ -22,6 +25,7 @@ from app.models import (
     AuditLog,
     ChannelType,
     CrawlRun,
+    CrawlStatus,
     DiscoveryEvent,
     EventType,
     LoginAttempt,
@@ -90,7 +94,7 @@ from app.security import (
     verify_password,
 )
 from app.services.audit import write_audit
-from app.services.collector_runner import run_collector
+from app.services.collector_runner import _lease_owner_alive, make_lease_owner, run_collector
 from app.services.normalization import like_escape
 from app.services.source_health import (
     ensure_source_state,
@@ -841,20 +845,69 @@ async def list_notifications(
     return list((await session.scalars(statement)).all())
 
 
+# Background crawl tasks are held by the loop while running; the set only keeps
+# a strong reference so the task is not garbage-collected mid-collection.
+_crawl_tasks: set[asyncio.Task] = set()
+
+
 @router.post("/crawl/{source}", response_model=CrawlRunOut)
 async def trigger_crawl(
     source: str,
     request: Request,
     user: User = Depends(require_csrf),
     session: AsyncSession = Depends(get_session),
-) -> CrawlRun:
+) -> CrawlRunOut:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
     if source not in COLLECTOR_TYPES:
         raise HTTPException(status_code=404, detail=f"未知数据源：{source}")
     await write_audit(session, action="source.crawl_requested", user=user, request=request, resource_type="source", resource_id=source)
     await session.commit()
-    return await run_collector(source)
+    # 预检查来源租约：持有者是存活进程时立即返回 skipped（与 run_collector 同逻辑），
+    # 避免异步占位响应误导；检查与后台执行之间若有竞态，由租约机制在后台兜底。
+    now = utcnow()
+    state = await session.get(SourceState, source)
+    lease_expires = ensure_utc(state.lease_expires_at) if state else None
+    lease_owner = make_lease_owner()
+    if (
+        state is not None
+        and lease_expires is not None
+        and lease_expires > now
+        and state.lease_owner != lease_owner
+        and _lease_owner_alive(state.lease_owner)
+    ):
+        return CrawlRunOut(
+            id="",
+            source=source,
+            status=CrawlStatus.SKIPPED,
+            started_at=now,
+            finished_at=now,
+            fetched_count=0,
+            new_count=0,
+            changed_count=0,
+            error_count=0,
+            message="该来源正在采集中（已有一轮采集在运行），稍后刷新即可看到结果",
+            metadata_json={"lease_owner": state.lease_owner},
+        )
+    # 采集改为后台异步执行：单轮采集可能远超反向代理/隧道网关的响应超时
+    # （Cloudflare 免费套餐 100s，超时返回 524）。立即返回 RUNNING 占位，
+    # 真实结果落库后可刷新查看；并发触发由来源租约机制去重。
+    task = asyncio.create_task(run_collector(source))
+    _crawl_tasks.add(task)
+    task.add_done_callback(_crawl_tasks.discard)
+    return CrawlRunOut(
+        id="",
+        source=source,
+        status=CrawlStatus.RUNNING,
+        started_at=now,
+        finished_at=None,
+        fetched_count=0,
+        new_count=0,
+        changed_count=0,
+        error_count=0,
+        message="采集已在后台启动；完成后刷新页面查看结果",
+        metadata_json={"async": True},
+    )
 
 
 @router.post("/notifications/test-environment")

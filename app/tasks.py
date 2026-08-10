@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -76,15 +76,19 @@ async def dispatch_once(session: AsyncSession, nc, settings: Settings | None = N
     rows = list((await session.scalars(statement)).all())
     dispatched = 0
     # Self-heal: tasks dispatched long ago that no worker ever claimed (e.g. a
-    # missing lane) would otherwise rotate RETRY -> DISPATCHED forever.
+    # missing lane) would otherwise rotate RETRY -> DISPATCHED forever. Legacy
+    # tasks stuck in DISPATCHED without a dispatch timestamp (dispatched_at IS
+    # NULL, created before this build) are failed by creation time instead.
     unclaimed_before = now - timedelta(minutes=settings.task_unclaimed_failure_minutes)
     await session.execute(
         update(TaskRecord)
         .where(
             TaskRecord.status.in_([TaskStatus.QUEUED, TaskStatus.DISPATCHED, TaskStatus.RETRY]),
             TaskRecord.attempt_count == 0,
-            TaskRecord.dispatched_at.is_not(None),
-            TaskRecord.dispatched_at < unclaimed_before,
+            or_(
+                and_(TaskRecord.dispatched_at.is_not(None), TaskRecord.dispatched_at < unclaimed_before),
+                and_(TaskRecord.dispatched_at.is_(None), TaskRecord.created_at < unclaimed_before),
+            ),
         )
         .values(
             status=TaskStatus.FAILED,

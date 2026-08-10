@@ -2,6 +2,70 @@
 
 本项目定位单租户自托管。以下 checklist 面向把本机 Windows 部署暴露到公网（或迁移到云服务器）的场景。**按顺序执行**。
 
+## 0. Cloudflare Tunnel 快速公网暴露（无服务器，推荐首选）
+
+不需要云服务器：本机运行完整服务栈（`scripts\start-windows.ps1`），通过
+Cloudflare Tunnel 把 `127.0.0.1:8000` 暴露到公网，HTTPS 由 Cloudflare 边缘终结。
+
+### 0.1 安装 cloudflared
+
+```powershell
+winget install --id Cloudflare.cloudflared --accept-source-agreements --accept-package-agreements
+# 安装后可执行文件在 C:\Program Files (x86)\cloudflared\cloudflared.exe
+```
+
+### 0.2 临时隧道（验证用，无需账号/域名）
+
+```powershell
+& "C:\Program Files (x86)\cloudflared\cloudflared.exe" tunnel --url http://127.0.0.1:8000 --no-autoupdate
+```
+
+- 输出会给出形如 `https://xxx.trycloudflare.com` 的随机域名
+- `.env` 中 `TRUSTED_HOSTS` 已放行 `*.trycloudflare.com`，无需改配置
+- 注意：域名随机、重启隧道后变化、无 uptime 保证，仅用于验证；**不要用于正式使用**
+
+### 0.3 正式命名隧道（绑定自己的域名）
+
+前置条件：一个域名，并将 nameserver 托管到 Cloudflare（免费，Cloudflare Registrar 或任意注册商均可）。
+
+```powershell
+# 1) 浏览器登录 Cloudflare 授权本机
+& "C:\Program Files (x86)\cloudflared\cloudflared.exe" tunnel login
+
+# 2) 创建命名隧道（输出 tunnel ID 与凭据文件路径）
+& "C:\Program Files (x86)\cloudflared\cloudflared.exe" tunnel create radar
+
+# 3) 绑定 DNS：radar.example.com -> 隧道
+& "C:\Program Files (x86)\cloudflared\cloudflared.exe" tunnel route dns radar radar.example.com
+
+# 4) 写配置 ~\.cloudflared\config.yml
+#    tunnel: <TUNNEL_ID>
+#    credentials-file: C:\Users\<你>\.cloudflared\<TUNNEL_ID>.json
+#    ingress:
+#      - hostname: radar.example.com
+#        service: http://127.0.0.1:8000
+#      - service: http_status:404
+
+# 5) 安装为 Windows 服务（开机自启，随系统常驻）
+& "C:\Program Files (x86)\cloudflared\cloudflared.exe" service install
+
+# 6) 更新 .env 并重启服务栈
+#    TRUSTED_HOSTS=["localhost","127.0.0.1","radar.example.com"]
+#    DASHBOARD_BASE_URL=https://radar.example.com
+#    COOKIE_SECURE=true
+#    ENVIRONMENT=production
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-windows.ps1
+```
+
+此时 Caddy 不再需要（TLS 由 Cloudflare 终结），API 保持 `127.0.0.1:8000`
+回环绑定即可，公网永远接触不到源端口。
+
+### 0.4 边界
+
+- 隧道依赖本机在线：本机关机则服务不可达
+- 临时隧道域名无鉴权（谁拿到 URL 都能访问登录页，登录仍需密码）
+- Cloudflare 在大陆访问质量不稳定；目标用户在国内需评估国内云 + 备案方案
+
 ## 1. 配置强校验（启动前）
 
 `.env` 中必须设置（生产环境配置不通过会直接拒绝启动）：
