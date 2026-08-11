@@ -39,6 +39,10 @@ $services = [ordered]@{
 }
 
 $launcher = Join-Path $PSScriptRoot "_run_service.ps1"
+# NATS is a separate binary and does not restart with this stack; make sure
+# the message bus is up before starting workers that consume it. Idempotent:
+# start-nats.ps1 exits immediately when port 4222 is already listening.
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "start-nats.ps1") | Out-Host
 $pids = [ordered]@{}
 foreach ($name in $services.Keys) {
   # Detached background processes; stdout/stderr go to logs\, so closing this window will not kill them.
