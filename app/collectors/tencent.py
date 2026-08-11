@@ -263,9 +263,14 @@ class TencentCollector(BaseCollector):
         detail_budget = max(200, self.settings.tencent_sitemap_detail_budget)
         unknown_ids = sorted(sid for sid in candidates if sid not in self.known_ids)
         unknown_detail = set(unknown_ids[:detail_budget])
+        # Known-id detail poll: the list API reports coarse versions only, so a
+        # rotating slice of known listings is re-checked against its detail page
+        # every run (candidates chosen by the runner via detail_verified_at).
+        poll_detail = {sid for sid in candidates if sid in self.poll_ids}
+        enrich_ids = unknown_detail | poll_detail
         logger.info(
-            "tencent enrich plan: total=%d known=%d new=%d detail_budget=%d",
-            len(candidates), len(candidates) - len(unknown_ids), len(unknown_ids), detail_budget,
+            "tencent enrich plan: total=%d known=%d new=%d detail_budget=%d poll=%d",
+            len(candidates), len(candidates) - len(unknown_ids), len(unknown_ids), detail_budget, len(poll_detail),
         )
 
         semaphore = asyncio.Semaphore(self.effective_concurrency(self.settings.tencent_detail_concurrency))
@@ -280,7 +285,7 @@ class TencentCollector(BaseCollector):
             return item
 
         async def enrich(item: CollectedItem) -> CollectedItem:
-            if not item.detail_url or item.store_item_id not in unknown_detail:
+            if not item.detail_url or item.store_item_id not in enrich_ids:
                 return apply_list_fallback(item)
             # Only trust qq.com hosts for detail enrichment; a compromised or
             # malicious luban response must not redirect the server anywhere.
@@ -298,6 +303,8 @@ class TencentCollector(BaseCollector):
                     item.evidence_status = response.status_code
                     item.evidence_content_type = response.headers.get("content-type")
                     item.evidence_headers = dict(response.headers)
+                    # Lets the upsert record detail_verified_at for poll rotation.
+                    item.raw_metadata["detail_verified"] = True
                 except SourceHTTPError as exc:
                     # A single detail page being rate-limited/blocked must not
                     # discard the whole crawl: fall back to list data and let

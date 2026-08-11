@@ -74,12 +74,16 @@ class BaseCollector(ABC):
         settings: Settings | None = None,
         traffic_policy: dict[str, Any] | None = None,
         known_ids: set[str] | None = None,
+        poll_ids: set[str] | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.traffic_policy = traffic_policy or {}
         # Store item ids already present in the catalog; collectors may use it to
         # focus incremental discovery (e.g. sitemap backfill) on genuinely new items.
         self.known_ids = known_ids or set()
+        # Known ids whose store detail page is due for a re-check this run
+        # (detail-poll rotation driven by the runner).
+        self.poll_ids = poll_ids or set()
         self._last_request_at = 0.0
         self._throttle_lock = asyncio.Lock()
         self._robots_cache: dict[str, urllib.robotparser.RobotFileParser] = {}

@@ -373,7 +373,7 @@ function renderRecentEvents(events) {
   $('#recent-events').innerHTML = events.length ? events.map(event => {
     const cls = EVENT_CLASS[event.event_type] || 'meta';
     const icon = event.event_type === 'store_first_seen' ? '+' : event.event_type === 'store_version_changed' ? '↗' : '≡';
-    const detail = event.event_type === 'store_version_changed' ? `${event.old_version || '未知'} → ${event.new_version || '未知'}` : `${SOURCE_NAMES[event.listing.source] || event.listing.source} · ${event.listing.version_claimed || '版本未知'}`;
+    const detail = event.event_type === 'store_version_changed' ? `${event.old_version || '—'} → ${event.new_version || '未知'}` : `${SOURCE_NAMES[event.listing.source] || event.listing.source} · ${event.listing.version_claimed || '版本未知'}`;
     return `<div class="activity-item" data-event-id="${event.id}"><span class="event-icon ${cls}">${icon}</span><div class="activity-copy"><strong>${escapeHtml(event.listing.name)}</strong><p>${escapeHtml(EVENT_NAMES[event.event_type])} · ${escapeHtml(detail)}</p></div><span class="activity-time">${escapeHtml(relativeTime(event.created_at))}</span></div>`;
   }).join('') : '<div class="empty-state">暂无动态。首次成功采集只建立基线，第二次开始才会产生事件。</div>';
   $$('.activity-item', $('#recent-events')).forEach((el,index) => el.addEventListener('click', () => openDetail(events[index].listing, events[index])));
@@ -408,7 +408,7 @@ function renderEventsTable() {
   $('#events-meta').textContent = `显示 ${state.events.length} 条动态`;
   $('#events-table').innerHTML = state.events.length ? state.events.map((event,index) => {
     if (event.kind === 'monitor') {
-      const version = `<span class="version-change">${escapeHtml(event.old_version || '未知')} <i>→</i> ${escapeHtml(event.new_version || '未知')}</span>`;
+      const version = `<span class="version-change">${escapeHtml(event.old_version || '—')} <i>→</i> ${escapeHtml(event.new_version || '未知')}</span>`;
       const cell = `<div class="software-cell"><span class="software-icon">${escapeHtml(initials(event.item.name))}</span><div><strong>${escapeHtml(event.item.name)}</strong><small>${escapeHtml(event.item.publisher || '监控库更新')}</small></div></div>`;
       const action = event.acknowledged_at
         ? `<span class="badge succeeded" title="${escapeHtml(event.acknowledged_by||'')} ${formatDate(event.acknowledged_at)}">已确认</span>`
@@ -416,7 +416,7 @@ function renderEventsTable() {
       return `<tr data-index="${index}"><td>${eventBadge(event.event_type)}</td><td>${cell}</td><td>${version}</td><td><span class="badge source">监控库</span></td><td>—</td><td title="${escapeHtml(event.created_at)}">${formatDate(event.created_at)}</td><td>${action}</td></tr>`;
     }
     const item = event.listing;
-    const version = event.event_type === 'store_version_changed' ? `<span class="version-change">${escapeHtml(event.old_version || '未知')} <i>→</i> ${escapeHtml(event.new_version || '未知')}</span>` : escapeHtml(item.version_claimed || '未知');
+    const version = event.event_type === 'store_version_changed' ? `<span class="version-change">${escapeHtml(event.old_version || '—')} <i>→</i> ${escapeHtml(event.new_version || '未知')}</span>` : escapeHtml(item.version_claimed || '未知');
     return `<tr data-index="${index}"><td>${eventBadge(event.event_type)}</td><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small></div></div></td><td>${version}</td><td>${sourceBadge(item.source)}</td><td>${escapeHtml(item.category || '—')}</td><td title="${escapeHtml(event.created_at)}">${formatDate(event.created_at)}</td><td><button class="row-action" aria-label="查看详情">›</button></td></tr>`;
   }).join('') : '<tr><td class="empty-state" colspan="7">没有匹配的动态</td></tr>';
   $$('tr[data-index]', $('#events-table')).forEach(row => row.addEventListener('click', () => { const event = state.events[Number(row.dataset.index)]; if (event.kind !== 'monitor') openDetail(event.listing,event); }));

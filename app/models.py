@@ -283,6 +283,10 @@ class StoreListing(Base):
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    # When the store detail page was last fetched for this listing. Drives the
+    # known-id detail poll (full build number detection); NULL rows are picked
+    # first, then oldest first.
+    detail_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     raw_metadata: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
     software: Mapped[SoftwareEntity | None] = relationship(back_populates="listings")

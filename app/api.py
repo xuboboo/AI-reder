@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
-from sqlalchemy import and_, delete, desc, func, or_, select
+from sqlalchemy import and_, delete, desc, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -467,7 +467,20 @@ async def list_events(
     if source:
         statement = statement.where(StoreListing.source == source)
     if event_type:
-        statement = statement.where(DiscoveryEvent.event_type == event_type)
+        # DiscoveryEvent.event_type is an SQLAlchemy Enum column storing the
+        # enum *name* (STORE_VERSION_CHANGED), while the API contract and the
+        # frontend use the enum *value* (store_version_changed). Comparing the
+        # raw string value against the column silently matches nothing, so the
+        # events page's type filter always came back empty. Coerce through the
+        # enum so the comparison uses the stored form.
+        try:
+            type_enum = EventType(event_type)
+        except ValueError:
+            type_enum = None
+        if type_enum is not None:
+            statement = statement.where(DiscoveryEvent.event_type == type_enum)
+        else:
+            statement = statement.where(false())
     if q:
         statement = statement.where(StoreListing.name.ilike(f"%{like_escape(q.strip())}%", escape="\\"))
     if since:

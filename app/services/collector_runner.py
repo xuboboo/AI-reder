@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from packaging.version import InvalidVersion, Version
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.collectors import COLLECTOR_TYPES
@@ -52,7 +52,10 @@ TRACKED_FIELDS = [
     "store_date",
     "detail_url",
     "download_reference",
-    "icon_url",
+    # icon_url intentionally excluded: store CDNs alternate icon URLs (size
+    # suffixes, cache-busting paths) on nearly every crawl, which used to emit
+    # tens of thousands of meaningless "信息变化" events per day and bury the
+    # version-update feed. Icons are still updated silently in _upsert_item.
     "os_claimed",
     "description",
 ]
@@ -267,6 +270,27 @@ async def run_collector(source: str) -> CrawlRun:
                 select(StoreListing.store_item_id).where(StoreListing.source == source)
             )
             known_ids = {row[0] for row in existing_rows}
+            # Detail-poll rotation: pick the listings whose detail page was
+            # verified longest ago (NULL = never), so the full catalog is
+            # re-checked against store detail pages over a rolling window.
+            # Coarse-version listings (<=2 segments) are served first: they
+            # are exactly the rows the detail page can upgrade to a full
+            # build, while already-full rows only need periodic re-checks.
+            poll_rows = await session.execute(
+                select(StoreListing.store_item_id)
+                .where(
+                    StoreListing.source == source,
+                    StoreListing.detail_url.is_not(None),
+                    StoreListing.detail_url != "",
+                )
+                .order_by(
+                    (func.length(StoreListing.version_claimed) - func.length(func.replace(StoreListing.version_claimed, ".", "")) + 1 <= 2).desc(),
+                    StoreListing.detail_verified_at.asc().nullsfirst(),
+                    StoreListing.last_seen_at.desc(),
+                )
+                .limit(settings.tencent_detail_poll_budget)
+            )
+            poll_ids = {row[0] for row in poll_rows}
             # Permanently excluded items are dropped before upsert so they can
             # never re-enter the catalog after deletion (e.g. verified-delisted
             # software removed in bulk).
@@ -274,7 +298,7 @@ async def run_collector(source: str) -> CrawlRun:
                 select(SourceExclusion.store_item_id).where(SourceExclusion.source == source)
             )
             excluded_ids = {row[0] for row in exclusion_rows}
-        async with collector_type(traffic_policy=traffic_policy, known_ids=known_ids) as collector:
+        async with collector_type(traffic_policy=traffic_policy, known_ids=known_ids, poll_ids=poll_ids) as collector:
             items = await collector.collect()
         if not items:
             raise CollectorError("business collector parsed no software records")
@@ -427,7 +451,11 @@ async def _is_known_oscillation(
         if nn == nb and no == na:
             return True
 
-    # Shorthand-form evidence via release components.
+    # Shorthand-form evidence via release components. Only zero-padded extra
+    # segments prove a display-form reshuffle (11.178 vs 11.178.0.0); a
+    # longer historical form with real build segments (11.178.5334.0) is the
+    # same software at finer precision, so a future coarse bump (11.178 ->
+    # 11.179) must still count as a genuine update.
     try:
         ra, rb = Version(na).release, Version(nb).release
     except InvalidVersion:
@@ -444,7 +472,12 @@ async def _is_known_oscillation(
                 seen.add(Version(value).release)
             except InvalidVersion:
                 continue
-    return any(len(v) > len(short) and v[: len(short)] == short for v in seen)
+    return any(
+        len(v) > len(short)
+        and v[: len(short)] == short
+        and all(part == 0 for part in v[len(short):])
+        for v in seen
+    )
 
 
 def _version_norm(value: str | None) -> str:
@@ -504,6 +537,8 @@ async def _upsert_item(session: AsyncSession, item: CollectedItem, notify: bool)
             last_seen_at=now,
             is_active=True,
         )
+        if item.raw_metadata.get("detail_verified"):
+            listing.detail_verified_at = now
         session.add(listing)
         await session.flush()
         if snapshot:
@@ -530,6 +565,8 @@ async def _upsert_item(session: AsyncSession, item: CollectedItem, notify: bool)
     listing.last_seen_at = now
     listing.is_active = True
     if listing.content_fingerprint == fingerprint:
+        if item.raw_metadata.get("detail_verified"):
+            listing.detail_verified_at = now
         await session.flush()
         return UpsertOutcome("unchanged")
 
@@ -552,9 +589,32 @@ async def _upsert_item(session: AsyncSession, item: CollectedItem, notify: bool)
                 old_release = new_release = ()
             if _truncation_equivalent(old_release, new_release) and len(new_release) <= len(old_release):
                 continue
+            # Shorthand drop: the list API only reports a coarse form (11.178)
+            # of a full build we already hold (11.178.5334.0). Truncating the
+            # stored version to the incoming prefix would make every future
+            # real upgrade compare against the coarse value and — combined
+            # with oscillation evidence — suppress version-update events
+            # forever. Keep the higher-precision value.
+            if len(new_release) < len(old_release) and old_release[: len(new_release)] == new_release:
+                continue
+            # Coarse-over-full guard: a 1-2 segment value (6.5, 7.2) must never
+            # overwrite a full build (6.5.5.22) even when it is a different
+            # prefix — the detail poll will confirm the real build shortly and
+            # the update event then shows 6.5.5.22 -> 7.2.0.100 instead of a
+            # lossy 6.5.5.22 -> 7.2.
+            if len(new_release) <= 2 < len(old_release):
+                continue
         if getattr(listing, field) != new_value:
             changed_fields.append(field)
             setattr(listing, field, new_value)
+    # Icon CDN URLs are unstable across crawls; refresh silently so the
+    # catalog stays current without emitting events.
+    if payload.get("icon_url"):
+        listing.icon_url = payload["icon_url"]
+    # Detail poll rotation marker: a successful detail-page fetch this run
+    # (new-item enrichment or known-id poll) resets the rotation clock.
+    if item.raw_metadata.get("detail_verified"):
+        listing.detail_verified_at = now
     listing.normalized_name = payload["normalized_name"]
     listing.raw_metadata = payload["raw_metadata"]
     listing.content_fingerprint = fingerprint
@@ -563,9 +623,12 @@ async def _upsert_item(session: AsyncSession, item: CollectedItem, notify: bool)
 
     # A version string change is only a real "update" when the new value is
     # actually newer. Downgrades and format reshuffles (e.g. 4.34.0.8979 ->
-    # 4.34) must surface as metadata change, not as a new version.
+    # 4.34) must surface as metadata change, not as a new version. A listing
+    # that had no version at all is not "updated" either - its first observed
+    # version is part of first-seen/metadata, not a version bump.
     version_changed = (
-        "version_claimed" in changed_fields
+        old_version is not None
+        and "version_claimed" in changed_fields
         and old_version != listing.version_claimed
         and version_is_newer(listing.version_claimed, old_version)
         and not await _is_known_oscillation(

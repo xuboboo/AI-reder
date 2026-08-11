@@ -85,6 +85,12 @@ class Settings(BaseSettings):
     # Detail pages fetched per run for sitemap-only candidates; catalog backfill
     # completes over several runs, then steady-state cost drops to new items only.
     tencent_sitemap_detail_budget: int = 600
+    # Known-id detail poll per run: the luban list API only reports coarse
+    # versions, so every known listing is re-checked against its detail page on
+    # rotation (oldest detail_verified_at first). 1200/run over ~36k listings
+    # completes one full pass every ~30 runs (~30h at the hourly interval);
+    # this is what detects build-level updates (6.5.5.22 -> 6.5.5.30).
+    tencent_detail_poll_budget: int = 1200
 
     qihoo360_enabled: bool = True
     qihoo360_interval_minutes: int = 60
