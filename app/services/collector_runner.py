@@ -276,9 +276,15 @@ async def run_collector(source: str) -> CrawlRun:
             # Detail-poll rotation: pick the listings whose detail page was
             # verified longest ago (NULL = never), so the full catalog is
             # re-checked against store detail pages over a rolling window.
-            # Coarse-version listings (<=2 segments) are served first: they
-            # are exactly the rows the detail page can upgrade to a full
-            # build, while already-full rows only need periodic re-checks.
+            # Priority: frequently-updating software first (they are where
+            # build-level updates actually matter), then coarse-version rows
+            # (upgradable by the detail page), then oldest-verified.
+            update_counts = (
+                select(DiscoveryEvent.listing_id, func.count().label("cnt"))
+                .where(DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED)
+                .group_by(DiscoveryEvent.listing_id)
+                .subquery()
+            )
             poll_rows = await session.execute(
                 select(StoreListing.store_item_id)
                 .where(
@@ -286,7 +292,9 @@ async def run_collector(source: str) -> CrawlRun:
                     StoreListing.detail_url.is_not(None),
                     StoreListing.detail_url != "",
                 )
+                .outerjoin(update_counts, update_counts.c.listing_id == StoreListing.id)
                 .order_by(
+                    func.coalesce(update_counts.c.cnt, 0).desc(),
                     (func.length(StoreListing.version_claimed) - func.length(func.replace(StoreListing.version_claimed, ".", "")) + 1 <= 2).desc(),
                     StoreListing.detail_verified_at.asc().nullsfirst(),
                     StoreListing.last_seen_at.desc(),
