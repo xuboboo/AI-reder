@@ -62,12 +62,15 @@ async def create_task(
 async def dispatch_once(session: AsyncSession, nc, settings: Settings | None = None) -> int:
     settings = settings or get_settings()
     now = utcnow()
+    # SQLite stores naive UTC; comparisons against aware datetimes crash the
+    # ORM's post-synchronize evaluation (offset-naive vs offset-aware).
+    now_naive = now.replace(tzinfo=None)
     statement = (
         select(TaskRecord)
         .where(
             TaskRecord.status.in_([TaskStatus.QUEUED, TaskStatus.RETRY]),
-            TaskRecord.not_before <= now,
-            or_(TaskRecord.lease_expires_at.is_(None), TaskRecord.lease_expires_at < now),
+            TaskRecord.not_before <= now_naive,
+            or_(TaskRecord.lease_expires_at.is_(None), TaskRecord.lease_expires_at < now_naive),
         )
         .order_by(TaskRecord.priority.desc(), TaskRecord.created_at)
         .limit(settings.worker_fetch_batch * 5)
@@ -79,7 +82,7 @@ async def dispatch_once(session: AsyncSession, nc, settings: Settings | None = N
     # missing lane) would otherwise rotate RETRY -> DISPATCHED forever. Legacy
     # tasks stuck in DISPATCHED without a dispatch timestamp (dispatched_at IS
     # NULL, created before this build) are failed by creation time instead.
-    unclaimed_before = now - timedelta(minutes=settings.task_unclaimed_failure_minutes)
+    unclaimed_before = now_naive - timedelta(minutes=settings.task_unclaimed_failure_minutes)
     await session.execute(
         update(TaskRecord)
         .where(
@@ -95,6 +98,9 @@ async def dispatch_once(session: AsyncSession, nc, settings: Settings | None = N
             finished_at=now,
             last_error="任务多次投递后仍无消费者领取，已自动失败",
         )
+        # Skip the ORM post-synchronize evaluate: its naive-vs-aware datetime
+        # comparison raises on SQLite rows read back as naive.
+        .execution_options(synchronize_session=False)
     )
     for task in rows:
         dispatch_id = f"{task.id}:{task.attempt_count}:{int(task.not_before.timestamp())}"
