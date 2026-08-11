@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+from pathlib import Path
 
 from app.config import get_settings
 from app.db import init_db
@@ -9,6 +11,60 @@ from app.services.collector_runner import run_collector
 from app.services.heartbeat import heartbeat_context
 
 logger = logging.getLogger(__name__)
+
+# Guard against duplicate scheduler instances. The launch environment may
+# start the same command twice (two interpreter copies in one job object);
+# the duplicate must exit instead of racing for source leases.
+INSTANCE_LOCK = Path(__file__).resolve().parent.parent / "data" / "scheduler.lock"
+
+
+def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        import ctypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return False
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def acquire_instance_lock() -> bool:
+    """True when this process won the scheduler slot; False = duplicate exits."""
+    for _ in range(5):
+        try:
+            fd = os.open(INSTANCE_LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
+            return True
+        except FileExistsError:
+            try:
+                pid = int(INSTANCE_LOCK.read_text(encoding="ascii").strip())
+            except (OSError, ValueError):
+                pid = None
+            if pid is not None and _pid_alive(pid):
+                logger.info("another scheduler instance pid=%s running, exiting", pid)
+                return False
+            if pid is None:
+                import time
+
+                time.sleep(0.2)  # owner still writing its pid; wait briefly
+                continue
+            # stale lock: previous owner was killed
+            INSTANCE_LOCK.unlink(missing_ok=True)
+            continue
+    logger.info("could not acquire scheduler lock, exiting")
+    return False
+
+
+def release_instance_lock() -> None:
+    INSTANCE_LOCK.unlink(missing_ok=True)
 
 
 async def _run_source(source: str) -> tuple[str, object]:
@@ -60,4 +116,9 @@ async def scheduler_loop() -> None:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    asyncio.run(scheduler_loop())
+    if not acquire_instance_lock():
+        raise SystemExit(0)
+    try:
+        asyncio.run(scheduler_loop())
+    finally:
+        release_instance_lock()

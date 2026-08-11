@@ -91,10 +91,16 @@ class BaseCollector(ABC):
             max_connections=max(2, int(self.traffic_policy.get("max_concurrency") or 4)),
             max_keepalive_connections=max(1, int(self.traffic_policy.get("max_concurrency") or 2)),
         )
+        # trust_env=False: collectors must always connect directly to the store
+        # hosts. Proxy environment variables / Windows system proxy settings
+        # inherited by some launch environments (duplicate-process wrappers)
+        # used to route collector traffic through a local proxy (127.0.0.1:7897)
+        # where it stalled for hours and burned the source lease.
         self.client = httpx.AsyncClient(
             follow_redirects=True,
             timeout=self.settings.request_timeout_seconds,
             limits=limits,
+            trust_env=False,
             headers={
                 "User-Agent": self.settings.user_agent,
                 "From": self.settings.contact_email,

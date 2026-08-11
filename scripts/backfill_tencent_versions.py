@@ -202,7 +202,9 @@ async def run(args: argparse.Namespace, log_file: Path | None) -> None:
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.6",
         "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
     }
-    client = httpx.AsyncClient(follow_redirects=True, timeout=30, headers=headers)
+    # trust_env=False: this machine's duplicate-process wrapper can inject
+    # proxy settings that stall collector traffic on a local proxy.
+    client = httpx.AsyncClient(follow_redirects=True, timeout=30, trust_env=False, headers=headers)
 
     backup_fh = None
     if not args.dry_run:
