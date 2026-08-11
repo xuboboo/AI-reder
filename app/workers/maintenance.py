@@ -75,8 +75,10 @@ async def recover_source_leases() -> int:
     may hand back naive datetimes.
     """
     now = utcnow()
-    # Runs older than the 45-minute lease plus grace are definitively orphaned.
-    orphan_before = now - timedelta(minutes=50)
+    # Runs older than the lease length plus grace are definitively orphaned.
+    # The lease covers a full crawl (list + detail poll + upsert can take
+    # 1.5-2h), so a live crawl must never be reclaimed mid-run.
+    orphan_before = now - timedelta(minutes=settings.collector_lease_minutes + 10)
     recovered = 0
     async with SessionLocal() as session:
         states = list((await session.scalars(select(SourceState))).all())

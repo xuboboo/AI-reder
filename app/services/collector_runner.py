@@ -245,7 +245,7 @@ async def run_collector(source: str) -> CrawlRun:
             await session.refresh(run)
             return run
         state.lease_owner = lease_owner
-        state.lease_expires_at = now + timedelta(minutes=45)
+        state.lease_expires_at = now + timedelta(minutes=settings.collector_lease_minutes)
         baseline_ready = state.baseline_completed_at is not None
         run = CrawlRun(
             source=source,

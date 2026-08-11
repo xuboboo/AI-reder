@@ -95,6 +95,11 @@ class Settings(BaseSettings):
     # (Tencent's recommendation order) get top detail-poll priority, refreshed
     # automatically every run into data/hot_luban_top.txt.
     tencent_hot_auto_top: int = 300
+    # Collector lease length. A full tencent crawl (list + detail poll +
+    # upsert) takes 1.5-2h, well beyond the old 45min lease; an expiring lease
+    # mid-crawl let maintenance soft-reclaim the run and let a duplicate
+    # scheduler/API trigger start a second crawl concurrently.
+    collector_lease_minutes: int = 150
 
     qihoo360_enabled: bool = True
     qihoo360_interval_minutes: int = 60
