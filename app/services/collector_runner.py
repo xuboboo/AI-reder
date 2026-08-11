@@ -282,13 +282,13 @@ async def run_collector(source: str) -> CrawlRun:
             # coarse-version rows (upgradable by the detail page), then
             # oldest-verified.
             hot_names = _load_hot_software()
+            auto_hot_sids = _load_auto_hot_sids()
             update_counts = (
                 select(DiscoveryEvent.listing_id, func.count().label("cnt"))
                 .where(DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED)
                 .group_by(DiscoveryEvent.listing_id)
                 .subquery()
             )
-            hot_match = StoreListing.name.in_(hot_names) if hot_names else None
             poll_stmt = (
                 select(StoreListing.store_item_id)
                 .where(
@@ -298,6 +298,10 @@ async def run_collector(source: str) -> CrawlRun:
                 )
                 .outerjoin(update_counts, update_counts.c.listing_id == StoreListing.id)
             )
+            hot_match = StoreListing.name.in_(hot_names) if hot_names else None
+            auto_hot_match = StoreListing.store_item_id.in_(auto_hot_sids) if auto_hot_sids else None
+            if auto_hot_match is not None:
+                poll_stmt = poll_stmt.order_by(auto_hot_match.desc())
             if hot_match is not None:
                 poll_stmt = poll_stmt.order_by(hot_match.desc())
             poll_stmt = poll_stmt.order_by(
@@ -539,6 +543,16 @@ def _load_hot_software() -> set[str]:
     except OSError:
         return set()
     return names
+
+
+def _load_auto_hot_sids() -> set[str]:
+    """Auto hot-list sids persisted by the tencent collector (luban top-N,
+    refreshed every run)."""
+    path = Path(__file__).resolve().parent.parent.parent / "data" / "hot_luban_top.txt"
+    try:
+        return {line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()}
+    except OSError:
+        return set()
 
 
 def _version_segments(value: str | None) -> int:

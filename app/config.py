@@ -91,6 +91,10 @@ class Settings(BaseSettings):
     # completes one full pass every ~30 runs (~30h at the hourly interval);
     # this is what detects build-level updates (6.5.5.22 -> 6.5.5.30).
     tencent_detail_poll_budget: int = 1200
+    # Auto hot-list size: the first N entries of the luban default ordering
+    # (Tencent's recommendation order) get top detail-poll priority, refreshed
+    # automatically every run into data/hot_luban_top.txt.
+    tencent_hot_auto_top: int = 300
 
     qihoo360_enabled: bool = True
     qihoo360_interval_minutes: int = 60

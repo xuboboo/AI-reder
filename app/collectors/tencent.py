@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
@@ -316,6 +317,18 @@ class TencentCollector(BaseCollector):
                 return item
 
         enriched = await asyncio.gather(*(enrich(item) for item in candidates.values()))
+        # Auto hot-list: the luban default ordering (sort=0) is Tencent's own
+        # recommendation order (WeChat, Tencent Video, QQ Music, ...). Persist
+        # the top slice so the detail-poll priority can favor it without any
+        # manual curation; refreshed every run.
+        try:
+            top_n = self.settings.tencent_hot_auto_top
+            hot_sids = list(candidates.keys())[: max(0, top_n)]
+            (Path(__file__).resolve().parent.parent.parent / "data" / "hot_luban_top.txt").write_text(
+                "\n".join(hot_sids), encoding="utf-8"
+            )
+        except Exception:
+            logger.warning("tencent hot-list persistence failed", exc_info=True)
         # Sitemap-only candidates carry no list-page evidence; drop any whose
         # detail page did not yield a usable name.
         return [item for item in enriched if item.name]
