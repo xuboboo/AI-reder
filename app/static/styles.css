@@ -195,8 +195,11 @@ button.mobile-menu { display: grid; }
 .legend i { width: 8px; height: 8px; border-radius: 3px; }
 .legend-new { background: var(--primary); }
 .legend-update { background: var(--cyan); }
-.chart { height: 278px; padding: 18px 14px 9px 10px; }
-.chart svg { width: 100%; height: 100%; overflow: visible; }
+.chart { height: 278px; padding: 18px 14px 9px 10px; position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart-dot-group { transition: opacity .15s; }
+.chart-dot-group:not(.active) { opacity: .5; }
+.chart-dot-group.active .chart-dot { r: 5px; stroke-width: 2.5; }
 .chart-grid-line { stroke: var(--line); stroke-width: 1; }
 .chart-axis-label { fill: var(--muted-2); font-size: 9px; }
 .chart-area-new { fill: url(#area-new); stroke: none; }

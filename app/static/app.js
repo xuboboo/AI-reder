@@ -348,15 +348,56 @@ function renderOverviewMetrics(stats) {
 
 function renderTrend(data) {
   const el = $('#trend-chart');
-  const width = 900, height = 245, pad = {l:38,r:14,t:15,b:30};
-  const max = Math.max(1, ...data.flatMap(d => [d.new, d.updates]));
-  const x = index => pad.l + index * ((width - pad.l - pad.r) / Math.max(data.length - 1, 1));
-  const y = value => pad.t + (height - pad.t - pad.b) * (1 - value / max);
-  const points = key => data.map((d,i) => `${x(i)},${y(d[key])}`).join(' ');
-  const grid = [0,.25,.5,.75,1].map(v => { const yy = y(max*v); return `<line class="chart-grid-line" x1="${pad.l}" x2="${width-pad.r}" y1="${yy}" y2="${yy}"/><text class="chart-axis-label" x="${pad.l-8}" y="${yy+3}" text-anchor="end">${Math.round(max*v)}</text>`; }).join('');
-  const labels = data.map((d,i) => i % 2 === 0 || i === data.length-1 ? `<text class="chart-axis-label" x="${x(i)}" y="${height-7}" text-anchor="middle">${(d.date||'').slice(5).replace('-','/')}</text>` : '').join('');
-  const area = `${pad.l},${height-pad.b} ${points('new')} ${width-pad.r},${height-pad.b}`;
-  el.innerHTML = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="14天动态趋势"><defs><linearGradient id="area-new" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b5ce2" stop-opacity=".22"/><stop offset="1" stop-color="#5b5ce2" stop-opacity="0"/></linearGradient></defs>${grid}<polygon class="chart-area-new" points="${area}"/><polyline class="chart-line-new" points="${points('new')}"/><polyline class="chart-line-update" points="${points('updates')}"/>${data.map((d,i)=>`<circle class="chart-dot" cx="${x(i)}" cy="${y(d.new)}" r="3.3" fill="#5b5ce2"><title>${d.date||''} 新软件 ${d.new}</title></circle><circle class="chart-dot" cx="${x(i)}" cy="${y(d.updates)}" r="3.3" fill="#1bb7c9"><title>${d.date||''} 更新 ${d.updates}</title></circle>`).join('')}${labels}</svg>`;
+  if (!data || !data.length) { el.innerHTML = '<div class="empty-state">暂无趋势数据</div>'; return; }
+  const w = Math.max(320, el.clientWidth);
+  const h = 258, pad = {l:42, r:14, t:16, b:30};
+  const rawMax = Math.max(1, ...data.flatMap(d => [d.new, d.updates]));
+  // Round the axis ceiling up to a friendly step so grid labels stay clean.
+  const step = Math.max(1, Math.pow(10, Math.floor(Math.log10(rawMax))) * (rawMax / Math.pow(10, Math.floor(Math.log10(rawMax))) > 5 ? 2 : 1));
+  const top = Math.ceil(rawMax / step) * step;
+  const x = i => pad.l + i * ((w - pad.l - pad.r) / Math.max(data.length - 1, 1));
+  const y = v => pad.t + (h - pad.t - pad.b) * (1 - v / top);
+  const points = key => data.map((d, i) => `${x(i)},${y(d[key])}`).join(' ');
+  const grid = [0, .25, .5, .75, 1].map(v => {
+    const yy = y(top * v);
+    return `<line class="chart-grid-line" x1="${pad.l}" x2="${w - pad.r}" y1="${yy}" y2="${yy}"/><text class="chart-axis-label" x="${pad.l - 7}" y="${yy + 3}" text-anchor="end">${compactNumber(Math.round(top * v))}</text>`;
+  }).join('');
+  const labels = data.map((d, i) => i % 2 === 0 || i === data.length - 1
+    ? `<text class="chart-axis-label" x="${x(i)}" y="${h - 8}" text-anchor="middle">${(d.date || '').slice(5).replace('-', '/')}</text>` : '').join('');
+  const area = `${pad.l},${h - pad.b} ${points('new')} ${w - pad.r},${h - pad.b}`;
+  const dots = data.map((d, i) => `
+    <g class="chart-dot-group" data-i="${i}">
+      <circle class="chart-dot chart-dot-new" cx="${x(i)}" cy="${y(d.new)}" r="3.4"/>
+      <circle class="chart-dot chart-dot-update" cx="${x(i)}" cy="${y(d.updates)}" r="3.4"/>
+    </g>`).join('');
+  el.innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="14天动态趋势" style="position:relative">
+      <defs><linearGradient id="area-new" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#5b5ce2" stop-opacity=".22"/><stop offset="1" stop-color="#5b5ce2" stop-opacity="0"/>
+      </linearGradient></defs>
+      ${grid}${labels}
+      <polygon class="chart-area-new" points="${area}"/>
+      <polyline class="chart-line-new" points="${points('new')}"/>
+      <polyline class="chart-line-update" points="${points('updates')}"/>
+      ${dots}
+    </svg>
+    <div class="chart-tooltip" id="trend-tooltip" hidden></div>`;
+  const tooltip = $('#trend-tooltip', el);
+  el.addEventListener('mousemove', (e) => {
+    const rect = el.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const slot = (w - pad.l - pad.r) / Math.max(data.length - 1, 1);
+    const i = Math.max(0, Math.min(data.length - 1, Math.round((px - pad.l) / slot)));
+    const d = data[i];
+    tooltip.innerHTML = `<strong>${escapeHtml(d.date || '')}</strong><span>新软件 <b>${d.new}</b> · 版本更新 <b>${d.updates}</b></span>`;
+    tooltip.hidden = false;
+    const tx = Math.max(pad.l + 40, Math.min(w - 60, x(i)));
+    tooltip.style.left = `${tx}px`;
+    tooltip.style.top = `${Math.max(8, y(Math.max(d.new, d.updates)) - 14)}px`;
+    // Highlight the hovered day's dots.
+    $$('.chart-dot-group', el).forEach(g => g.classList.toggle('active', Number(g.dataset.i) === i));
+  });
+  el.addEventListener('mouseleave', () => { tooltip.hidden = true; $$('.chart-dot-group', el).forEach(g => g.classList.remove('active')); });
 }
 
 function renderDonut(rows) {
