@@ -6,6 +6,7 @@ import socket
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 from packaging.version import InvalidVersion, Version
@@ -276,16 +277,19 @@ async def run_collector(source: str) -> CrawlRun:
             # Detail-poll rotation: pick the listings whose detail page was
             # verified longest ago (NULL = never), so the full catalog is
             # re-checked against store detail pages over a rolling window.
-            # Priority: frequently-updating software first (they are where
-            # build-level updates actually matter), then coarse-version rows
-            # (upgradable by the detail page), then oldest-verified.
+            # Priority: hot-list software (data/hot_software.txt, user
+            # maintainable) first, then frequently-updating software, then
+            # coarse-version rows (upgradable by the detail page), then
+            # oldest-verified.
+            hot_names = _load_hot_software()
             update_counts = (
                 select(DiscoveryEvent.listing_id, func.count().label("cnt"))
                 .where(DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED)
                 .group_by(DiscoveryEvent.listing_id)
                 .subquery()
             )
-            poll_rows = await session.execute(
+            hot_match = StoreListing.name.in_(hot_names) if hot_names else None
+            poll_stmt = (
                 select(StoreListing.store_item_id)
                 .where(
                     StoreListing.source == source,
@@ -293,14 +297,16 @@ async def run_collector(source: str) -> CrawlRun:
                     StoreListing.detail_url != "",
                 )
                 .outerjoin(update_counts, update_counts.c.listing_id == StoreListing.id)
-                .order_by(
-                    func.coalesce(update_counts.c.cnt, 0).desc(),
-                    (func.length(StoreListing.version_claimed) - func.length(func.replace(StoreListing.version_claimed, ".", "")) + 1 <= 2).desc(),
-                    StoreListing.detail_verified_at.asc().nullsfirst(),
-                    StoreListing.last_seen_at.desc(),
-                )
-                .limit(settings.tencent_detail_poll_budget)
             )
+            if hot_match is not None:
+                poll_stmt = poll_stmt.order_by(hot_match.desc())
+            poll_stmt = poll_stmt.order_by(
+                func.coalesce(update_counts.c.cnt, 0).desc(),
+                (func.length(StoreListing.version_claimed) - func.length(func.replace(StoreListing.version_claimed, ".", "")) + 1 <= 2).desc(),
+                StoreListing.detail_verified_at.asc().nullsfirst(),
+                StoreListing.last_seen_at.desc(),
+            ).limit(settings.tencent_detail_poll_budget)
+            poll_rows = await session.execute(poll_stmt)
             poll_ids = {row[0] for row in poll_rows}
             # Permanently excluded items are dropped before upsert so they can
             # never re-enter the catalog after deletion (e.g. verified-delisted
@@ -519,6 +525,20 @@ async def _is_known_oscillation(
 
 def _version_norm(value: str | None) -> str:
     return (clean_version(value) or "").casefold()
+
+
+def _load_hot_software() -> set[str]:
+    """Hot-list names from data/hot_software.txt (user-editable, one per line)."""
+    path = Path(__file__).resolve().parent.parent.parent / "data" / "hot_software.txt"
+    try:
+        names = {
+            line.strip()
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        }
+    except OSError:
+        return set()
+    return names
 
 
 def _version_segments(value: str | None) -> int:
