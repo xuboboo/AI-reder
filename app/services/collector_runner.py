@@ -39,6 +39,9 @@ from app.services.source_health import (
     record_source_failure,
     record_source_success,
 )
+from urllib.parse import urlparse
+
+import httpx
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -302,33 +305,59 @@ async def run_collector(source: str) -> CrawlRun:
             items = await collector.collect()
         if not items:
             raise CollectorError("business collector parsed no software records")
+        # Triggered-confirmation client: one-off detail fetches when a coarse
+        # list version changes. Direct connection only (trust_env=False) and
+        # serialized so bursts stay polite.
+        confirm_client: httpx.AsyncClient | None = None
+        if source == "tencent":
+            confirm_client = httpx.AsyncClient(
+                follow_redirects=True,
+                timeout=settings.request_timeout_seconds,
+                trust_env=False,
+                headers={
+                    "User-Agent": settings.user_agent,
+                    "From": settings.contact_email,
+                    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.6",
+                },
+            )
+        try:
+            async with SessionLocal() as session:
+                run = await session.get(CrawlRun, run_id)
+                assert run is not None
+                state = await _get_or_create_source_state(session, source)
+                baseline_ready = state.baseline_completed_at is not None
+                run.fetched_count = len(items)
+                notification_count = 0
+                skipped_excluded = 0
+                for item in items:
+                    if item.store_item_id in excluded_ids:
+                        skipped_excluded += 1
+                        continue
+                    # Commit per item: long multi-thousand-row transactions collide with
+                    # other workers' writes on SQLite, and one poisoned flush would
+                    # otherwise discard the whole batch.
+                    try:
+                        outcome = await _upsert_item(
+                            session, item, notify=baseline_ready,
+                            confirm_client=confirm_client, collector=collector,
+                        )
+                        await session.commit()
+                        notification_count += outcome.notification_count
+                        if outcome.status == "new":
+                            run.new_count += 1
+                        elif outcome.status == "changed":
+                            run.changed_count += 1
+                    except Exception:
+                        logger.exception("failed to process %s:%s", item.source, item.store_item_id)
+                        await session.rollback()
+                        run.error_count += 1
+        finally:
+            if confirm_client is not None:
+                await confirm_client.aclose()
         async with SessionLocal() as session:
             run = await session.get(CrawlRun, run_id)
             assert run is not None
             state = await _get_or_create_source_state(session, source)
-            baseline_ready = state.baseline_completed_at is not None
-            run.fetched_count = len(items)
-            notification_count = 0
-            skipped_excluded = 0
-            for item in items:
-                if item.store_item_id in excluded_ids:
-                    skipped_excluded += 1
-                    continue
-                # Commit per item: long multi-thousand-row transactions collide with
-                # other workers' writes on SQLite, and one poisoned flush would
-                # otherwise discard the whole batch.
-                try:
-                    outcome = await _upsert_item(session, item, notify=baseline_ready)
-                    await session.commit()
-                    notification_count += outcome.notification_count
-                    if outcome.status == "new":
-                        run.new_count += 1
-                    elif outcome.status == "changed":
-                        run.changed_count += 1
-                except Exception:
-                    logger.exception("failed to process %s:%s", item.source, item.store_item_id)
-                    await session.rollback()
-                    run.error_count += 1
             if skipped_excluded:
                 logger.info("collector %s skipped %d excluded items", source, skipped_excluded)
 
@@ -484,7 +513,74 @@ def _version_norm(value: str | None) -> str:
     return (clean_version(value) or "").casefold()
 
 
-async def _upsert_item(session: AsyncSession, item: CollectedItem, notify: bool) -> UpsertOutcome:
+def _version_segments(value: str | None) -> int:
+    if not value:
+        return 0
+    try:
+        return len(Version(value).release)
+    except InvalidVersion:
+        return value.count(".") + 1
+
+
+def _upgrade_ok(candidate: str | None, current: str | None) -> bool:
+    """Precision extension (11.178 -> 11.178.5334.0) or strictly newer."""
+    if not candidate or not current or candidate == current:
+        return False
+    try:
+        cand_rel = Version(candidate).release
+        curr_rel = Version(current).release
+    except InvalidVersion:
+        return False
+    if len(cand_rel) > len(curr_rel) and cand_rel[: len(curr_rel)] == curr_rel:
+        return True
+    return version_is_newer(candidate, current)
+
+
+async def _confirm_detail_version(
+    client: httpx.AsyncClient | None,
+    collector: object | None,
+    listing: StoreListing,
+) -> str | None:
+    """Fetch the store detail page immediately and return its version.
+
+    Triggered when the coarse list version changed (or a coarse value tried to
+    overwrite a full build): the update event should show the full build
+    (6.5.5.22 -> 7.2.0.100) rather than the coarse form. Returns None on any
+    failure so the caller falls back to the list value.
+    """
+    if client is None or collector is None or not listing.detail_url:
+        return None
+    parser = getattr(collector, "parse_detail_page", None)
+    if parser is None:
+        return None
+    parsed = urlparse(listing.detail_url)
+    hostname = (parsed.hostname or "").lower()
+    if parsed.scheme not in {"http", "https"} or not (hostname == "qq.com" or hostname.endswith(".qq.com")):
+        return None
+    try:
+        response = await client.get(listing.detail_url)
+        if response.status_code != 200 or len(response.content) < 500:
+            return None
+        base = CollectedItem(
+            source=listing.source,
+            store_item_id=listing.store_item_id,
+            name=listing.name,
+            version_claimed=listing.version_claimed,
+        )
+        confirmed = parser(response.text, str(response.url), base).version_claimed
+        return clean_version(confirmed) or None
+    except Exception:
+        return None
+
+
+async def _upsert_item(
+    session: AsyncSession,
+    item: CollectedItem,
+    notify: bool,
+    *,
+    confirm_client: httpx.AsyncClient | None = None,
+    collector: object | None = None,
+) -> UpsertOutcome:
     now = utcnow()
     payload = _item_payload(item)
     fingerprint = stable_fingerprint(payload)
@@ -570,7 +666,31 @@ async def _upsert_item(session: AsyncSession, item: CollectedItem, notify: bool)
         await session.flush()
         return UpsertOutcome("unchanged")
 
+    # Triggered confirmation: when the coarse list version changed (or a coarse
+    # value tried to overwrite a full build), fetch the detail page right now
+    # and use the full build for the event, instead of emitting a lossy
+    # 6.5.5.22 -> 7.2 or waiting up to the full poll rotation (~30h).
+    payload_version = payload["version_claimed"]
     old_version = listing.version_claimed
+    if (
+        payload_version
+        and old_version
+        and payload_version != old_version
+        and _version_segments(payload_version) <= 2
+        and confirm_client is not None
+        and collector is not None
+    ):
+        confirmed = await _confirm_detail_version(confirm_client, collector, listing)
+        # Only adopt the confirmed build when it actually upgrades the stored
+        # value; a stale detail page must never downgrade the catalog.
+        if confirmed and confirmed != payload_version and _upgrade_ok(confirmed, old_version):
+            payload["version_claimed"] = confirmed
+            fingerprint = stable_fingerprint(payload)
+            logger.info(
+                "confirmed detail version %s:%s %s -> %s",
+                listing.source, listing.store_item_id, payload_version, confirmed,
+            )
+
     changed_fields: list[str] = []
     for field in TRACKED_FIELDS:
         new_value = payload[field]
