@@ -52,7 +52,7 @@ async def main():
             }
             for o in obs
         ]
-        Path("scripts/_wecom_result.json").write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
-        print("wrote scripts/_wecom_result.json")
+        Path("tmp/captures/_wecom_result.json").write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+        print("wrote tmp/captures/_wecom_result.json")
 
 asyncio.run(main())

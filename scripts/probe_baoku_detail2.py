@@ -11,7 +11,7 @@ async def main() -> None:
     async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": UA}) as c:
         r = await c.get("https://baoku.360.cn/soft/show/appid/100923")
         text = r.text
-        with open("scripts/_baoku_detail_100923.html", "w", encoding="utf-8") as f:
+        with open("tmp/captures/_baoku_detail_100923.html", "w", encoding="utf-8") as f:
             f.write(text)
         print("saved", len(text))
         # look for structured data: ld+json, __INITIAL_STATE__, window.* assignments

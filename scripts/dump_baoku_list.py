@@ -11,7 +11,7 @@ async def main() -> None:
     async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": UA}) as c:
         r = await c.get("https://baoku.360.cn/soft/list", params={"catId": 1})
         text = r.text
-        with open("scripts/_baoku_list_cat1.html", "w", encoding="utf-8") as f:
+        with open("tests/fixtures/raw/baoku_list_cat1.html", "w", encoding="utf-8") as f:
             f.write(text)
         # look for embedded json
         for m in re.finditer(r"window\.\w+\s*=\s*(\{[\s\S]{0,2000}?\});", text):

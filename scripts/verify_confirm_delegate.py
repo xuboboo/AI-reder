@@ -29,6 +29,6 @@ for k,v in checks:
 
 r = subprocess.run(["node", "--check", "app/static/app.js"], capture_output=True, text=True)
 print("node", r.returncode, (r.stderr or "ok")[:200])
-Path("scripts/_confirm_snip.txt").write_text(snip("function confirmDialog", 1800), encoding="utf-8")
-Path("scripts/_delegate_snip.txt").write_text(snip("async function handleDelegatedAction", 2000), encoding="utf-8")
+Path("tmp/captures/_confirm_snip.txt").write_text(snip("function confirmDialog", 1800), encoding="utf-8")
+Path("tmp/captures/_delegate_snip.txt").write_text(snip("async function handleDelegatedAction", 2000), encoding="utf-8")
 print("confirm count tokens", "confirm(", js.count("confirm("), "window.confirm", js.count("window.confirm"), "confirmDialog", js.count("confirmDialog"))

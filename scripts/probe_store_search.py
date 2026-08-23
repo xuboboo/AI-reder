@@ -13,7 +13,7 @@ Q = "酷狗音乐"
 
 
 def dump(name: str, text: str) -> None:
-    Path(f"scripts/_probe_{name}.html").write_text(text, encoding="utf-8")
+    Path(f"tmp/captures/_probe_{name}.html").write_text(text, encoding="utf-8")
 
 
 def main() -> None:

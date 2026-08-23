@@ -9,7 +9,8 @@ from bs4 import BeautifulSoup
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 ROOT = Path(__file__).resolve().parents[1]
-HERE = ROOT / "scripts"
+HERE = ROOT / "tmp" / "captures"
+HERE.mkdir(parents=True, exist_ok=True)
 
 
 def main() -> None:

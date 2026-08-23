@@ -103,7 +103,7 @@ async def main() -> None:
             "healthy_services": sorted({h["service_name"] for h in healthy}),
             "stale_sample": sorted(stale, key=lambda x: -(x["age_sec"] or 0))[:20],
         }
-        Path("scripts/_ops_alerts.json").write_text(json.dumps(out, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+        Path("tmp/captures/_ops_alerts.json").write_text(json.dumps(out, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
         print(json.dumps({k: out[k] for k in ("status_counts", "active_count", "healthy_count", "stale_count", "stale_by_service", "healthy_services")}, ensure_ascii=False, indent=2))
         print("OLDEST:")
         for row in oldest[:10]:

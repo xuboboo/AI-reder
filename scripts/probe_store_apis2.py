@@ -15,7 +15,7 @@ def main() -> None:
         r = client.get("https://bapi.safe.360.cn/soft/search", params={"kw": Q, "page": 1})
         print("360 bapi status", r.status_code)
         data = r.json()
-        Path("scripts/_360_bapi.json").write_text(json.dumps(data, ensure_ascii=False, indent=2)[:20000], encoding="utf-8")
+        Path("tmp/captures/_360_bapi.json").write_text(json.dumps(data, ensure_ascii=False, indent=2)[:20000], encoding="utf-8")
         items = (((data or {}).get("data") or {}).get("list")) or []
         print("360 count", len(items))
         for item in items[:8]:

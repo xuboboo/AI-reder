@@ -11,7 +11,7 @@ async def main() -> None:
     async with httpx.AsyncClient(timeout=15, follow_redirects=True, headers={"User-Agent": UA}) as c:
         r = await c.get("https://pc.qq.com/search.html?kw=QQ")
         text = r.text
-        with open("scripts/_tx_search_qq.html", "w", encoding="utf-8") as f:
+        with open("tmp/captures/_tx_search_qq.html", "w", encoding="utf-8") as f:
             f.write(text)
         # any detail links at all?
         ids = set(re.findall(r"detail/(?:c\d+)?/?\d+/detail_(\d+)", text))

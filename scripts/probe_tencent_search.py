@@ -23,7 +23,7 @@ def main() -> None:
         },
     ) as client:
         home = client.get("https://pc.qq.com/")
-        Path("scripts/_tx_home.html").write_text(home.text, encoding="utf-8")
+        Path("tmp/captures/_tx_home.html").write_text(home.text, encoding="utf-8")
         apis = sorted(set(re.findall(r"https://luban\.m\.qq\.com[^\"'\\s]+", home.text)))
         print("apis from home", len(apis))
         for a in apis:
@@ -67,7 +67,7 @@ def main() -> None:
         )
         data = r.json()
         items = (((data or {}).get("data") or {}).get("list")) or []
-        Path("scripts/_360_keyword.json").write_text(json.dumps(items[:10], ensure_ascii=False, indent=2), encoding="utf-8")
+        Path("tmp/captures/_360_keyword.json").write_text(json.dumps(items[:10], ensure_ascii=False, indent=2), encoding="utf-8")
         for item in items[:10]:
             print("360", item.get("softname"), item.get("version"), item.get("softid"), item.get("date"))
 

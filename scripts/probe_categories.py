@@ -51,12 +51,12 @@ def main() -> None:
                         print("js categories", js_url, sorted(set(found)))
                 except Exception:
                     pass
-        Path("scripts/_pcqq_home.html").write_text(home.text, encoding="utf-8")
+        Path("tmp/captures/_pcqq_home.html").write_text(home.text, encoding="utf-8")
 
         # 360 categories: also check homepage
         home360 = client.get("https://baoku.360.cn/")
         soup360 = BeautifulSoup(home360.text, "lxml")
-        Path("scripts/_baoku_home.html").write_text(home360.text, encoding="utf-8")
+        Path("tmp/captures/_baoku_home.html").write_text(home360.text, encoding="utf-8")
         cats360 = set()
         for a in soup360.find_all("a", href=True):
             href = a.get("href") or ""

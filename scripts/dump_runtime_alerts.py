@@ -80,7 +80,7 @@ async def main() -> None:
                 for s in (sources.get("sources") or [])
             ],
         }
-        Path("scripts/_runtime_summary.json").write_text(
+        Path("tmp/captures/_runtime_summary.json").write_text(
             json.dumps(payload, ensure_ascii=False, indent=2, default=str),
             encoding="utf-8",
         )

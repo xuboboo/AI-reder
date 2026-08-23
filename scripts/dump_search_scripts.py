@@ -11,7 +11,7 @@ async def main() -> None:
     async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": UA}) as c:
         r = await c.get("https://pc.qq.com/search.html?kw=QQ")
         text = r.text
-        with open("scripts/_tx_search_full.html", "w", encoding="utf-8") as f:
+        with open("tmp/captures/_tx_search_full.html", "w", encoding="utf-8") as f:
             f.write(text)
         print("saved", len(text))
         scripts = re.findall(r"<script[^>]*>([\s\S]*?)</script>", text)

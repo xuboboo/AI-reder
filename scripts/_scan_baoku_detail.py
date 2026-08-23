@@ -1,7 +1,7 @@
 """Search baoku detail page for the canonical version location (Chinese labels)."""
 import re
 
-text = open("scripts/_baoku_detail_100923.html", encoding="utf-8").read()
+text = open("tmp/captures/_baoku_detail_100923.html", encoding="utf-8").read()
 print("len:", len(text))
 
 # Chinese version labels

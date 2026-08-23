@@ -14,7 +14,7 @@ def main() -> None:
     with httpx.Client(timeout=20, follow_redirects=True, headers={"User-Agent": UA, "Accept-Language": "zh-CN,zh;q=0.9"}) as client:
         # Try softlist.php 
         r = client.get("https://open.soft.360.cn/softlist.php")
-        Path("scripts/_360_softlist.html").write_text(r.text, encoding="utf-8")
+        Path("tmp/captures/_360_softlist.html").write_text(r.text, encoding="utf-8")
         soup = BeautifulSoup(r.text, "lxml")
         print("softlist title", soup.title.string[:80] if soup.title else "none")
         # find links

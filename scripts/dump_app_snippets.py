@@ -1,7 +1,7 @@
 from pathlib import Path
 
 js = Path("app/static/app.js").read_text(encoding="utf-8")
-out = Path("scripts/_app_snippets.txt")
+out = Path("tmp/captures/_app_snippets.txt")
 chunks = []
 for m in [
     "function renderChannels",
