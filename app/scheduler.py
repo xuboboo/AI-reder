@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app.config import get_settings
 from app.db import init_db
-from app.services.collector_runner import recheck_hot_tencent, run_collector
+from app.services.collector_runner import recheck_hot_source, run_collector
 from app.services.heartbeat import heartbeat_context
 
 logger = logging.getLogger(__name__)
@@ -105,14 +105,18 @@ async def scheduler_loop() -> None:
     async with heartbeat_context("collector-scheduler", lane="catalog"):
         while True:
             now = loop.time()
-            # Fast-lane: re-check the hot list between full rounds so popular
-            # software build-level updates surface within ~1h, not ~4h.
-            if enabled["tencent"] and now >= next_hot_recheck:
-                try:
-                    stats = await recheck_hot_tencent(settings)
-                    logger.info("hot recheck %s", stats)
-                except Exception:
-                    logger.exception("hot recheck failed")
+            # Fast-lane: re-check hot lists between full rounds so popular
+            # software build-level updates surface within ~1h, not ~4h. Both
+            # sources share one cadence but keep independent candidate sets.
+            if (enabled["tencent"] or enabled["qihoo360"]) and now >= next_hot_recheck:
+                for hot_source in ("tencent", "qihoo360"):
+                    if not enabled.get(hot_source):
+                        continue
+                    try:
+                        stats = await recheck_hot_source(hot_source, settings)
+                        logger.info("hot recheck %s %s", hot_source, stats)
+                    except Exception:
+                        logger.exception("hot recheck failed %s", hot_source)
                 next_hot_recheck = loop.time() + hot_recheck_seconds
             due = [source for source in intervals if enabled[source] and now >= next_run[source]]
             if due:

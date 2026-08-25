@@ -204,31 +204,67 @@ async def _get_or_create_source_state(session: AsyncSession, source: str) -> Sou
     return await ensure_source_state(session, source, settings)
 
 
-async def recheck_hot_tencent(settings: Settings | None = None) -> dict[str, int]:
-    """Fast-lane detail re-check for the tencent hot list.
+async def recheck_hot_source(source: str, settings: Settings | None = None) -> dict[str, int]:
+    """Fast-lane detail re-check between full rounds.
 
-    Runs between full rounds: fetch each hot-list sid detail page and push it
-    through the normal upsert pipeline, so build-level updates on popular
-    software surface within the recheck interval instead of waiting for the
-    next ~4h round. All event guards (precision/date/prose/oscillation/
-    chain-collapse/entity-dedup) apply unchanged.
+    Fetch each candidate softwares detail page and push it through the normal
+    upsert pipeline so build-level updates surface within the recheck
+    interval instead of waiting for the next ~4h round. Candidate selection:
+    tencent uses the luban recommendation hot list; qihoo360 uses the
+    frequently-updated + oldest-verified ranking. All event guards apply.
     """
     settings = settings or get_settings()
     stats: dict[str, int] = {"checked": 0, "changed": 0, "failed": 0, "skipped": 0}
-    if not settings.tencent_enabled:
-        stats["skipped"] = -1
+    if source == "tencent":
+        if not settings.tencent_enabled:
+            stats["skipped"] = -1
+            return stats
+        sids = sorted(_load_auto_hot_sids())[: max(10, settings.tencent_hot_auto_top)]
+        if not sids:
+            stats["skipped"] = -2
+            return stats
+    elif source == "qihoo360":
+        if not settings.qihoo360_enabled:
+            stats["skipped"] = -1
+            return stats
+        sids = []  # resolves inside the session below
+    else:
+        stats["skipped"] = -3
         return stats
-    sids = sorted(_load_auto_hot_sids())[: max(10, settings.tencent_hot_auto_top)]
-    if not sids:
-        stats["skipped"] = -2
-        return stats
-    collector = COLLECTOR_TYPES["tencent"](settings=settings)
+    collector = COLLECTOR_TYPES[source](settings=settings)
     try:
         async with SessionLocal() as session:
-            for sid in sids:
+            target_ids = list(sids)
+            if source == "qihoo360":
+                update_counts = (
+                    select(DiscoveryEvent.listing_id, func.count().label("cnt"))
+                    .where(DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED)
+                    .group_by(DiscoveryEvent.listing_id)
+                    .subquery()
+                )
+                rows = (await session.execute(
+                    select(StoreListing.store_item_id)
+                    .where(
+                        StoreListing.source == "qihoo360",
+                        StoreListing.is_active.is_(True),
+                        StoreListing.detail_url.is_not(None),
+                        StoreListing.detail_url != "",
+                    )
+                    .outerjoin(update_counts, update_counts.c.listing_id == StoreListing.id)
+                    .order_by(
+                        func.coalesce(update_counts.c.cnt, 0).desc(),
+                        StoreListing.detail_verified_at.asc().nullsfirst(),
+                    )
+                    .limit(max(10, settings.tencent_hot_auto_top)),
+                )).scalars().all()
+                target_ids = list(rows)
+            if not target_ids:
+                stats["skipped"] = -2
+                return stats
+            for sid in target_ids:
                 listing = await session.scalar(
                     select(StoreListing).where(
-                        StoreListing.source == "tencent",
+                        StoreListing.source == source,
                         StoreListing.store_item_id == sid,
                         StoreListing.is_active.is_(True),
                     )
