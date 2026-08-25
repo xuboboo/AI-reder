@@ -172,3 +172,12 @@ async def test_stall_budget_abandons_before_consecutive_limit(monkeypatch) -> No
     assert report["completed"] is False
     assert report["interrupted_reason"] == "stall_budget_exhausted"
     assert report["interrupted_at_offset"] == 100
+
+
+async def test_collect_iter_matches_batch_collect() -> None:
+    """The streaming generator must yield exactly what collect() returns."""
+    collector = _WalkCollector(pages={0: _sids(1, 100), 100: _sids(101, 100)}, total=200)
+    batch = await collector.collect()
+    streamed = [item async for item in collector.collect_iter()]
+    assert {i.store_item_id for i in batch} == {i.store_item_id for i in streamed}
+    assert collector.walk_report["completed"] is True

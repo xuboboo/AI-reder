@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -325,10 +326,42 @@ async def run_collector(source: str) -> CrawlRun:
                 select(SourceExclusion.store_item_id).where(SourceExclusion.source == source)
             )
             excluded_ids = {row[0] for row in exclusion_rows}
-        async with collector_type(traffic_policy=traffic_policy, known_ids=known_ids, poll_ids=poll_ids) as collector:
-            items = await collector.collect()
-        if not items:
-            raise CollectorError("business collector parsed no software records")
+        # Streaming ingestion: pump items through a bounded queue so upserts
+        # (and feed events) land continuously during the crawl instead of in
+        # one end-of-round burst.
+        queue: asyncio.Queue = asyncio.Queue(maxsize=384)
+        ctx: dict[str, Any] = {"collector": None, "items": 0, "error": None}
+
+        async def _produce() -> None:
+            try:
+                async with collector_type(traffic_policy=traffic_policy, known_ids=known_ids, poll_ids=poll_ids) as collector:
+                    ctx["collector"] = collector
+                    count = 0
+                    stream = getattr(collector, "collect_iter", None)
+                    if stream is not None:
+                        # Streaming collectors yield items as pages/enrichments
+                        # complete, so upserts land continuously.
+                        async for item in collector.collect_iter():
+                            await queue.put(item)
+                            count += 1
+                            ctx["items"] = count
+                    else:
+                        items = await collector.collect()
+                        if not items:
+                            raise CollectorError("business collector parsed no software records")
+                        for item in items:
+                            await queue.put(item)
+                            count += 1
+                            ctx["items"] = count
+                    if count == 0:
+                        raise CollectorError("business collector parsed no software records")
+            except Exception as exc:  # surfaced by the consumer below
+                ctx["error"] = exc
+            finally:
+                await queue.put(None)
+
+        producer_task = asyncio.create_task(_produce())
+        total_seen = 0
         # Triggered-confirmation client: one-off detail fetches when a coarse
         # list version changes. Direct connection only (trust_env=False) and
         # serialized so bursts stay polite.
@@ -350,10 +383,14 @@ async def run_collector(source: str) -> CrawlRun:
                 assert run is not None
                 state = await _get_or_create_source_state(session, source)
                 baseline_ready = state.baseline_completed_at is not None
-                run.fetched_count = len(items)
                 notification_count = 0
                 skipped_excluded = 0
-                for item in items:
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        break
+                    total_seen += 1
+                    run.fetched_count = total_seen
                     if item.store_item_id in excluded_ids:
                         skipped_excluded += 1
                         continue
@@ -363,7 +400,7 @@ async def run_collector(source: str) -> CrawlRun:
                     try:
                         outcome = await _upsert_item(
                             session, item, notify=baseline_ready,
-                            confirm_client=confirm_client, collector=collector,
+                            confirm_client=confirm_client, collector=ctx.get("collector"),
                         )
                         await session.commit()
                         notification_count += outcome.notification_count
@@ -375,6 +412,14 @@ async def run_collector(source: str) -> CrawlRun:
                         logger.exception("failed to process %s:%s", item.source, item.store_item_id)
                         await session.rollback()
                         run.error_count += 1
+            # Preserve legacy semantics: an empty crawl or a producer failure
+            # must surface as a failed run even though some rows may have
+            # already been streamed into the catalog.
+            produced_error = ctx.get("error")
+            if produced_error is not None:
+                raise produced_error
+            if total_seen == 0:
+                raise CollectorError("business collector parsed no software records")
         finally:
             if confirm_client is not None:
                 await confirm_client.aclose()
@@ -391,7 +436,7 @@ async def run_collector(source: str) -> CrawlRun:
             # collected items still land — hence PARTIAL rather than FAILED —
             # but status, message and metadata say so, and a partial first crawl
             # does not close the notification baseline.
-            walk_report = getattr(collector, "walk_report", None)
+            walk_report = getattr(ctx.get("collector"), "walk_report", None)
             walk_incomplete = bool(walk_report and not walk_report.get("completed", True))
             successful = run.error_count == 0
             if run.error_count:
@@ -410,7 +455,7 @@ async def run_collector(source: str) -> CrawlRun:
                     probe_type=SourceProbeType.COLLECTION,
                     http_status=200,
                     latency_ms=(completed_at - started).total_seconds() * 1000,
-                    parsed_records=len(items),
+                    parsed_records=total_seen,
                     parser_available=True,
                     settings=settings,
                     metadata={"crawl_run_id": run.id, "item_errors": run.error_count},
@@ -423,14 +468,14 @@ async def run_collector(source: str) -> CrawlRun:
                     probe_type=SourceProbeType.COLLECTION,
                     latency_ms=(completed_at - started).total_seconds() * 1000,
                     settings=settings,
-                    metadata={"crawl_run_id": run.id, "fetched_count": len(items)},
+                    metadata={"crawl_run_id": run.id, "fetched_count": total_seen},
                 )
 
             baseline_created = False
             # Only a complete walk may close the baseline: notifications stay
             # off until every catalog entry has been seen once, so a truncated
             # first crawl cannot suppress first-seen events for the missed tail.
-            if successful and not walk_incomplete and state.baseline_completed_at is None and len(items) > 0:
+            if successful and not walk_incomplete and state.baseline_completed_at is None and total_seen > 0:
                 state.baseline_completed_at = completed_at
                 baseline_created = True
 

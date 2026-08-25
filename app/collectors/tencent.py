@@ -217,6 +217,16 @@ class TencentCollector(BaseCollector):
         return added
 
     async def collect(self) -> list[CollectedItem]:
+        """Backward-compatible batch entry: drain collect_iter()."""
+        return [item async for item in self.collect_iter()]
+
+    async def collect_iter(self):
+        """Async generator: yields CollectedItems as soon as they are ready.
+
+        List-page rows stream out page-by-page during the walk (with list
+        evidence attached); detail-enriched replacements (new ids + poll
+        budget) stream out as their fetches complete.
+        """
         # Primary channel: luban.m.qq.com getSoftList API. This is what the
         # site's "load more" uses; it covers the full catalog (36k+) with
         # name/version/size/desc in one request per 100 items, far beyond the
@@ -410,7 +420,11 @@ class TencentCollector(BaseCollector):
                     item = apply_list_fallback(item)
                 return item
 
-        enriched = await asyncio.gather(*(enrich(item) for item in candidates.values()))
+        # Stream enrichment completions instead of waiting for the whole batch:
+        # the runner upserts each item immediately, so feed events land
+        # continuously during this phase.
+        tasks = [asyncio.create_task(enrich(item)) for item in candidates.values()]
+        enriched_stream = asyncio.as_completed(tasks)
         # Auto hot-list: the luban default ordering (sort=0) is Tencent's own
         # recommendation order (WeChat, Tencent Video, QQ Music, ...). Persist
         # the top slice so the detail-poll priority can favor it without any
@@ -425,7 +439,10 @@ class TencentCollector(BaseCollector):
             logger.warning("tencent hot-list persistence failed", exc_info=True)
         # Sitemap-only candidates carry no list-page evidence; drop any whose
         # detail page did not yield a usable name.
-        return [item for item in enriched if item.name]
+        for fut in enriched_stream:
+            item = await fut
+            if item.name:
+                yield item
 
     @staticmethod
     def _extract_name(anchor: Tag, container: Tag) -> str | None:
