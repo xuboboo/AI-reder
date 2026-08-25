@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from packaging.version import InvalidVersion, Version
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.collectors import COLLECTOR_TYPES
@@ -25,6 +25,7 @@ from app.models import (
     DiscoveryEvent,
     EventType,
     EvidenceSnapshot,
+    NotificationOutbox,
     SourceExclusion,
     SourceState,
     SourceProbeType,
@@ -234,6 +235,8 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
     collector = COLLECTOR_TYPES[source](settings=settings)
     try:
         async with SessionLocal() as session:
+            state = await _get_or_create_source_state(session, source)
+            baseline_ready = state.baseline_completed_at is not None
             target_ids = list(sids)
             if source == "qihoo360":
                 update_counts = (
@@ -313,7 +316,7 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
                     continue
                 try:
                     outcome = await _upsert_item(
-                        session, item, notify=True,
+                        session, item, notify=baseline_ready,
                         confirm_client=None, collector=collector,
                     )
                     await session.commit()
@@ -326,7 +329,7 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
                     stats["failed"] += 1
     finally:
         await collector.client.aclose()
-    logger.info("tencent hot recheck done %s", stats)
+    logger.info("hot recheck done source=%s %s", source, stats)
     return stats
 
 
@@ -896,6 +899,14 @@ async def _collapse_superseded_chain(
         if target is None:
             break
         merged_old = target.old_version or merged_old
+        # Detach deliverable references first: notified events keep an outbox
+        # row keyed on event_id, and FK-enforcing backends (PostgreSQL) would
+        # otherwise reject the deletion outright.
+        await session.execute(
+            update(NotificationOutbox)
+            .where(NotificationOutbox.event_id == target.id)
+            .values(event_id=None),
+        )
         await session.delete(target)
         await session.flush()
     return merged_old

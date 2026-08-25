@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.models import Base, DiscoveryEvent, EventType, StoreListing
+from app.models import Base, DiscoveryEvent, EventType, NotificationOutbox, StoreListing
 from app.services.collector_runner import _collapse_superseded_chain
 
 
@@ -92,3 +92,26 @@ async def test_realistic_flow_leaves_single_consolidated_event(session) -> None:
     assert [(e.old_version, e.new_version) for e in events] == [
         ("22.41", "22.52.0.0"),
     ]
+
+
+async def test_collapse_detaches_notified_outbox_rows(session) -> None:
+    """Collapsing an announced event must not break on deliverable refs."""
+    listing = await _listing(session)
+    coarse = await _event(session, listing, "22.41", "22.51")
+    outbox = NotificationOutbox(
+        event_id=coarse.id,
+        workspace_id=list(getattr(coarse, "id", None)) and None,
+        channel_key="feishu:test",
+        channel="feishu",
+        payload_json={"title": "sent"},
+    )
+    session.add(outbox)
+    await session.flush()
+
+    merged = await _collapse_superseded_chain(session, listing, "22.51.0.0")
+    assert merged == "22.41"
+    # the deliverable reference was detached, not left dangling
+    remaining = (await session.execute(select(NotificationOutbox))).scalars().all()
+    assert len(remaining) == 1
+    assert remaining[0].event_id is None
+    assert (await session.execute(select(DiscoveryEvent))).scalars().all() == []
