@@ -74,6 +74,7 @@ async def recover_source_leases() -> int:
     full lease window. Compare timestamps in Python (ensure_utc) because SQLite
     may hand back naive datetimes.
     """
+    settings = get_settings()
     now = utcnow()
     # Runs older than the lease length plus grace are definitively orphaned.
     # The lease covers a full crawl (list + detail poll + upsert can take

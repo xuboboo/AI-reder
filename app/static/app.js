@@ -350,26 +350,42 @@ function renderTrend(data) {
   const el = $('#trend-chart');
   if (!data || !data.length) { el.innerHTML = '<div class="empty-state">暂无趋势数据</div>'; return; }
   const w = Math.max(320, el.clientWidth);
-  const h = 258, pad = {l:42, r:14, t:16, b:30};
-  const rawMax = Math.max(1, ...data.flatMap(d => [d.new, d.updates]));
-  // Round the axis ceiling up to a friendly step so grid labels stay clean.
-  const step = Math.max(1, Math.pow(10, Math.floor(Math.log10(rawMax))) * (rawMax / Math.pow(10, Math.floor(Math.log10(rawMax))) > 5 ? 2 : 1));
-  const top = Math.ceil(rawMax / step) * step;
+  const h = 258, pad = {l:46, r:46, t:16, b:30};
+  // Each series gets its own friendly axis ceiling so one day's outlier no
+  // longer flattens the other series against the bottom edge.
+  const niceTop = vals => {
+    const rawMax = Math.max(1, ...vals);
+    const mag = Math.pow(10, Math.floor(Math.log10(rawMax)));
+    const step = Math.max(1, mag * (rawMax / mag > 5 ? 2 : 1));
+    return Math.ceil(rawMax / step) * step;
+  };
+  const topNew = niceTop(data.map(d => d.new));
+  const topUpd = niceTop(data.map(d => d.updates));
   const x = i => pad.l + i * ((w - pad.l - pad.r) / Math.max(data.length - 1, 1));
-  const y = v => pad.t + (h - pad.t - pad.b) * (1 - v / top);
-  const points = key => data.map((d, i) => `${x(i)},${y(d[key])}`).join(' ');
+  const yScale = top => v => pad.t + (h - pad.t - pad.b) * (1 - v / top);
+  const yNew = yScale(topNew), yUpd = yScale(topUpd);
+  const py = (key, d) => key === 'new' ? yNew(d.new) : yUpd(d.updates);
+  const points = key => data.map((d, i) => `${x(i)},${py(key, d)}`).join(' ');
+  // Shared horizontal grid; left labels read the 新软件 scale, right the 版本更新 scale.
   const grid = [0, .25, .5, .75, 1].map(v => {
-    const yy = y(top * v);
-    return `<line class="chart-grid-line" x1="${pad.l}" x2="${w - pad.r}" y1="${yy}" y2="${yy}"/><text class="chart-axis-label" x="${pad.l - 7}" y="${yy + 3}" text-anchor="end">${compactNumber(Math.round(top * v))}</text>`;
+    const yy = pad.t + (h - pad.t - pad.b) * (1 - v);
+    return `<line class="chart-grid-line" x1="${pad.l}" x2="${w - pad.r}" y1="${yy}" y2="${yy}"/>
+      <text class="chart-axis-label chart-axis-new" x="${pad.l - 7}" y="${yy + 3}" text-anchor="end">${compactNumber(Math.round(topNew * v))}</text>
+      <text class="chart-axis-label chart-axis-update" x="${w - pad.r + 7}" y="${yy + 3}" text-anchor="start">${compactNumber(Math.round(topUpd * v))}</text>`;
   }).join('');
   const labels = data.map((d, i) => i % 2 === 0 || i === data.length - 1
     ? `<text class="chart-axis-label" x="${x(i)}" y="${h - 8}" text-anchor="middle">${(d.date || '').slice(5).replace('-', '/')}</text>` : '').join('');
   const area = `${pad.l},${h - pad.b} ${points('new')} ${w - pad.r},${h - pad.b}`;
   const dots = data.map((d, i) => `
     <g class="chart-dot-group" data-i="${i}">
-      <circle class="chart-dot chart-dot-new" cx="${x(i)}" cy="${y(d.new)}" r="3.4"/>
-      <circle class="chart-dot chart-dot-update" cx="${x(i)}" cy="${y(d.updates)}" r="3.4"/>
+      <circle class="chart-dot chart-dot-new" cx="${x(i)}" cy="${yNew(d.new)}" r="3.4"/>
+      <circle class="chart-dot chart-dot-update" cx="${x(i)}" cy="${yUpd(d.updates)}" r="3.4"/>
     </g>`).join('');
+  // 在每个非零点标注精确数值，省去对轴读数；新软件标在点上方、版本更新在点下方，避免互相遮挡。
+  const valueLabels = data.map((d, i) => [
+    d.new > 0 ? `<text class="chart-value chart-value-new" x="${x(i)}" y="${Math.max(pad.t + 5, yNew(d.new) - 7)}" text-anchor="middle">${compactNumber(d.new)}</text>` : '',
+    d.updates > 0 ? `<text class="chart-value chart-value-update" x="${x(i)}" y="${Math.min(h - pad.b - 5, yUpd(d.updates) + 13)}" text-anchor="middle">${compactNumber(d.updates)}</text>` : ''
+  ].join('')).join('');
   el.innerHTML = `
     <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="14天动态趋势" style="position:relative">
       <defs><linearGradient id="area-new" x1="0" y1="0" x2="0" y2="1">
@@ -379,7 +395,7 @@ function renderTrend(data) {
       <polygon class="chart-area-new" points="${area}"/>
       <polyline class="chart-line-new" points="${points('new')}"/>
       <polyline class="chart-line-update" points="${points('updates')}"/>
-      ${dots}
+      ${dots}${valueLabels}
     </svg>
     <div class="chart-tooltip" id="trend-tooltip" hidden></div>`;
   const tooltip = $('#trend-tooltip', el);
@@ -393,7 +409,7 @@ function renderTrend(data) {
     tooltip.hidden = false;
     const tx = Math.max(pad.l + 40, Math.min(w - 60, x(i)));
     tooltip.style.left = `${tx}px`;
-    tooltip.style.top = `${Math.max(8, y(Math.max(d.new, d.updates)) - 14)}px`;
+    tooltip.style.top = `${Math.max(8, Math.min(yNew(d.new), yUpd(d.updates)) - 14)}px`;
     // Highlight the hovered day's dots.
     $$('.chart-dot-group', el).forEach(g => g.classList.toggle('active', Number(g.dataset.i) === i));
   });
@@ -412,12 +428,18 @@ function renderDonut(rows) {
 
 function renderRecentEvents(events) {
   $('#recent-events').innerHTML = events.length ? events.map(event => {
+    const isMonitor = event.kind === 'monitor';
+    const item = isMonitor ? event.item : event.listing;
     const cls = EVENT_CLASS[event.event_type] || 'meta';
     const icon = event.event_type === 'store_first_seen' ? '+' : event.event_type === 'store_version_changed' ? '↗' : '≡';
-    const detail = event.event_type === 'store_version_changed' ? `${event.old_version || '—'} → ${event.new_version || '未知'}` : `${SOURCE_NAMES[event.listing.source] || event.listing.source} · ${event.listing.version_claimed || '版本未知'}`;
-    return `<div class="activity-item" data-event-id="${event.id}"><span class="event-icon ${cls}">${icon}</span><div class="activity-copy"><strong>${escapeHtml(event.listing.name)}</strong><p>${escapeHtml(EVENT_NAMES[event.event_type])} · ${escapeHtml(detail)}</p></div><span class="activity-time">${escapeHtml(relativeTime(event.created_at))}</span></div>`;
+    const detail = event.event_type === 'store_version_changed' ? `${event.old_version || '—'} → ${event.new_version || '未知'}` : isMonitor ? '监控库更新' : `${SOURCE_NAMES[item.source] || item.source} · ${item.version_claimed || '版本未知'}`;
+    return `<div class="activity-item" data-event-id="${event.id}"><span class="event-icon ${cls}">${icon}</span><div class="activity-copy"><strong>${escapeHtml(item.name)}</strong><p>${escapeHtml(EVENT_NAMES[event.event_type])} · ${escapeHtml(detail)}</p></div><span class="activity-time">${escapeHtml(relativeTime(event.created_at))}</span></div>`;
   }).join('') : '<div class="empty-state">暂无动态。首次成功采集只建立基线，第二次开始才会产生事件。</div>';
-  $$('.activity-item', $('#recent-events')).forEach((el,index) => el.addEventListener('click', () => openDetail(events[index].listing, events[index])));
+  $$('.activity-item', $('#recent-events')).forEach((el,index) => {
+    const event = events[index];
+    // Monitor-library events have no listing; only store events open the evidence drawer.
+    if (event && event.kind !== 'monitor') el.addEventListener('click', () => openDetail(event.listing, event));
+  });
 }
 
 function renderOverviewSources(sources, config) {
@@ -813,11 +835,19 @@ function renderMonitoring(){
 }
 function renderRuntimeChart(points){
   const el=$('#runtime-task-chart'); if(!points.length){el.innerHTML='<div class="empty-state">当前窗口没有任务数据</div>';return;}
-  const width=900,height=260,pad=34; const max=Math.max(1,...points.flatMap(p=>[p.tasks_created,p.tasks_succeeded,p.tasks_failed]));
-  const x=i=>pad+(i/(Math.max(1,points.length-1)))*(width-pad*2); const y=v=>height-pad-(Number(v||0)/max)*(height-pad*2);
-  const line=key=>points.map((p,i)=>`${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join(' ');
-  const labels=points.filter((_,i)=>i===0||i===points.length-1||i===Math.floor(points.length/2)).map((p)=>{const d=parseInstant(p.timestamp);return `<text x="${x(points.indexOf(p))}" y="${height-8}" text-anchor="middle">${d?new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(d):'—'}</text>`;}).join('');
-  el.innerHTML=`<svg class="runtime-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="任务吞吐图"><g class="grid"><line x1="${pad}" y1="${pad}" x2="${width-pad}" y2="${pad}"/><line x1="${pad}" y1="${height/2}" x2="${width-pad}" y2="${height/2}"/><line x1="${pad}" y1="${height-pad}" x2="${width-pad}" y2="${height-pad}"/></g><polyline class="created" points="${line('tasks_created')}"/><polyline class="success" points="${line('tasks_succeeded')}"/><polyline class="failed" points="${line('tasks_failed')}"/><g class="axis-labels"><text x="5" y="${pad+4}">${max}</text><text x="12" y="${height-pad+4}">0</text>${labels}</g></svg>`;
+  // 创建/成功共用左侧吞吐轴；失败数量极小，给独立右侧轴，避免被大计数压扁。
+  const w=Math.max(320,el.clientWidth), h=248, pad={l:44,r:46,t:16,b:26};
+  const niceTop=vals=>{const rawMax=Math.max(1,...vals);const mag=10**Math.floor(Math.log10(rawMax));const step=Math.max(1,mag*(rawMax/mag>5?2:1));return Math.ceil(rawMax/step)*step;};
+  const topMain=niceTop(points.flatMap(p=>[p.tasks_created,p.tasks_succeeded]));
+  const topFail=niceTop(points.map(p=>p.tasks_failed));
+  const x=i=>pad.l+(i/(Math.max(1,points.length-1)))*(w-pad.l-pad.r);
+  const yS=top=>v=>pad.t+(h-pad.t-pad.b)*(1-(Number(v||0)/top));
+  const yMain=yS(topMain), yFail=yS(topFail);
+  const y=(key,p)=>key==='tasks_failed'?yFail(p[key]||0):yMain(p[key]||0);
+  const line=key=>points.map((p,i)=>`${x(i).toFixed(1)},${y(key,p).toFixed(1)}`).join(' ');
+  const labels=points.filter((_,i)=>i===0||i===points.length-1||i===Math.floor(points.length/2)).map((p)=>{const d=parseInstant(p.timestamp);return `<text x="${x(points.indexOf(p)).toFixed(1)}" y="${h-8}" text-anchor="middle">${d?new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(d):'—'}</text>`;}).join('');
+  const grid=[0,.25,.5,.75,1].map(v=>{const yy=pad.t+(h-pad.t-pad.b)*(1-v);return `<line class="chart-grid-line" x1="${pad.l}" x2="${w-pad.r}" y1="${yy}" y2="${yy}"/><text class="chart-axis-label" x="${pad.l-7}" y="${yy+3}" text-anchor="end">${compactNumber(Math.round(topMain*v))}</text><text class="chart-axis-label chart-axis-failed" x="${w-pad.r+7}" y="${yy+3}" text-anchor="start">${compactNumber(Math.round(topFail*v))}</text>`;}).join('');
+  el.innerHTML=`<svg class="runtime-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="任务吞吐图">${grid}<polyline class="created" points="${line('tasks_created')}"/><polyline class="success" points="${line('tasks_succeeded')}"/><polyline class="failed" points="${line('tasks_failed')}"/>${labels}</svg>`;
 }
 function renderRuntimeAlerts(alerts){
   $('#runtime-alert-count').textContent=alerts.length; $('#runtime-alert-list').innerHTML=alerts.length?alerts.map(a=>`<div class="runtime-alert ${escapeHtml(a.severity)}"><span>${a.severity==='critical'?'!':'△'}</span><div><strong>${escapeHtml(a.title)}</strong><p>${escapeHtml(a.detail)}</p>${a.action?`<small>${escapeHtml(a.action)}</small>`:''}</div></div>`).join(''):'<div class="runtime-empty-ok"><span>✓</span><strong>当前没有活动告警</strong><small>所有关键组件均在阈值范围内。</small></div>';
