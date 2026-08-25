@@ -273,7 +273,7 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
                     stats["skipped"] += 1
                     continue
                 item = CollectedItem(
-                    source="tencent",
+                    source=source,
                     store_item_id=sid,
                     name=listing.name or "",
                     version_claimed=listing.version_claimed,
@@ -294,7 +294,7 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
                     # Parse into a throwaway probe: parse_detail_page rewrites
                     # every base field, so only the version may be lifted out.
                     probe = CollectedItem(
-                        source="tencent", store_item_id=sid,
+                        source=source, store_item_id=sid,
                         name=listing.name or "", version_claimed=listing.version_claimed,
                     )
                     parsed = collector.parse_detail_page(response.text, str(response.url), probe)
