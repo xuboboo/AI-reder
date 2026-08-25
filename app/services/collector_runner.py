@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import socket
 import uuid
 from dataclasses import dataclass
@@ -28,9 +29,14 @@ from app.models import (
     SourceProbeType,
     StoreListing,
 )
-from app.algorithms.versions import _truncation_equivalent, clean_version, version_is_newer
+from app.algorithms.versions import (
+    ComparableVersion,
+    _truncation_equivalent,
+    clean_version,
+    version_is_newer,
+)
 from app.services.entity_resolution import resolve_or_create_software
-from app.services.normalization import clean_text, normalize_name, stable_fingerprint
+from app.services.normalization import clean_text, has_cjk, normalize_name, stable_fingerprint, strip_display_brackets
 from app.services.notifications import enqueue_event_notifications
 from app.services.snapshots import store_snapshot
 from app.services.runtime_monitoring import ensure_utc
@@ -281,7 +287,7 @@ async def run_collector(source: str) -> CrawlRun:
             # maintainable) first, then frequently-updating software, then
             # coarse-version rows (upgradable by the detail page), then
             # oldest-verified.
-            hot_names = _load_hot_software()
+            hot_names = _hot_name_variants(_load_hot_software())
             auto_hot_sids = _load_auto_hot_sids()
             update_counts = (
                 select(DiscoveryEvent.listing_id, func.count().label("cnt"))
@@ -380,8 +386,20 @@ async def run_collector(source: str) -> CrawlRun:
                 logger.info("collector %s skipped %d excluded items", source, skipped_excluded)
 
             completed_at = utcnow()
+            # List-walk completeness: a truncated catalog walk (patient retries
+            # exhausted mid-walk) must not masquerade as full coverage. The
+            # collected items still land — hence PARTIAL rather than FAILED —
+            # but status, message and metadata say so, and a partial first crawl
+            # does not close the notification baseline.
+            walk_report = getattr(collector, "walk_report", None)
+            walk_incomplete = bool(walk_report and not walk_report.get("completed", True))
             successful = run.error_count == 0
-            run.status = CrawlStatus.SUCCEEDED if successful else CrawlStatus.FAILED
+            if run.error_count:
+                run.status = CrawlStatus.FAILED
+            elif walk_incomplete:
+                run.status = CrawlStatus.PARTIAL
+            else:
+                run.status = CrawlStatus.SUCCEEDED
             run.finished_at = completed_at
             state.last_run_id = run.id
             if successful:
@@ -409,23 +427,35 @@ async def run_collector(source: str) -> CrawlRun:
                 )
 
             baseline_created = False
-            if successful and state.baseline_completed_at is None and len(items) > 0:
+            # Only a complete walk may close the baseline: notifications stay
+            # off until every catalog entry has been seen once, so a truncated
+            # first crawl cannot suppress first-seen events for the missed tail.
+            if successful and not walk_incomplete and state.baseline_completed_at is None and len(items) > 0:
                 state.baseline_completed_at = completed_at
                 baseline_created = True
 
             metadata = dict(run.metadata_json or {})
+            if walk_report is not None:
+                metadata["list_walk"] = walk_report
             metadata["notification_count"] = notification_count
             metadata["excluded_count"] = skipped_excluded
             metadata["baseline_created"] = baseline_created
             metadata["health_status_at_end"] = state.health_status.value
             metadata["health_score"] = state.health_score
             run.metadata_json = metadata
-            if baseline_created:
+            if not successful:
+                run.message = "completed with item errors; source health degraded"
+            elif baseline_created:
                 run.message = "baseline created; notifications begin on the next successful crawl"
+            elif walk_incomplete and walk_report is not None:
+                gaps = walk_report.get("gaps") or []
+                run.message = (
+                    f"list walk truncated near offset {walk_report.get('interrupted_at_offset')}"
+                    f"/{walk_report.get('total')} ({len(gaps)} gap page(s), patient retries exhausted); "
+                    "collected items were processed but the tail was not compared this run"
+                )
             elif successful:
                 run.message = f"completed; queued {notification_count} notifications"
-            else:
-                run.message = "completed with item errors; source health degraded"
             if state.lease_owner == lease_owner:
                 state.lease_owner = None
                 state.lease_expires_at = None
@@ -555,6 +585,21 @@ def _load_auto_hot_sids() -> set[str]:
         return set()
 
 
+def _hot_name_variants(names: set[str]) -> set[str]:
+    """Manual hot names plus their decorated spellings (【 prefix).
+
+    Catalog rows written before the parse-side cleanup still carry a leading
+    【; matching both spellings keeps manual hot-list priority effective
+    while the old rows heal through the detail-poll rotation.
+    """
+    variants: set[str] = set()
+    for name in names:
+        stripped = strip_display_brackets(name) or name
+        variants.add(stripped)
+        variants.add(f"【{stripped}")
+    return variants
+
+
 def _version_segments(value: str | None) -> int:
     if not value:
         return 0
@@ -562,6 +607,139 @@ def _version_segments(value: str | None) -> int:
         return len(Version(value).release)
     except InvalidVersion:
         return value.count(".") + 1
+
+
+_DATEISH_RE = re.compile(r"\d{4}[-.]\d{1,2}(?:[-.]\d{1,2})?|\d{8}")
+
+
+def _is_dateish(value: str | None) -> bool:
+    """True for date-shaped spellings: 2012-02-14, 2012.01, 20150302."""
+    return bool(_DATEISH_RE.fullmatch((value or "").strip()))
+
+
+def _date_format_flip(old: str | None, new: str | None) -> bool:
+    """True when EITHER spelling is a date.
+
+    A slice of the catalog (legacy utilities, 电脑算命专家-style entries)
+    carries no semantic version at all — the store shows its update DATE in
+    the version slot, and list vs detail pages render it in different forms
+    (2012-02-14 vs 2012.01). Slot switches between a real number and a date
+    (2.0 -> 2014.11, 1987-08-01 -> 1.0) belong to the same family: together
+    the flips were 48% of all version-change events ever emitted. Date-
+    stamped entries are downgraded to metadata changes; their real
+    freshness lives in store_date anyway.
+    """
+    return _is_dateish(old) or _is_dateish(new)
+
+
+def _prose_version_flip(old: str | None, new: str | None) -> bool:
+    """True when either spelling carries CJK prose.
+
+    Legacy rows captured marketing copy in the version slot ("15继承了这一
+    传统", "2026年最新官方正式"). Swapping prose for a real number — or the
+    reverse — is catalog hygiene, never an update announcement.
+    """
+    return has_cjk(old) or has_cjk(new)
+
+
+async def _recent_same_entity_announcement(
+    session: AsyncSession,
+    listing: StoreListing,
+    new_version: str | None,
+    *,
+    hours: int = 24,
+) -> bool:
+    """True when a sibling catalog row of the SAME software already announced
+    this exact release within the window.
+
+    Stores list one product under several sids (promo + category slots), so a
+    single real update can otherwise hit the feed once per duplicate row.
+    Requires the same software entity and the identical new version — variant
+    products that merely share a normalized name keep their own events.
+    """
+    if listing.software_id is None or not new_version:
+        return False
+    cutoff = utcnow() - timedelta(hours=hours)
+    existing_id = await session.scalar(
+        select(DiscoveryEvent.id)
+        .join(StoreListing, StoreListing.id == DiscoveryEvent.listing_id)
+        .where(
+            DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
+            StoreListing.software_id == listing.software_id,
+            StoreListing.id != listing.id,
+            DiscoveryEvent.created_at >= cutoff,
+            DiscoveryEvent.new_version == new_version,
+        )
+        .limit(1)
+    )
+    return existing_id is not None
+
+
+def _same_release(a: str | None, b: str | None) -> bool:
+    """Comparator equality: 22.51 and 22.51.0.0 are the same release."""
+    try:
+        return ComparableVersion(clean_version(a) or "") == ComparableVersion(clean_version(b) or "")
+    except Exception:
+        return (a or "").strip() == (b or "").strip()
+
+
+async def _collapse_superseded_chain(
+    session: AsyncSession,
+    listing: StoreListing,
+    old_version: str | None,
+    *,
+    days: int = 14,
+) -> str:
+    """Retract intermediate coarse announcements completed by this event.
+
+    Two-phase announcements (list-page coarse 22.41 -> 22.51, then detail
+    confirmation 22.51.0.0 -> 22.52.0.0) used to leave BOTH events in the
+    feed, the first one looking stale forever. When the new event's old side
+    is the same release a recent event announced as new, that recent event
+    is an intermediate state: delete it and adopt its starting point, so the
+    feed shows one consolidated 22.41 -> 22.52.0.0 transition.
+    """
+    merged_old = old_version
+    cutoff = utcnow() - timedelta(days=days)
+    for _ in range(5):  # bounded: chains longer than 5 hops are pathological
+        prev_events = (
+            (
+                await session.execute(
+                    select(DiscoveryEvent)
+                    .where(
+                        DiscoveryEvent.listing_id == listing.id,
+                        DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
+                        DiscoveryEvent.created_at >= cutoff,
+                        DiscoveryEvent.new_version.is_not(None),
+                    )
+                    .order_by(DiscoveryEvent.created_at.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        target = next(
+            (ev for ev in prev_events if _same_release(ev.new_version, merged_old)),
+            None,
+        )
+        if target is None:
+            break
+        merged_old = target.old_version or merged_old
+        await session.delete(target)
+        await session.flush()
+    return merged_old
+
+
+def _precision_reduced(old: str | None, new: str | None) -> bool:
+    """True when the new spelling carries fewer dotted segments than the old.
+
+    Toy catalog entries (mini-games, year-styled templates) flap between
+    display forms like 1.0 -> 2 or 1.0 -> 2003; announcing that as a version
+    update erodes trust. Real updates in this catalog never lose precision
+    (7.0.0.764 -> 7.0.6.771), so precision loss downgrades the event to a
+    metadata change instead.
+    """
+    return _version_segments(new) < _version_segments(old)
 
 
 def _upgrade_ok(candidate: str | None, current: str | None) -> bool:
@@ -625,6 +803,15 @@ async def _upsert_item(
 ) -> UpsertOutcome:
     now = utcnow()
     payload = _item_payload(item)
+    # Display-bracket hygiene: adopt the clean list-API spelling before
+    # fingerprinting so the stored fingerprint reflects it and stays stable
+    # once a decorated row has healed.
+    sanitized_name = strip_display_brackets(payload["name"])
+    if sanitized_name:
+        payload["name"] = sanitized_name
+        payload["normalized_name"] = normalize_name(sanitized_name)
+    if payload["version_claimed"]:
+        payload["version_claimed"] = payload["version_claimed"].strip()
     fingerprint = stable_fingerprint(payload)
     listing = await session.scalar(
         select(StoreListing).where(
@@ -740,6 +927,17 @@ async def _upsert_item(
         # version); never clobber an existing value with missing data.
         if new_value is None and getattr(listing, field) is not None:
             continue
+        if field == "name":
+            stored_name = getattr(listing, field)
+            if (
+                stored_name
+                and strip_display_brackets(stored_name) == strip_display_brackets(new_value)
+            ):
+                # Decoration-only difference (leading 【 from detail titles):
+                # heal the stored spelling silently — no change, no event.
+                if stored_name != new_value:
+                    listing.name = new_value
+                continue
         # Version precision guard: the store list page may report a shorthand
         # form (12.4) of a full build we already have (12.4.12.4000, e.g. from
         # detail-page backfill). Never shrink precision — only allow upgrades.
@@ -793,6 +991,15 @@ async def _upsert_item(
         and "version_claimed" in changed_fields
         and old_version != listing.version_claimed
         and version_is_newer(listing.version_claimed, old_version)
+        # Precision guard: 1.0 -> 2 on a toy entry is the store flapping
+        # between display forms, not an update worth announcing.
+        and not _precision_reduced(old_version, listing.version_claimed)
+        # Date-shaped "versions" (2012-02-14 vs 2012.01) are display formats
+        # of the update date, not releases.
+        and not _date_format_flip(old_version, listing.version_claimed)
+        # Prose in either slot is legacy parser damage healing over, not a
+        # release.
+        and not _prose_version_flip(old_version, listing.version_claimed)
         and not await _is_known_oscillation(
             session, listing.id, old_version, listing.version_claimed
         )
@@ -800,6 +1007,15 @@ async def _upsert_item(
     if not notify:
         await session.flush()
         return UpsertOutcome("changed")
+    # Cross-listing dedup: WorkBuddy-style multi-sid rows would otherwise
+    # announce the same release once per catalog copy.
+    if await _recent_same_entity_announcement(session, listing, listing.version_claimed):
+        await session.flush()
+        return UpsertOutcome("changed")
+    # Chain consolidation: retract the intermediate coarse announcement that
+    # this confirmed build completes (22.41 -> 22.51 followed by
+    # 22.51.0.0 -> 22.52.0.0 becomes one 22.41 -> 22.52.0.0 event).
+    old_version = await _collapse_superseded_chain(session, listing, old_version)
     event = DiscoveryEvent(
         listing_id=listing.id,
         event_type=EventType.STORE_VERSION_CHANGED if version_changed else EventType.STORE_METADATA_CHANGED,

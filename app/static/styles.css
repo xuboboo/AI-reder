@@ -202,6 +202,21 @@ button.mobile-menu { display: grid; }
 .chart-dot-group.active .chart-dot { r: 5px; stroke-width: 2.5; }
 .chart-grid-line { stroke: var(--line); stroke-width: 1; }
 .chart-axis-label { fill: var(--muted-2); font-size: 9px; }
+.chart-axis-new { fill: var(--primary); }
+.chart-axis-update { fill: var(--cyan); }
+.chart-axis-failed { fill: var(--red); }
+/* 趋势图每个非零点的数值标注 */
+.chart-value { font-size: 10px; font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 2.5px; }
+.chart-value-new { fill: var(--primary); }
+.chart-value-update { fill: var(--cyan); }
+.legend-axis { color: var(--muted-2); font-weight: 400; }
+/* 运行时任务吞吐图：三条序列分色，失败用红色并走右侧独立轴 */
+.runtime-svg .created, .chart-line-created { stroke: var(--primary); stroke-width: 2.2; fill: none; }
+.runtime-svg .success, .chart-line-success { stroke: var(--green); stroke-width: 2.2; fill: none; }
+.runtime-svg .failed, .chart-line-failed { stroke: var(--red); stroke-width: 2.2; fill: none; }
+.legend-created { background: var(--primary); }
+.legend-success { background: var(--green); }
+.legend-failed { background: var(--red); }
 .chart-area-new { fill: url(#area-new); stroke: none; }
 .chart-line-new { stroke: var(--primary); stroke-width: 2.2; fill: none; }
 .chart-line-update { stroke: var(--cyan); stroke-width: 2.2; fill: none; }
@@ -274,7 +289,7 @@ tbody tr:hover td { background: color-mix(in srgb, var(--surface-2) 75%, transpa
 .badge.update { background: var(--primary-soft); color: var(--primary); }
 .badge.meta { background: var(--orange-soft); color: var(--orange); }
 .badge.sent, .badge.active, .badge.succeeded { background: var(--green-soft); color: var(--green); }
-.badge.pending, .badge.retry, .badge.sending, .badge.running, .badge.skipped { background: var(--orange-soft); color: var(--orange); }
+.badge.pending, .badge.retry, .badge.sending, .badge.running, .badge.skipped, .badge.partial { background: var(--orange-soft); color: var(--orange); }
 .badge.dead, .badge.failed, .badge.inactive { background: var(--red-soft); color: var(--red); }
 .badge.source { background: var(--surface-3); color: var(--muted); }
 .version-change { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; white-space: nowrap; }

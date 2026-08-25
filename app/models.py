@@ -20,6 +20,11 @@ class Base(DeclarativeBase):
 class CrawlStatus(str, enum.Enum):
     RUNNING = "running"
     SUCCEEDED = "succeeded"
+    # The crawl produced data but its catalog walk ended before the source
+    # reported the end (patient retries exhausted). Distinct from FAILED so a
+    # flaky deep page never discards collected items, and from SUCCEEDED so a
+    # truncated walk can never masquerade as complete coverage.
+    PARTIAL = "partial"
     FAILED = "failed"
     SKIPPED = "skipped"
 

@@ -15,8 +15,8 @@ from datetime import datetime, timezone
 import httpx
 from bs4 import BeautifulSoup
 
-from app.collectors.base import BaseCollector, CollectedItem
-from app.services.normalization import clean_text
+from app.collectors.base import BaseCollector, CollectedItem, CollectorError
+from app.services.normalization import clean_text, has_cjk
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +129,36 @@ class Qihoo360Collector(BaseCollector):
             return None
         match = re.search(r"(?:soft|id|sid|product)[_=/.-]?(\d{2,})", url, re.I)
         return match.group(1) if match else None
+
+    def parse_detail_page(self, html: str, detail_url: str, base: CollectedItem) -> CollectedItem:
+        """Extract labeled fields (版本/更新时间/大小) from a baoku show page.
+
+        Baoku renders each attribute as a pair: <span class="type-name">版本</span>
+        followed by <span class="type-info">5.3.5</span>. Pages for dead appids
+        come back as soft-404 shells and are rejected outright.
+        """
+        soup = BeautifulSoup(html, "lxml")
+        title_node = soup.find("title")
+        title_text = title_node.get_text(strip=True) if title_node else ""
+        if not title_text or "404" in title_text[:12] or len(html) < 3000:
+            raise CollectorError(f"soft-404 or empty baoku detail page: {detail_url}")
+
+        labeled = {}
+        for type_name in soup.select("span.type-name"):
+            label = type_name.get_text(strip=True)
+            value_node = type_name.find_next_sibling()
+            if value_node is None:
+                continue
+            value = clean_text(value_node.get_text(" ", strip=True))
+            if value:
+                labeled[label] = value
+
+        version = clean_text(labeled.get("版本") or "") or None
+        if version is not None and has_cjk(version):
+            version = None  # prose, not a release number
+        base.version_claimed = version
+        base.store_date = self._parse_date(labeled.get("更新时间"))
+        return base
 
     @staticmethod
     def _parse_date(value: str | None) -> datetime | None:

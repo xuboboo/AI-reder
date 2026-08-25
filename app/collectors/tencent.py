@@ -11,12 +11,23 @@ from bs4 import BeautifulSoup, Tag
 from dateutil import parser as date_parser
 
 from app.collectors.base import BaseCollector, CollectedItem, CollectorError, SourceHTTPError
-from app.services.normalization import clean_text, stable_item_id
+from app.services.normalization import clean_text, has_cjk, stable_item_id, strip_display_brackets
 
 logger = logging.getLogger(__name__)
 
 DETAIL_RE = re.compile(r"/detail/\d+/detail_(\d+)\.html", re.I)
 SITEMAP_LOC_RE = re.compile(r"<loc>\s*(.*?)\s*</loc>", re.I)
+
+# Patient-retry policy for the luban getSoftList pagination walk. A mid-walk
+# 500 used to silently truncate the rest of the catalog for the run while the
+# run still reported SUCCEEDED. Deep-offset 500s are usually transient, so the
+# walk retries a failing page with growing waits before recording a gap and
+# probing deeper offsets; only repeated dead pages abandon the tail.
+LUBAN_PAGE_SIZE = 100
+LUBAN_PAGE_PATIENT_RETRIES = 2
+LUBAN_STALL_RETRY_WAIT_SECONDS = 30.0
+LUBAN_MAX_STALL_SECONDS = 900.0
+LUBAN_MAX_CONSECUTIVE_DEAD_PAGES = 3
 
 
 class TencentCollector(BaseCollector):
@@ -85,6 +96,12 @@ class TencentCollector(BaseCollector):
 
     def parse_detail_page(self, html: str, detail_url: str, base: CollectedItem) -> CollectedItem:
         soup = BeautifulSoup(html, "lxml")
+        # Soft-404 guard: pc.qq.com serves its custom error page with HTTP 200
+        # and <title>404</title>. Parsing that used to mint junk listings whose
+        # name ("404") and version came from the error page layout itself.
+        title_node = soup.find("title")
+        if title_node and title_node.get_text(strip=True) in {"404", "页面不存在"}:
+            raise CollectorError(f"soft-404 detail page: {detail_url}")
         full_text = clean_text(soup.get_text("\n", strip=True)) or ""
 
         title = None
@@ -109,6 +126,10 @@ class TencentCollector(BaseCollector):
             full_text,
             [r"版本(?:号)?", r"软件版本"],
             r"[vV]?\d[\w.+_-]{0,80}",
+            # \w matches CJK, so without this guard the extractor happily
+            # captures marketing copy ("15继承了这一传统", "2026年最新官方正式")
+            # as the version. A real version never contains prose.
+            reject=has_cjk,
         )
         base.publisher_claimed = self._match_labeled_value(
             full_text,
@@ -204,21 +225,79 @@ class TencentCollector(BaseCollector):
         list_evidence: dict[str, tuple[bytes, int, str | None, dict[str, str]]] = {}
         page_count = 0
         api_url = "https://luban.m.qq.com/api/public/softReportApi/getSoftList"
+        # Published for the runner: did the paginated walk reach the end the
+        # API reports, or was the tail abandoned after patient retries?
+        self.walk_report: dict[str, object] = {
+            "completed": False,
+            "total": None,
+            "pages": 0,
+            "items_seen": 0,
+            "interrupted_at_offset": None,
+            "interrupted_reason": None,
+            "gaps": [],
+            "stall_seconds": 0.0,
+        }
 
         offset = 0
         total = None
+        walk_completed = False
+        walk_interrupted_at: int | None = None
+        walk_interrupted_reason: str | None = None
+        walk_gaps: list[int] = []
+        stall_seconds = 0.0
+        patient_retries = 0
+        consecutive_dead_pages = 0
         while page_count < self.settings.tencent_max_list_pages:
             url = f"{api_url}?c=0&sort=0&offset={offset}&limit=100&noplugin=0"
             try:
                 response = await self.fetch(url)
             except CollectorError as exc:
-                logger.warning("tencent luban api failed offset=%s: %s", offset, exc)
-                break
+                if patient_retries < LUBAN_PAGE_PATIENT_RETRIES:
+                    patient_retries += 1
+                    wait = LUBAN_STALL_RETRY_WAIT_SECONDS * patient_retries
+                    if stall_seconds + wait > LUBAN_MAX_STALL_SECONDS:
+                        walk_interrupted_at = offset
+                        walk_interrupted_reason = "stall_budget_exhausted"
+                        logger.error(
+                            "tencent luban walk stalled offset=%s stall_seconds=%.0f: %s",
+                            offset, stall_seconds, exc,
+                        )
+                        break
+                    stall_seconds += wait
+                    logger.warning(
+                        "tencent luban api failed offset=%s (%s); patient retry %d/%d in %.0fs",
+                        offset, exc, patient_retries, LUBAN_PAGE_PATIENT_RETRIES, wait,
+                    )
+                    await asyncio.sleep(wait)
+                    continue
+                # Hopeless even after patient retries: record the gap, then
+                # probe whether deeper offsets still work before abandoning
+                # the rest of the catalog.
+                walk_gaps.append(offset)
+                consecutive_dead_pages += 1
+                patient_retries = 0
+                if consecutive_dead_pages >= LUBAN_MAX_CONSECUTIVE_DEAD_PAGES:
+                    walk_interrupted_at = offset
+                    walk_interrupted_reason = "consecutive_dead_pages"
+                    logger.error(
+                        "tencent luban walk abandoned offset=%s dead_pages=%d gaps=%s",
+                        offset, consecutive_dead_pages, walk_gaps,
+                    )
+                    break
+                logger.warning("tencent luban page dead offset=%s; probing deeper", offset)
+                offset += LUBAN_PAGE_SIZE
+                continue
+            patient_retries = 0
+            consecutive_dead_pages = 0
             page_count += 1
             try:
                 data = response.json()
             except ValueError:
-                logger.warning("tencent luban api non-json at offset=%s", offset)
+                # Same silent-truncation hazard as a failed fetch: a 200 with a
+                # garbage body must not masquerade as the end of the catalog.
+                logger.warning("tencent luban api non-json at offset=%s; stopping walk", offset)
+                walk_interrupted_at = offset
+                walk_interrupted_reason = "non_json_response"
                 break
             lst = data.get("list") or []
             if total is None:
@@ -251,8 +330,23 @@ class TencentCollector(BaseCollector):
                 list_evidence[sid] = evidence
             offset += len(lst)
             if not lst or (total is not None and offset >= total):
+                walk_completed = True
                 break
             await asyncio.sleep(0.3)
+        if not walk_completed and walk_interrupted_at is None:
+            # Page budget ran out before the API reported the catalog end.
+            walk_interrupted_at = offset
+            walk_interrupted_reason = "page_cap_reached"
+        self.walk_report = {
+            "completed": walk_completed,
+            "total": total,
+            "pages": page_count,
+            "items_seen": len(candidates),
+            "interrupted_at_offset": walk_interrupted_at,
+            "interrupted_reason": walk_interrupted_reason,
+            "gaps": walk_gaps,
+            "stall_seconds": round(stall_seconds, 1),
+        }
 
         sitemap_added = 0  # sitemap disabled: it reintroduces de-listed historical ids
         if sitemap_added:
@@ -348,12 +442,23 @@ class TencentCollector(BaseCollector):
                 candidates.append(node.get_text(" ", strip=True))
         for value in candidates:
             cleaned = clean_text(str(value)) if value else None
-            if cleaned and cleaned not in {"立即下载", "普通下载", "详情"} and len(cleaned) <= 200:
-                return cleaned
+            if not cleaned or cleaned in {"立即下载", "普通下载", "详情"} or len(cleaned) > 200:
+                continue
+            # Detail titles occasionally wrap the product name in a display
+            # bracket (【抖音); the list API spelling is the clean one.
+            stripped = strip_display_brackets(cleaned)
+            if stripped:
+                return stripped
         return None
 
     @staticmethod
-    def _match_labeled_value(text: str, labels: list[str], value_pattern: str) -> str | None:
+    def _match_labeled_value(
+        text: str,
+        labels: list[str],
+        value_pattern: str,
+        *,
+        reject=None,
+    ) -> str | None:
         candidates: list[str] = []
         for label in labels:
             patterns = [
@@ -363,7 +468,7 @@ class TencentCollector(BaseCollector):
             for pattern in patterns:
                 for match in re.finditer(pattern, text, re.I):
                     value = clean_text(match.group("value"))
-                    if value:
+                    if value and (reject is None or not reject(value)):
                         candidates.append(value)
         if any("版本" in label for label in labels):
             non_dates = [value for value in candidates if not re.fullmatch(r"20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}", value)]
