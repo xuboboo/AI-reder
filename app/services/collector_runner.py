@@ -1071,5 +1071,11 @@ async def _upsert_item(
     )
     session.add(event)
     await session.flush()
+    if version_changed:
+        # Fast re-check: an app that just shipped is likely to ship again
+        # shortly. Reset the rotation stamp so the next poll rounds re-verify
+        # it soon and catch rapid successive builds instead of waiting out the
+        # full rotation.
+        listing.detail_verified_at = None
     notification_count = await enqueue_event_notifications(session, event, listing, settings)
     return UpsertOutcome("changed", notification_count)
