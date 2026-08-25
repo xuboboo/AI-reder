@@ -204,6 +204,96 @@ async def _get_or_create_source_state(session: AsyncSession, source: str) -> Sou
     return await ensure_source_state(session, source, settings)
 
 
+async def recheck_hot_tencent(settings: Settings | None = None) -> dict[str, int]:
+    """Fast-lane detail re-check for the tencent hot list.
+
+    Runs between full rounds: fetch each hot-list sid detail page and push it
+    through the normal upsert pipeline, so build-level updates on popular
+    software surface within the recheck interval instead of waiting for the
+    next ~4h round. All event guards (precision/date/prose/oscillation/
+    chain-collapse/entity-dedup) apply unchanged.
+    """
+    settings = settings or get_settings()
+    stats: dict[str, int] = {"checked": 0, "changed": 0, "failed": 0, "skipped": 0}
+    if not settings.tencent_enabled:
+        stats["skipped"] = -1
+        return stats
+    sids = sorted(_load_auto_hot_sids())[: max(10, settings.tencent_hot_auto_top)]
+    if not sids:
+        stats["skipped"] = -2
+        return stats
+    collector = COLLECTOR_TYPES["tencent"](settings=settings)
+    try:
+        async with SessionLocal() as session:
+            for sid in sids:
+                listing = await session.scalar(
+                    select(StoreListing).where(
+                        StoreListing.source == "tencent",
+                        StoreListing.store_item_id == sid,
+                        StoreListing.is_active.is_(True),
+                    )
+                )
+                if listing is None or not listing.detail_url:
+                    stats["skipped"] += 1
+                    continue
+                item = CollectedItem(
+                    source="tencent",
+                    store_item_id=sid,
+                    name=listing.name or "",
+                    version_claimed=listing.version_claimed,
+                    publisher_claimed=listing.publisher_claimed,
+                    category=listing.category,
+                    license_type=listing.license_type,
+                    store_date=listing.store_date,
+                    detail_url=listing.detail_url,
+                    download_reference=listing.download_reference,
+                    icon_url=listing.icon_url,
+                    os_claimed=listing.os_claimed,
+                    description=listing.description,
+                    raw_metadata=listing.raw_metadata or {},
+                    evidence_url=listing.detail_url,
+                )
+                try:
+                    response = await collector.fetch(listing.detail_url)
+                    # Parse into a throwaway probe: parse_detail_page rewrites
+                    # every base field, so only the version may be lifted out.
+                    probe = CollectedItem(
+                        source="tencent", store_item_id=sid,
+                        name=listing.name or "", version_claimed=listing.version_claimed,
+                    )
+                    parsed = collector.parse_detail_page(response.text, str(response.url), probe)
+                    if not parsed.version_claimed:
+                        stats["skipped"] += 1
+                        continue
+                    # Lift ONLY the version onto the stored-shaped item so the
+                    # payload equals the row except for real release changes —
+                    # zero metadata-event churn per recheck cycle.
+                    item.version_claimed = parsed.version_claimed
+                except CollectorError:
+                    stats["skipped"] += 1
+                    continue
+                except Exception:
+                    stats["failed"] += 1
+                    continue
+                try:
+                    outcome = await _upsert_item(
+                        session, item, notify=True,
+                        confirm_client=None, collector=collector,
+                    )
+                    await session.commit()
+                    stats["checked"] += 1
+                    if outcome.status in {"new", "changed"}:
+                        stats["changed"] += 1
+                except Exception:
+                    logger.exception("hot recheck upsert failed %s", sid)
+                    await session.rollback()
+                    stats["failed"] += 1
+    finally:
+        await collector.client.aclose()
+    logger.info("tencent hot recheck done %s", stats)
+    return stats
+
+
 async def run_collector(source: str) -> CrawlRun:
     collector_type = COLLECTOR_TYPES.get(source)
     if not collector_type:

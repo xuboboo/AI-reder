@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app.config import get_settings
 from app.db import init_db
-from app.services.collector_runner import run_collector
+from app.services.collector_runner import recheck_hot_tencent, run_collector
 from app.services.heartbeat import heartbeat_context
 
 logger = logging.getLogger(__name__)
@@ -97,12 +97,23 @@ async def scheduler_loop() -> None:
         "qihoo360": settings.qihoo360_enabled,
     }
     next_run = {source: 0.0 for source in intervals}
+    hot_recheck_seconds = max(settings.tencent_hot_recheck_minutes, 10) * 60
+    next_hot_recheck = 0.0
     loop = asyncio.get_running_loop()
 
     logger.info("scheduler started; enabled=%s", [source for source, value in enabled.items() if value])
     async with heartbeat_context("collector-scheduler", lane="catalog"):
         while True:
             now = loop.time()
+            # Fast-lane: re-check the hot list between full rounds so popular
+            # software build-level updates surface within ~1h, not ~4h.
+            if enabled["tencent"] and now >= next_hot_recheck:
+                try:
+                    stats = await recheck_hot_tencent(settings)
+                    logger.info("hot recheck %s", stats)
+                except Exception:
+                    logger.exception("hot recheck failed")
+                next_hot_recheck = loop.time() + hot_recheck_seconds
             due = [source for source in intervals if enabled[source] and now >= next_run[source]]
             if due:
                 results = await asyncio.gather(*(_run_source(source) for source in due))
