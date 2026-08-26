@@ -924,6 +924,30 @@ def _precision_reduced(old: str | None, new: str | None) -> bool:
     return _version_segments(new) < _version_segments(old)
 
 
+def _precision_extended(old: str | None, new: str | None) -> bool:
+    """True when new is the SAME release spelled with more dotted segments.
+
+    Detail pages reveal full builds of releases the list API abbreviates:
+    1.8 -> 1.8.85.127 (WeChat mini-game runtime). Adopting the longer
+    spelling is precision housekeeping on an unchanged release, never an
+    update announcement. Real build bumps keep the segment count
+    (7.0.0.764 -> 7.0.6.771) and still announce normally.
+    """
+    if not old or not new or old == new:
+        return False
+    try:
+        old_rel = Version(old).release
+        new_rel = Version(new).release
+    except InvalidVersion:
+        return False
+    return (
+        bool(old_rel)
+        and bool(new_rel)
+        and len(new_rel) > len(old_rel)
+        and new_rel[: len(old_rel)] == old_rel
+    )
+
+
 def _upgrade_ok(candidate: str | None, current: str | None) -> bool:
     """Precision extension (11.178 -> 11.178.5334.0) or strictly newer."""
     if not candidate or not current or candidate == current:
@@ -1138,6 +1162,14 @@ async def _upsert_item(
             # with oscillation evidence — suppress version-update events
             # forever. Keep the higher-precision value.
             if len(new_release) < len(old_release) and old_release[: len(new_release)] == new_release:
+                continue
+            # Precision reveal (inverse of the shorthand drop): the detail page
+            # spells out the full build of the very release the list API
+            # abbreviated (1.8 -> 1.8.85.127, WeChat mini-game runtime).
+            # Adopting the fuller spelling is housekeeping on an unchanged
+            # release — heal silently instead of announcing a fake update.
+            if _precision_extended(getattr(listing, field), new_value):
+                setattr(listing, field, new_value)
                 continue
             # Coarse-over-full guard: a 1-2 segment value (6.5, 7.2) must never
             # overwrite a full build (6.5.5.22) even when it is a different
