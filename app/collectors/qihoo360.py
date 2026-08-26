@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 import httpx
 from bs4 import BeautifulSoup
 
-from app.collectors.base import BaseCollector, CollectedItem, CollectorError
+from app.collectors.base import BaseCollector, CollectedItem, CollectorError, SourceHTTPError
 from app.services.normalization import clean_text, has_cjk
 
 logger = logging.getLogger(__name__)
@@ -82,10 +82,9 @@ class Qihoo360Collector(BaseCollector):
         # Baoku does not render pagination anchors; pages are walked numerically.
         return items, []
 
-    async def collect(self) -> list[CollectedItem]:
+    async def collect_iter(self):
         sem = asyncio.Semaphore(self.effective_concurrency(min(3, self.settings.qihoo360_detail_concurrency)))
         collected: dict[str, CollectedItem] = {}
-        list_evidence: dict[str, tuple[bytes, int, str | None, dict[str, str]]] = {}
         page_count = 0
 
         async def fetch_page(url: str) -> httpx.Response | None:
@@ -110,18 +109,53 @@ class Qihoo360Collector(BaseCollector):
                 if response is None:
                     break
                 items, _ = self.parse_list_page(response.text, str(response.url))
-                evidence = (response.content, response.status_code, response.headers.get("content-type"), dict(response.headers))
                 if not items:
                     empties += 1
                 else:
                     empties = 0
                     for item in items:
                         collected[item.store_item_id] = item
-                        list_evidence[item.store_item_id] = evidence
                 page += 1
                 await asyncio.sleep(0.30)
 
-        return list(collected.values())
+        # Enrichment: baoku list pages carry no version; fetch detail pages for
+        # genuinely new ids and the runner's poll rotation so versions land in
+        # the same run instead of waiting for the slow detail-poll cycle.
+        budget = max(50, self.settings.qihoo360_detail_budget)
+        unknown_ids = sorted(sid for sid in collected if sid not in self.known_ids)
+        enrich_ids = set(unknown_ids[:budget]) | {sid for sid in collected if sid in self.poll_ids}
+        logger.info(
+            "baoku enrich plan: total=%d known=%d new=%d detail_budget=%d poll=%d",
+            len(collected), len(collected) - len(unknown_ids), len(unknown_ids), budget,
+            len({sid for sid in collected if sid in self.poll_ids}),
+        )
+
+        async def enrich(item: CollectedItem) -> CollectedItem:
+            if not item.detail_url or item.store_item_id not in enrich_ids:
+                return item
+            async with sem:
+                try:
+                    response = await self.fetch(item.detail_url)
+                    if len(response.content) > self.settings.resolver_max_response_bytes:
+                        raise CollectorError("detail page exceeds size limit")
+                    item = self.parse_detail_page(response.text, str(response.url), item)
+                    item.evidence_body = response.content
+                    item.evidence_status = response.status_code
+                    item.evidence_content_type = response.headers.get("content-type")
+                    item.evidence_headers = dict(response.headers)
+                    item.raw_metadata["detail_verified"] = True
+                except (SourceHTTPError, CollectorError) as exc:
+                    # A dead or throttled detail page must not drop the item:
+                    # fall back to list data and let maintenance cleanup handle it.
+                    item.raw_metadata["detail_error"] = str(exc)
+            return item
+
+        tasks = [asyncio.create_task(enrich(item)) for item in collected.values()]
+        for fut in asyncio.as_completed(tasks):
+            yield await fut
+
+    async def collect(self) -> list[CollectedItem]:
+        return [item async for item in self.collect_iter()]
 
     @staticmethod
     def _extract_item_id(url: str | None) -> str | None:

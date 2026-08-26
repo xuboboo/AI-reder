@@ -112,6 +112,7 @@ class Settings(BaseSettings):
     ])
     qihoo360_max_list_pages: int = 2000
     qihoo360_detail_concurrency: int = 4
+    qihoo360_detail_budget: int = 400
     qihoo360_request_delay_seconds: float = 1.0
 
     # Source health, distributed cooldown and circuit breaker.
