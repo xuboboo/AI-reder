@@ -19,3 +19,10 @@ tmp/
 cookies.txt
 .local-admin-credentials.txt
 *.log
+data/backups/
+data/imports/
+data/artifacts/
+data/nats/
+data/*.json
+data/*.txt
+data/*.lock

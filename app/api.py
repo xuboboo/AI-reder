@@ -507,7 +507,7 @@ async def list_events(
                     "detail_url_state": (
                         "live"
                         if row.listing.detail_url
-                        else ("dead" if _APPID_RE.fullmatch(row.listing.store_item_id) else "placeholder")
+                        else ("dead" if APPID_RE.fullmatch(row.listing.store_item_id) else "placeholder")
                     ),
                 },
             }
