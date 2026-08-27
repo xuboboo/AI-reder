@@ -31,9 +31,25 @@ if settings.database_url.startswith("sqlite"):
         # write transactions overlap.
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.execute("PRAGMA busy_timeout=30000")
+        # Writers serialize behind one file-wide lock; with BEGIN IMMEDIATE
+        # they all queue at BEGIN. The tail of a 13-service startup burst
+        # needs well over 30s, otherwise the last writers die waiting.
+        cursor.execute("PRAGMA busy_timeout=90000")
         cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.close()
+        # Autocommit mode: transactions start via the explicit "begin" event
+        # below, not implicitly on the first statement.
+        dbapi_connection.isolation_level = None
+
+    @event.listens_for(engine.sync_engine, "begin")
+    def _sqlite_begin_immediate(sqlalchemy_connection) -> None:
+        # A read-then-write transaction (SELECT ... then UPDATE on commit)
+        # fails INSTANTLY with SQLITE_BUSY under WAL when another writer
+        # committed since our snapshot — busy_timeout does NOT retry this
+        # case. Starting every transaction with BEGIN IMMEDIATE grabs the
+        # write lock up front, so conflicting writers queue here (up to
+        # busy_timeout=30s) instead of blowing up later at COMMIT.
+        sqlalchemy_connection.exec_driver_sql("BEGIN IMMEDIATE")
 
 
 async def init_db() -> None:

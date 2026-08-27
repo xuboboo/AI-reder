@@ -59,8 +59,14 @@ async def source_health_loop() -> None:
     semaphore = asyncio.Semaphore(max(1, settings.source_health_probe_concurrency))
 
     async def probe(source: str) -> None:
+        # A single failed probe (e.g. transient "database is locked" while
+        # committing the lease) must never take down the whole worker.
         async with semaphore:
-            result = await run_source_probe(source)
+            try:
+                result = await run_source_probe(source)
+            except Exception:
+                logger.exception("source probe failed source=%s", source)
+                return
             logger.info(
                 "source probe source=%s success=%s state=%s status=%s records=%s error=%s",
                 source,
@@ -74,10 +80,13 @@ async def source_health_loop() -> None:
     logger.info("source health worker started")
     async with heartbeat_context("source-health-worker", lane="availability"):
         while True:
-            if settings.source_health_enabled:
-                sources = await _due_sources()
-                if sources:
-                    await asyncio.gather(*(probe(source) for source in sources))
+            try:
+                if settings.source_health_enabled:
+                    sources = await _due_sources()
+                    if sources:
+                        await asyncio.gather(*(probe(source) for source in sources))
+            except Exception:
+                logger.exception("source health iteration failed")
             await asyncio.sleep(max(5, settings.source_health_worker_poll_seconds))
 
 

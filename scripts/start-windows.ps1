@@ -51,6 +51,9 @@ foreach ($name in $services.Keys) {
     # (TLS termination); the app itself is never exposed directly.
     $proc = Start-Process -FilePath $python -ArgumentList "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000" -WorkingDirectory $root -RedirectStandardOutput (Join-Path $logsDir "api.out.log") -RedirectStandardError (Join-Path $logsDir "api.err.log") -PassThru -WindowStyle Hidden
   } else {
+    # Stagger launches: 13 services writing to one SQLite file in the same
+    # second turns every BEGIN IMMEDIATE into a 12-writer queue.
+    Start-Sleep -Milliseconds (Get-Random -Minimum 800 -Maximum 2200)
     $proc = Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $launcher, "-Python", $python, "-Module", $services[$name] -WorkingDirectory $root -RedirectStandardOutput (Join-Path $logsDir "$name.out.log") -RedirectStandardError (Join-Path $logsDir "$name.err.log") -PassThru -WindowStyle Hidden
   }
   $pids[$name] = $proc.Id

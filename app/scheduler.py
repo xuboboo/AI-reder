@@ -35,20 +35,83 @@ def _pid_alive(pid: int) -> bool:
         return False
 
 
+_WIN_EPOCH_DELTA = 11_644_473_600  # seconds between 1601-01-01 and 1970-01-01
+
+
+def _win_process_created_unix(pid: int) -> float | None:
+    # Creation-time signature of a live Windows process as unix seconds, or
+    # None when the process is gone / cannot be inspected.
+    import ctypes
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return None
+    try:
+        created = ctypes.c_ulonglong()
+        exit_t = ctypes.c_ulonglong()
+        kernel_t = ctypes.c_ulonglong()
+        user_t = ctypes.c_ulonglong()
+        if not ctypes.windll.kernel32.GetProcessTimes(
+            handle,
+            ctypes.byref(created),
+            ctypes.byref(exit_t),
+            ctypes.byref(kernel_t),
+            ctypes.byref(user_t),
+        ):
+            return None
+        return created.value / 10_000_000 - _WIN_EPOCH_DELTA
+    finally:
+        ctypes.windll.kernel32.CloseHandle(handle)
+
+
+def _pid_is_scheduler_owner(pid: int, recorded_created_at: float | None) -> bool:
+    # PID values are reused aggressively (especially on Windows), so liveness
+    # alone is meaningless: after the true scheduler exits, whichever process
+    # inherits its PID makes the lock look held forever and blocks restarts.
+    # Confirm identity instead: on POSIX the owner's cmdline must mention this
+    # module; on Windows the stored creation-time signature must match, falling
+    # back to "created around the moment the lock was written" for old locks.
+    if os.name != "nt":
+        try:
+            cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\x00")
+        except OSError:
+            return True  # cannot inspect; stay conservative
+        return cmdline and b"app.scheduler" in cmdline
+    created = _win_process_created_unix(pid)
+    if created is None:
+        return False  # died between the liveness probe and now
+    if recorded_created_at is None:
+        # Legacy bare-pid lock written before signatures existed. Identity
+        # cannot be proven (PIDs are recycled; a phantom live pid born in the
+        # same second once squatted on a legacy lock and blocked restarts),
+        # so unverified locks never block a takeover.
+        return False
+    return abs(created - recorded_created_at) < 0.001
+
+
 def acquire_instance_lock() -> bool:
     """True when this process won the scheduler slot; False = duplicate exits."""
     for _ in range(5):
         try:
             fd = os.open(INSTANCE_LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, str(os.getpid()).encode())
+            signature = f"{os.getpid()}:{_win_process_created_unix(os.getpid()) if os.name == 'nt' else ''}"
+            os.write(fd, signature.encode("ascii"))
             os.close(fd)
             return True
         except FileExistsError:
             try:
-                pid = int(INSTANCE_LOCK.read_text(encoding="ascii").strip())
+                raw = INSTANCE_LOCK.read_text(encoding="ascii").strip()
+                pid_part, _, created_part = raw.partition(":")
+                pid = int(pid_part)
+                recorded_created_at = float(created_part) if created_part else None
             except (OSError, ValueError):
                 pid = None
-            if pid is not None and _pid_alive(pid):
+            if (
+                pid is not None
+                and _pid_alive(pid)
+                and _pid_is_scheduler_owner(pid, recorded_created_at)
+            ):
                 logger.info("another scheduler instance pid=%s running, exiting", pid)
                 return False
             if pid is None:
@@ -56,7 +119,7 @@ def acquire_instance_lock() -> bool:
 
                 time.sleep(0.2)  # owner still writing its pid; wait briefly
                 continue
-            # stale lock: previous owner was killed
+            # stale lock: previous owner was killed, or its PID was recycled
             INSTANCE_LOCK.unlink(missing_ok=True)
             continue
     logger.info("could not acquire scheduler lock, exiting")
