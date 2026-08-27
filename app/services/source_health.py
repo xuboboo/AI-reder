@@ -6,7 +6,6 @@ import math
 import os
 import random
 import socket
-import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -630,7 +629,6 @@ async def update_source_policy(
 
 async def _probe_once(source: str, traffic_policy: dict[str, Any], settings: Settings) -> tuple[int | None, int, float]:
     collector_type = COLLECTOR_TYPES[source]
-    started = time.perf_counter()
     async with collector_type(settings=settings, traffic_policy=traffic_policy) as collector:
         if source == "tencent":
             response = await collector.fetch(settings.tencent_list_urls[0])
@@ -642,7 +640,11 @@ async def _probe_once(source: str, traffic_policy: dict[str, Any], settings: Set
             status = response.status_code
         else:
             raise CollectorError(f"unsupported probe source: {source}")
-    latency_ms = (time.perf_counter() - started) * 1000
+    # Pure network round-trip time: excludes throttle waits, retry backoff
+    # and robots.txt fetches. Wall-clock once ballooned to 60+ minutes when a
+    # probe overlapped a full crawl on the same throttle lock, and that bogus
+    # number became the panel's "P95 latency".
+    latency_ms = collector.network_time_seconds * 1000
     if not items:
         raise CollectorError("business probe parsed no software records")
     return status, len(items), latency_ms

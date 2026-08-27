@@ -84,6 +84,11 @@ class BaseCollector(ABC):
         # Known ids whose store detail page is due for a re-check this run
         # (detail-poll rotation driven by the runner).
         self.poll_ids = poll_ids or set()
+        # Cumulative pure network time (request sent -> response headers),
+        # excluding throttle waits, retry backoff sleeps and robots fetches.
+        # Probes report this instead of wall-clock so the latency metric
+        # reflects the source's responsiveness, not our politeness policy.
+        self.network_time_seconds = 0.0
         self._last_request_at = 0.0
         self._throttle_lock = asyncio.Lock()
         self._robots_cache: dict[str, urllib.robotparser.RobotFileParser] = {}
@@ -206,7 +211,9 @@ class BaseCollector(ABC):
         for attempt in range(1, self.settings.max_retries + 1):
             await self._throttle()
             try:
+                request_started = asyncio.get_running_loop().time()
                 response = await self.client.get(url)
+                self.network_time_seconds += asyncio.get_running_loop().time() - request_started
                 status = response.status_code
                 retry_after_raw = response.headers.get("retry-after")
                 retry_after_seconds = self._retry_after_seconds(retry_after_raw)

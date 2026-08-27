@@ -29,6 +29,17 @@ const safeHostname = value => { try { return new URL(value).hostname; } catch { 
 const safeFilename = value => { try { return new URL(value).pathname.split('/').pop() || ''; } catch { return ''; } };
 const initials = value => (String(value || 'R').trim().match(/[\p{L}\p{N}]/u)?.[0] || 'R').toUpperCase();
 const compactNumber = value => new Intl.NumberFormat('zh-CN', {notation: Number(value) >= 10000 ? 'compact' : 'standard', maximumFractionDigits: 1}).format(Number(value || 0));
+/** Human-readable milliseconds: <1s as ms, <90s in seconds, then minutes/hours. */
+const formatLatency = value => {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return '—';
+  if (n < 1000) return `${Math.round(n)}ms`;
+  const s = n / 1000;
+  if (s < 90) return `${s.toFixed(s < 10 ? 1 : 0)} 秒`;
+  const m = s / 60;
+  if (m < 90) return `${m.toFixed(m < 10 ? 1 : 0)} 分钟`;
+  return `${(m / 60).toFixed(1)} 小时`;
+};
 /** Server stores UTC. Bare ISO without Z is still treated as UTC to avoid +8h display skew on Chinese Windows. */
 const parseInstant = value => {
   if (value == null || value === '') return null;
@@ -558,7 +569,7 @@ function renderSourceCards() {
     const row = states[source]; const latest = state.runs.find(run=>run.source===source); const ready = !!row?.baseline_completed_at; const summary=state.sourceSummaries[source]||{};
     const [alert,alertClass]=sourceAlert(row); const score=Math.round(row?.health_score||0); const successRate=summary.success_rate===null||summary.success_rate===undefined?'—':`${summary.success_rate}%`;
     const canHalfOpen=['cooldown','blocked','degraded'].includes(row?.health_status);
-    return `<article class="card source-card"><div class="source-card-top"><div class="source-card-title"><span class="source-logo ${source}">${SOURCE_SHORT[source]}</span><div><strong>${SOURCE_NAMES[source]}</strong><small>${cfg.enabled?'配置启用':'环境关闭'} · 正常周期 ${cfg.interval_minutes} 分钟</small></div></div><div class="source-card-health">${healthStatusBadge(row?.health_status)}<span class="badge source">${score} 分</span></div></div><div class="source-card-score"><span>健康度</span><div class="progress"><span style="width:${score}%"></span></div><strong>${score}%</strong></div><div class="source-card-alert ${alertClass}" title="${escapeHtml(alert)}">${escapeHtml(alert.slice(0,150))}</div><div class="source-card-stats"><div><span>目录条目</span><strong>${compactNumber(breakdown[source]||0)}</strong></div><div><span>24h 成功率</span><strong>${successRate}</strong></div><div><span>P95 延迟</span><strong>${summary.p95_latency_ms?`${Math.round(summary.p95_latency_ms)}ms`:'—'}</strong></div></div><div class="source-card-foot"><span>${ready ? `最近成功 ${relativeTime(row.last_success_at)}` : '首次成功后建立基线'} · ${Number(row?.current_rpm_limit)?.toFixed?.(1)||0} RPM</span><div class="source-card-actions"><button type="button" class="button subtle admin-only" data-action="probe-source" data-source="${source}">检测</button><button type="button" class="button subtle admin-only" data-action="crawl-source" data-source="${source}" ${cfg.enabled?'':'disabled'}>采集</button>${canHalfOpen?`<button type="button" class="button warning admin-only" data-action="half-open-source" data-source="${source}">半开</button>`:''}<button type="button" class="button subtle admin-only" data-action="configure-source" data-source="${source}">策略</button></div></div></article>`;
+    return `<article class="card source-card"><div class="source-card-top"><div class="source-card-title"><span class="source-logo ${source}">${SOURCE_SHORT[source]}</span><div><strong>${SOURCE_NAMES[source]}</strong><small>${cfg.enabled?'配置启用':'环境关闭'} · 正常周期 ${cfg.interval_minutes} 分钟</small></div></div><div class="source-card-health">${healthStatusBadge(row?.health_status)}<span class="badge source">${score} 分</span></div></div><div class="source-card-score"><span>健康度</span><div class="progress"><span style="width:${score}%"></span></div><strong>${score}%</strong></div><div class="source-card-alert ${alertClass}" title="${escapeHtml(alert)}">${escapeHtml(alert.slice(0,150))}</div><div class="source-card-stats"><div><span>目录条目</span><strong>${compactNumber(breakdown[source]||0)}</strong></div><div><span>24h 成功率</span><strong>${successRate}</strong></div><div><span>P95 延迟</span><strong>${summary.p95_latency_ms?formatLatency(summary.p95_latency_ms):'—'}</strong></div></div><div class="source-card-foot"><span>${ready ? `最近成功 ${relativeTime(row.last_success_at)}` : '首次成功后建立基线'} · ${Number(row?.current_rpm_limit)?.toFixed?.(1)||0} RPM</span><div class="source-card-actions"><button type="button" class="button subtle admin-only" data-action="probe-source" data-source="${source}">检测</button><button type="button" class="button subtle admin-only" data-action="crawl-source" data-source="${source}" ${cfg.enabled?'':'disabled'}>采集</button>${canHalfOpen?`<button type="button" class="button warning admin-only" data-action="half-open-source" data-source="${source}">半开</button>`:''}<button type="button" class="button subtle admin-only" data-action="configure-source" data-source="${source}">策略</button></div></div></article>`;
   }).join('');
   applyRoleVisibility();
 }
