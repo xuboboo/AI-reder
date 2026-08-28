@@ -115,6 +115,12 @@ class Settings(BaseSettings):
     qihoo360_detail_budget: int = 400
     qihoo360_request_delay_seconds: float = 1.0
 
+    # Watch list: operator-curated software getting fast build-level checks.
+    # 0 disables the channel entirely; the recheck runs every
+    # watch_recheck_minutes per source, staggered by the scheduler.
+    watch_recheck_minutes: int = 360
+    watch_recheck_max_items: int = 4000
+
     # Source health, distributed cooldown and circuit breaker.
     source_health_enabled: bool = True
     source_health_worker_poll_seconds: int = 15

@@ -30,6 +30,7 @@ from app.models import (
     SourceState,
     SourceProbeType,
     StoreListing,
+    WatchedItem,
 )
 from app.algorithms.versions import (
     ComparableVersion,
@@ -205,6 +206,34 @@ async def _get_or_create_source_state(session: AsyncSession, source: str) -> Sou
     return await ensure_source_state(session, source, settings)
 
 
+async def _hot_candidates_360(session: AsyncSession, limit: int) -> list[str]:
+    """Qihoo360 hot-candidate sids: frequently-updated + longest-unverified."""
+    update_counts = (
+        select(DiscoveryEvent.listing_id, func.count().label("cnt"))
+        .where(DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED)
+        .group_by(DiscoveryEvent.listing_id)
+        .subquery()
+    )
+    rows = (
+        await session.execute(
+            select(StoreListing.store_item_id)
+            .where(
+                StoreListing.source == "qihoo360",
+                StoreListing.is_active.is_(True),
+                StoreListing.detail_url.is_not(None),
+                StoreListing.detail_url != "",
+            )
+            .outerjoin(update_counts, update_counts.c.listing_id == StoreListing.id)
+            .order_by(
+                func.coalesce(update_counts.c.cnt, 0).desc(),
+                StoreListing.detail_verified_at.asc().nullsfirst(),
+            )
+            .limit(limit),
+        )
+    ).scalars().all()
+    return list(rows)
+
+
 async def recheck_hot_source(source: str, settings: Settings | None = None) -> dict[str, int]:
     """Fast-lane detail re-check between full rounds.
 
@@ -239,28 +268,9 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
             baseline_ready = state.baseline_completed_at is not None
             target_ids = list(sids)
             if source == "qihoo360":
-                update_counts = (
-                    select(DiscoveryEvent.listing_id, func.count().label("cnt"))
-                    .where(DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED)
-                    .group_by(DiscoveryEvent.listing_id)
-                    .subquery()
+                target_ids = await _hot_candidates_360(
+                    session, max(10, settings.tencent_hot_auto_top)
                 )
-                rows = (await session.execute(
-                    select(StoreListing.store_item_id)
-                    .where(
-                        StoreListing.source == "qihoo360",
-                        StoreListing.is_active.is_(True),
-                        StoreListing.detail_url.is_not(None),
-                        StoreListing.detail_url != "",
-                    )
-                    .outerjoin(update_counts, update_counts.c.listing_id == StoreListing.id)
-                    .order_by(
-                        func.coalesce(update_counts.c.cnt, 0).desc(),
-                        StoreListing.detail_verified_at.asc().nullsfirst(),
-                    )
-                    .limit(max(10, settings.tencent_hot_auto_top)),
-                )).scalars().all()
-                target_ids = list(rows)
             if not target_ids:
                 stats["skipped"] = -2
                 return stats
@@ -330,6 +340,157 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
     finally:
         await collector.client.aclose()
     logger.info("hot recheck done source=%s %s", source, stats)
+    return stats
+
+
+async def recheck_watch_source(source: str, settings: Settings | None = None) -> dict[str, int]:
+    """Watch-list detail re-check: operationally curated software, build-level.
+
+    Same mechanics as recheck_hot_source (detail fetch -> parse -> lift the
+    version -> normal upsert with all guards), but candidates come from
+    watched_items instead of the auto hot list, and the run is gate-aware:
+    never fires while the full collector holds the source lease, never fires
+    during cooldown/disabled/blocked protection, and excludes hot ids plus
+    permanently excluded ids.
+    """
+    settings = settings or get_settings()
+    stats: dict[str, int] = {"checked": 0, "changed": 0, "failed": 0, "skipped": 0}
+    if source not in COLLECTOR_TYPES or source != "tencent" and source != "qihoo360":
+        stats["skipped"] = -3
+        return stats
+    if not getattr(settings, f"{source}_enabled", True):
+        stats["skipped"] = -1
+        return stats
+
+    collector = COLLECTOR_TYPES[source](settings=settings)
+    traffic_policy: dict[str, Any] = {}
+    try:
+        async with SessionLocal() as session:
+            state = await _get_or_create_source_state(session, source)
+            now = utcnow()
+            # Gate 1: source protection (cooldown, blocked, disabled). The
+            # watch pass must never hammer a source the health system cooled.
+            if state.health_status.value in {"disabled", "maintenance", "blocked", "cooldown"}:
+                stats["skipped"] = -4
+                return stats
+            cooldown_until = ensure_utc(state.cooldown_until)
+            if cooldown_until is not None and cooldown_until > now:
+                stats["skipped"] = -5
+                return stats
+            # Gate 2: lease — a full collector run owns the source right now.
+            lease_expires = ensure_utc(state.lease_expires_at)
+            if state.lease_owner is not None and lease_expires is not None and lease_expires > now:
+                stats["skipped"] = -6
+                return stats
+            baseline_ready = state.baseline_completed_at is not None
+            traffic_policy = {
+                "rpm_limit": max(0.1, state.current_rpm_limit or state.base_rpm_limit),
+                "max_concurrency": state.current_concurrency or state.base_concurrency or 2,
+                "health_status": state.health_status.value,
+            }
+
+            if source == "tencent":
+                hot_ids = _load_auto_hot_sids()
+            else:
+                hot_ids = set(await _hot_candidates_360(session, max(10, settings.tencent_hot_auto_top)))
+            excluded_ids = {
+                row.store_item_id
+                for row in (
+                    await session.execute(
+                        select(SourceExclusion.store_item_id).where(SourceExclusion.source == source)
+                    )
+                ).all()
+            }
+            rows = (
+                await session.execute(
+                    select(StoreListing.store_item_id)
+                    .join(WatchedItem, WatchedItem.listing_id == StoreListing.id)
+                    .where(
+                        WatchedItem.source == source,
+                        WatchedItem.is_active.is_(True),
+                        StoreListing.is_active.is_(True),
+                        StoreListing.detail_url.is_not(None),
+                        StoreListing.detail_url != "",
+                    )
+                    .order_by(StoreListing.detail_verified_at.asc().nullsfirst())
+                    .limit(max(10, settings.watch_recheck_max_items)),
+                )
+            ).scalars().all()
+            target_ids = [sid for sid in rows if sid not in hot_ids and sid not in excluded_ids]
+            if not target_ids:
+                stats["skipped"] = -2
+                return stats
+
+            for sid in target_ids:
+                listing = await session.scalar(
+                    select(StoreListing).where(
+                        StoreListing.source == source,
+                        StoreListing.store_item_id == sid,
+                        StoreListing.is_active.is_(True),
+                    )
+                )
+                if listing is None or not listing.detail_url:
+                    stats["skipped"] += 1
+                    continue
+                item = CollectedItem(
+                    source=source,
+                    store_item_id=sid,
+                    name=listing.name or "",
+                    version_claimed=listing.version_claimed,
+                    publisher_claimed=listing.publisher_claimed,
+                    category=listing.category,
+                    license_type=listing.license_type,
+                    store_date=listing.store_date,
+                    detail_url=listing.detail_url,
+                    download_reference=listing.download_reference,
+                    icon_url=listing.icon_url,
+                    os_claimed=listing.os_claimed,
+                    description=listing.description,
+                    raw_metadata=dict(listing.raw_metadata or {}),
+                    evidence_url=listing.detail_url,
+                )
+                try:
+                    probe = CollectedItem(
+                        source=source, store_item_id=sid,
+                        name=listing.name or "", version_claimed=listing.version_claimed,
+                    )
+                    detail_response = await collector.fetch(listing.detail_url)
+                    parsed = collector.parse_detail_page(detail_response.text, str(detail_response.url), probe)
+                    if not parsed.version_claimed:
+                        stats["skipped"] += 1
+                        continue
+                    item.version_claimed = parsed.version_claimed
+                    item.raw_metadata["detail_verified"] = True
+                except CollectorError:
+                    stats["skipped"] += 1
+                    continue
+                except Exception:
+                    stats["failed"] += 1
+                    continue
+                try:
+                    outcome = await _upsert_item(
+                        session, item, notify=baseline_ready,
+                        confirm_client=None, collector=collector,
+                    )
+                    stamp = await session.scalar(
+                        select(WatchedItem).where(
+                            WatchedItem.source == source,
+                            WatchedItem.store_item_id == sid,
+                        )
+                    )
+                    if stamp is not None:
+                        stamp.last_checked_at = now
+                    await session.commit()
+                    stats["checked"] += 1
+                    if outcome.status in {"new", "changed"}:
+                        stats["changed"] += 1
+                except Exception:
+                    logger.exception("watch recheck upsert failed %s", sid)
+                    await session.rollback()
+                    stats["failed"] += 1
+    finally:
+        await collector.client.aclose()
+    logger.info("watch recheck done source=%s %s", source, stats)
     return stats
 
 
@@ -924,6 +1085,22 @@ def _precision_reduced(old: str | None, new: str | None) -> bool:
     return _version_segments(new) < _version_segments(old)
 
 
+def _first_build_reveal(item: CollectedItem, listing: StoreListing) -> bool:
+    """True on the first build-grade observation of a listing.
+
+    A listing whose version came from the list API (or a bapi backfill) has
+    detail_verified_at IS NULL. The first detail-page check may show a
+    substantial different build than the stored coarse value (1.8 -> 1.9.0.1).
+    That is adoption, not an update: adopt silently, announce on the next
+    build-to-build comparison.
+    """
+    return bool(
+        item.raw_metadata.get("detail_verified")
+        and listing.detail_verified_at is None
+        and bool(listing.version_claimed)
+    )
+
+
 def _precision_extended(old: str | None, new: str | None) -> bool:
     """True when new is the SAME release spelled with more dotted segments.
 
@@ -1177,6 +1354,14 @@ async def _upsert_item(
             # the update event then shows 6.5.5.22 -> 7.2.0.100 instead of a
             # lossy 6.5.5.22 -> 7.2.
             if len(new_release) <= 2 < len(old_release):
+                continue
+            # First build reveal: the stored version came from the list API or a
+            # backfill, never from a detail page (detail_verified_at IS NULL).
+            # First observation of the true build is adoption (any prefix can
+            # change: 1.8 -> 1.9.0.1), not an announcement — silence the heal
+            # so a 3000-item watch rollout cannot flood the feed.
+            if _first_build_reveal(item, listing) and new_value != getattr(listing, field):
+                setattr(listing, field, new_value)
                 continue
         if getattr(listing, field) != new_value:
             changed_fields.append(field)

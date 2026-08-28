@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app.config import get_settings
 from app.db import init_db
-from app.services.collector_runner import recheck_hot_source, run_collector
+from app.services.collector_runner import recheck_hot_source, recheck_watch_source, run_collector
 from app.services.heartbeat import heartbeat_context
 
 logger = logging.getLogger(__name__)
@@ -151,6 +151,7 @@ async def _run_source(source: str) -> tuple[str, object]:
 async def scheduler_loop() -> None:
     settings = get_settings()
     await init_db()
+    loop = asyncio.get_running_loop()
     intervals = {
         "tencent": max(settings.tencent_interval_minutes, 1) * 60,
         "qihoo360": max(settings.qihoo360_interval_minutes, 1) * 60,
@@ -162,7 +163,21 @@ async def scheduler_loop() -> None:
     next_run = {source: 0.0 for source in intervals}
     hot_recheck_seconds = max(settings.tencent_hot_recheck_minutes, 10) * 60
     next_hot_recheck = 0.0
-    loop = asyncio.get_running_loop()
+    # Watch lane: operator-curated list, staggered per source so both never
+    # run at once, backgrounded (a 3000-item run would block the loop for
+    # ~40+ min otherwise). 0 disables the lane entirely.
+    watch_recheck_seconds = max(settings.watch_recheck_minutes, 1) * 60
+    next_watch = {"tencent": 0.0, "qihoo360": loop.time() + 1800 if watch_recheck_seconds > 0 else 0.0}
+    watch_running = {"tencent": False, "qihoo360": False}
+
+    async def _watch_worker(source: str) -> None:
+        try:
+            stats = await recheck_watch_source(source, settings)
+            logger.info("watch recheck %s %s", source, stats)
+        except Exception:
+            logger.exception("watch recheck failed %s", source)
+        finally:
+            watch_running[source] = False
 
     logger.info("scheduler started; enabled=%s", [source for source, value in enabled.items() if value])
     async with heartbeat_context("collector-scheduler", lane="catalog"):
@@ -181,6 +196,16 @@ async def scheduler_loop() -> None:
                     except Exception:
                         logger.exception("hot recheck failed %s", hot_source)
                 next_hot_recheck = loop.time() + hot_recheck_seconds
+            # Watch lane: fire per source as an independent task so a long
+            # watch run never delays hot rechecks or full crawls.
+            if watch_recheck_seconds > 0:
+                for w_source in ("tencent", "qihoo360"):
+                    if not enabled.get(w_source):
+                        continue
+                    if now >= next_watch[w_source] and not watch_running[w_source]:
+                        watch_running[w_source] = True
+                        asyncio.create_task(_watch_worker(w_source))
+                        next_watch[w_source] = loop.time() + watch_recheck_seconds
             due = [source for source in intervals if enabled[source] and now >= next_run[source]]
             if due:
                 results = await asyncio.gather(*(_run_source(source) for source in due))
