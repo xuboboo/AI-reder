@@ -20,6 +20,15 @@ from app.services.normalization import normalize_name
 FUZZY_THRESHOLD = 98
 MAX_MATCHES_PER_NAME = 5
 
+# Decoration suffixes/prefixes that commonly separate one store entry from
+# its display variants (Firefox 标准版 vs Firefox火狐浏览器, 微信 vs 微信PC版).
+# Stripped before exact/fuzzy matching so variants still glue together.
+_DECOR_PATTERN = re.compile(
+    r"(标准版|多功能版|正式版|官方版|专业版|升级版|专版|极速版|旗舰版|豪华版|绿色版|便携版|"
+    r"纯净版|去广告版|流畅版|清爽版|体验版|内测版|试用版|免费版|经典版|高清版|全能版|"
+    r"浏览器版|网页版|电脑版|桌面版|PC版|简体中文版|中文版)"
+)
+
 
 @dataclass
 class ListingHit:
@@ -47,10 +56,15 @@ def classify_unmatched(name: str) -> str:
     return "商店目录中未收录"
 
 
+def _canonicalize(name: str) -> str:
+    """Match-spelling canonical form: normalize + strip decoration suffixes."""
+    return _DECOR_PATTERN.sub("", normalize_name(name))
+
+
 def _index_by_normalized(listings: list[ListingHit]) -> dict[str, list[ListingHit]]:
     idx: dict[str, list[ListingHit]] = defaultdict(list)
     for hit in listings:
-        idx[normalize_name(hit.name)].append(hit)
+        idx[_canonicalize(hit.name)].append(hit)
     return idx
 
 
@@ -64,7 +78,7 @@ def match_names(
     # instead of a full O(len(listings)) scan per unmatched name.
     pools: dict[str, list[tuple[str, ListingHit]]] = defaultdict(list)
     for hit in listings:
-        hn = normalize_name(hit.name)
+        hn = _canonicalize(hit.name)
         if not hn:
             continue
         pools[hn[0]].append((hn, hit))
@@ -81,7 +95,7 @@ def match_names(
             continue
         seen.add(name)
 
-        normalized = normalize_name(name)
+        normalized = _canonicalize(name)
         exact_hits = index.get(normalized, [])
         fuzzy_used = False
         if exact_hits:
