@@ -3,17 +3,21 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+from datetime import datetime
+from pathlib import Path
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app.collectors import COLLECTOR_TYPES
 from app.db import SessionLocal, init_db
-from app.models import SourceExclusion, SourceState
+from app.models import SourceExclusion, SourceState, StoreListing, WatchedItem
 from app.scheduler import scheduler_loop
+from app.services.audit import write_audit
 from app.services.collector_runner import run_collector
 from app.services.notifications import process_pending_once, send_test_notifications
 from app.services.bootstrap import bootstrap_default_workspace
 from app.services.demo import seed_demo_data
+from app.services.watchlist import ListingHit, match_names
 
 
 async def _main() -> None:
@@ -62,6 +66,14 @@ async def _main() -> None:
     ex_import.add_argument("source", choices=[*COLLECTOR_TYPES.keys()])
     ex_import.add_argument("backup_file")
     ex_import.add_argument("--reason", default="imported from bulk cleanup")
+
+    watch = subparsers.add_parser(
+        "watch-import",
+        help="Import a curated name list (one per line) into the watch list; writes an unmatched report to the Desktop",
+    )
+    watch.add_argument("txt_path", nargs="?", default=r"C:\Users\YDSD\Downloads\当前严格热门PC软件_去重完整版.txt")
+    watch.add_argument("--dry-run", action="store_true", help="Match and report only; do not write the database")
+    watch.add_argument("--clear", action="store_true", help="Deactivate existing watch rows before importing")
 
     args = parser.parse_args()
     await init_db()
@@ -193,6 +205,116 @@ async def _main() -> None:
                 await session.commit()
                 print(f"imported {added} exclusions (skipped {len(sids) - added} already present) for {args.source}")
                 return
+    if args.command == "watch-import":
+        names = [
+            line.strip()
+            for line in Path(args.txt_path).read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        async with SessionLocal() as session:
+            rows_all = (
+                await session.execute(
+                    select(
+                        StoreListing.source,
+                        StoreListing.store_item_id,
+                        StoreListing.id,
+                        StoreListing.name,
+                        StoreListing.is_active,
+                        StoreListing.detail_url,
+                    )
+                )
+            ).all()
+            listings = [
+                ListingHit(
+                    source=r.source,
+                    store_item_id=r.store_item_id,
+                    listing_id=r.id,
+                    name=r.name,
+                    is_active=r.is_active,
+                    has_detail_url=bool(r.detail_url),
+                )
+                for r in rows_all
+            ]
+            matches, unmatched = match_names(names, listings)
+
+            by_source: dict[str, int] = {"tencent": 0, "qihoo360": 0}
+            matched_entries: dict[str, list[dict]] = {}
+            for m in matches:
+                for h in m.hits:
+                    by_source[h.source] = by_source.get(h.source, 0) + 1
+                    matched_entries.setdefault(m.name, []).append(
+                        {"source": h.source, "sid": h.store_item_id, "name": h.name}
+                    )
+
+            now = datetime.utcnow().strftime("%Y%m%d_%H%M")
+            report = Path(r"C:\Users\YDSD\Desktop") / f"watch-import报告_{now}.txt"
+            report_lines = [
+                "PC Software Radar — 关注名单导入报告",
+                f"名单文件: {args.txt_path}",
+                f"总行数: {len(names)}",
+                f"去重后唯一名字: {len(matches) + len(unmatched)}",
+                f"匹配成功: {len(matches)} 个名字",
+                f"  腾讯命中: {by_source.get('tencent', 0)} 条 / 360命中: {by_source.get('qihoo360', 0)} 条",
+                f"未匹配: {len(unmatched)} 个名字",
+                "",
+                "【匹配明细】",
+            ]
+            for m in matches:
+                detail = ", ".join(f"{e['source']}:{e['sid']}({e['name']})" for e in matched_entries[m.name])
+                report_lines.append(f"  {m.name} -> {detail}")
+            report_lines.append("")
+            report_lines.append("【未匹配名单】")
+            for u in unmatched:
+                report_lines.append(f"  {u['name']}  <- {u['reason']}")
+            report_text = "\n".join(report_lines)
+            report.write_text("\ufeff" + report_text, encoding="utf-8")
+            print(f"报告已写入: {report}")
+            print(f"匹配 {len(matches)} 个名字, 未匹配 {len(unmatched)} 个")
+
+            if args.dry_run:
+                print("--dry-run: 未写入数据库")
+                return
+
+            if args.clear:
+                await session.execute(
+                    update(WatchedItem).where(WatchedItem.is_active.is_(True)).values(is_active=False)
+                )
+
+            existing = {
+                (row.source, row.store_item_id)
+                for row in (
+                    await session.execute(
+                        select(WatchedItem.source, WatchedItem.store_item_id)
+                        .where(WatchedItem.is_active.is_(True))
+                    )
+                ).all()
+            }
+            added = 0
+            for m in matches:
+                for h in m.hits:
+                    if (h.source, h.store_item_id) in existing:
+                        continue
+                    session.add(
+                        WatchedItem(
+                            source=h.source,
+                            store_item_id=h.store_item_id,
+                            name=h.name,
+                            listing_id=h.listing_id,
+                        )
+                    )
+                    existing.add((h.source, h.store_item_id))
+                    added += 1
+            await session.commit()
+            await write_audit(
+                session,
+                action="watch.import",
+                resource_type="watched_items",
+                metadata={"names": len(matches), "added": added, "file": args.txt_path},
+            )
+            await session.commit()
+            print(f"已写入 {added} 条新关注条目（合并导入，已存在的自动跳过）")
+            return
+
     if args.command == "crawl":
         sources = list(COLLECTOR_TYPES) if args.source == "all" else [args.source]
         for source in sources:
