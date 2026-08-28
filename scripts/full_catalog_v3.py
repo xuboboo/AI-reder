@@ -302,7 +302,7 @@ async def collect_msstore() -> int:
 
 
 async def count_all() -> dict:
-    from sqlalchemy import select
+    from sqlalchemy import func, select
     async with SessionLocal() as s:
         t = await s.scalar(select(func.count()).select_from(StoreListing))
         b = (await s.execute(select(StoreListing.source, func.count()).group_by(StoreListing.source))).all()

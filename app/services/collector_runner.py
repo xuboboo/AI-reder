@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.collectors import COLLECTOR_TYPES
 from app.collectors.base import CollectedItem, CollectorError
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db import SessionLocal
 from app.models import (
     CrawlRun,

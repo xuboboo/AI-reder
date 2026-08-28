@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
+
+from sqlalchemy import select
 
 from app.db import SessionLocal
 from app.models import SourceHealthStatus, SourceState
@@ -89,5 +92,4 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    import json  # noqa: F811
     asyncio.run(main())
