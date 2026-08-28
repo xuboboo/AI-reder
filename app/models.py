@@ -337,6 +337,29 @@ class EvidenceSnapshot(Base):
     listing: Mapped[StoreListing | None] = relationship(back_populates="snapshots")
 
 
+class WatchedItem(Base):
+    """Manual priority list: store items the operator wants build-verified
+    on a fast cadence (watch recheck), independent of the generic rotation.
+    """
+
+    __tablename__ = "watched_items"
+    __table_args__ = (
+        UniqueConstraint("source", "store_item_id", name="uq_watched_source_item"),
+        Index("ix_watched_source_active", "source", "is_active"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    source: Mapped[str] = mapped_column(String(32), index=True)
+    store_item_id: Mapped[str] = mapped_column(String(300))
+    name: Mapped[str] = mapped_column(String(500))
+    listing_id: Mapped[str | None] = mapped_column(
+        ForeignKey("store_listings.id"), nullable=True, index=True
+    )
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
 class SourceState(Base):
     __tablename__ = "source_states"
     __table_args__ = (
