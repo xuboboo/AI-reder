@@ -40,10 +40,10 @@ def test_fuzzy_rescues_decorated_variant() -> None:
         _hit("3", "Firefox 多功能版"),
     ]
     matches, _ = _match(names, listings)
-    # "Firefox火狐浏览器" 即火狐主浏览器, 与标准版/多功能版同属 Firefox 家族,
-    # 宽召回策略下视为同一产品家族, 一并召回.
+    # 精确匹配只召回装饰剥离后同名的变体(标准版/多功能版);
+    # "Firefox火狐浏览器" 是不同产品名, 不再被宽召回连坐.
     assert len(matches) == 1
-    assert set(h.store_item_id for h in matches[0].hits) == {"1", "2", "3"}
+    assert set(h.store_item_id for h in matches[0].hits) == {"2", "3"}
 
 
 def test_canonicalize_glues_suffix_variants() -> None:
@@ -63,14 +63,14 @@ def test_cap_at_five_per_name() -> None:
     assert len(matches[0].hits) == 5
 
 
-def test_short_cjk_prefix_recall() -> None:
+def test_short_cjk_no_prefix_pollution() -> None:
     names = ["QQ"]
     listings = [_hit("1", "QQ音乐"), _hit("2", "QQ拼音输入法"), _hit("3", "QQ游戏")]
     matches, unmatched = _match(names, listings)
-    # 宽召回策略："QQ" 作为前缀应召回 QQ 系全部条目（运营点名 QQ = 腾讯 QQ 系）
-    assert len(matches) == 1
-    assert set(h.store_item_id for h in matches[0].hits) == {"1", "2", "3"}
-    assert unmatched == []
+    # 短词(2字符)只走精确/别名路径, 不参与前缀/包含召回:
+    # "QQ" 不会挂上 QQ音乐/QQ游戏等不同产品, 未匹配则由运营人工别名确认.
+    assert len(matches) == 0
+    assert len(unmatched) == 1
 
 
 def test_inactive_listing_still_matches_but_flagged_in_report() -> None:

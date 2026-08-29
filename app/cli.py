@@ -280,7 +280,14 @@ async def _main() -> None:
                     update(WatchedItem).where(WatchedItem.is_active.is_(True)).values(is_active=False)
                 )
 
-            existing = {
+            # 查全部已有 watch 行(含被 --clear 停用的), 导入时重新激活而非重复插入
+            existing_rows = (
+                await session.execute(
+                    select(WatchedItem).where(WatchedItem.is_active.is_(False))
+                )
+            ).scalars().all()
+            existing_map = {(r.source, r.store_item_id): r for r in existing_rows}
+            active_keys = {
                 (row.source, row.store_item_id)
                 for row in (
                     await session.execute(
@@ -290,9 +297,20 @@ async def _main() -> None:
                 ).all()
             }
             added = 0
+            reactivated = 0
             for m in matches:
                 for h in m.hits:
-                    if (h.source, h.store_item_id) in existing:
+                    key = (h.source, h.store_item_id)
+                    if key in active_keys:
+                        continue
+                    row = existing_map.get(key)
+                    if row is not None:
+                        row.is_active = True
+                        row.name = h.name
+                        if row.listing_id != h.listing_id:
+                            row.listing_id = h.listing_id
+                        reactivated += 1
+                        active_keys.add(key)
                         continue
                     session.add(
                         WatchedItem(
@@ -302,17 +320,17 @@ async def _main() -> None:
                             listing_id=h.listing_id,
                         )
                     )
-                    existing.add((h.source, h.store_item_id))
+                    active_keys.add(key)
                     added += 1
             await session.commit()
             await write_audit(
                 session,
                 action="watch.import",
                 resource_type="watched_items",
-                metadata={"names": len(matches), "added": added, "file": args.txt_path},
+                metadata={"names": len(matches), "added": added, "reactivated": reactivated, "file": args.txt_path},
             )
             await session.commit()
-            print(f"已写入 {added} 条新关注条目（合并导入，已存在的自动跳过）")
+            print(f"已写入 {added} 条新关注条目，重新激活 {reactivated} 条（合并导入，已存在的自动跳过）")
             return
 
     if args.command == "crawl":

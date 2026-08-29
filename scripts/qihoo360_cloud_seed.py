@@ -90,7 +90,7 @@ async def main():
                     await session.flush()
                     print(f"[新增 listing] {sid} {info['name']} ({info['version']})")
                     added += 1
-                # 无论新增与否, 挂 watch
+                # 无论新增与否, 挂 watch (已存在但被停用的也重新激活)
                 watch = await session.scalar(
                     select(WatchedItem).where(
                         WatchedItem.source == "qihoo360",
@@ -104,6 +104,9 @@ async def main():
                         name=info["name"],
                         listing_id=existing.id if existing else None,
                     ))
+                    watchers += 1
+                elif watch.is_active is False:
+                    watch.is_active = True
                     watchers += 1
                 await session.commit()
                 await asyncio.sleep(0.25)
