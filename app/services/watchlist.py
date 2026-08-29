@@ -1,10 +1,14 @@
 """Watch-list import and matching: map operator-curated names onto store listings.
 
 The operator maintains a plain-text list of popular software names. Each name
-is normalized and matched against both catalogs (tencent + qihoo360):
-exact match on normalized_name first, then conservative fuzzy (>=98) so
-variants like "Firefox 标准版" can still glue to "Firefox火狐浏览器" without
-false-positive merges on short CJK names.
+is normalized and matched against both catalogs (tencent + qihoo360) using a
+wide-recall ladder so store-side spelling variants still glue together:
+
+  1. exact canonical match
+  2. containment (query is a substring of a store name, or vice versa)
+  3. prefix match
+  4. fuzzy (>=90) over the full pool with length pre-filter (no first-char
+     bucketing — variants may share no first character at all)
 """
 
 from __future__ import annotations
@@ -17,7 +21,8 @@ from rapidfuzz import fuzz
 
 from app.services.normalization import normalize_name
 
-FUZZY_THRESHOLD = 98
+FUZZY_THRESHOLD = 90
+MIN_UNIQUE_ANCHOR = 2  # containment/prefix matches need more than 2 chars to matter
 MAX_MATCHES_PER_NAME = 5
 
 # Decoration suffixes/prefixes that commonly separate one store entry from
@@ -26,7 +31,9 @@ MAX_MATCHES_PER_NAME = 5
 _DECOR_PATTERN = re.compile(
     r"(标准版|多功能版|正式版|官方版|专业版|升级版|专版|极速版|旗舰版|豪华版|绿色版|便携版|"
     r"纯净版|去广告版|流畅版|清爽版|体验版|内测版|试用版|免费版|经典版|高清版|全能版|"
-    r"浏览器版|网页版|电脑版|桌面版|PC版|简体中文版|中文版)"
+    r"浏览器版|网页版|电脑版|桌面版|PC版|简体中文版|中文版|"
+    r"手机版|单机版|官方正版|客户端|家庭版|个人版|企业版|社区版|测试版|稳定版|"
+    r"64位|32位|x64|x86)"
 )
 
 
@@ -74,14 +81,13 @@ def match_names(
 ) -> tuple[list[MatchResult], list[dict[str, str]]]:
     """Return (matches, unmatched). One MatchResult per unique curated name."""
     index = _index_by_normalized(listings)
-    # Fuzzy candidate index by first character; keeps long CJK names O(nearby)
-    # instead of a full O(len(listings)) scan per unmatched name.
-    pools: dict[str, list[tuple[str, ListingHit]]] = defaultdict(list)
-    for hit in listings:
-        hn = _canonicalize(hit.name)
-        if not hn:
-            continue
-        pools[hn[0]].append((hn, hit))
+    # Full canonical pool for fuzzy/containment ladder (no first-char buckets:
+    # variants like "DefenderUI" vs "Defender UI" still share enough).
+    pool: list[tuple[str, ListingHit]] = [
+        (hn, hit) for hit in listings
+        if (hn := _canonicalize(hit.name))
+    ]
+    pool_by_len = sorted(pool, key=lambda t: len(t[0]))
 
     matches: list[MatchResult] = []
     unmatched: list[dict[str, str]] = []
@@ -96,20 +102,43 @@ def match_names(
         seen.add(name)
 
         normalized = _canonicalize(name)
-        exact_hits = index.get(normalized, [])
+        hits = index.get(normalized, [])
         fuzzy_used = False
-        if exact_hits:
-            hits = exact_hits
-        else:
-            candidates = pools.get(normalized[0] if normalized else "", []) if normalized else []
-            scored = [(fuzz.ratio(normalized, hn), hit) for hn, hit in candidates]
-            strong = [hit for score, hit in scored if score >= FUZZY_THRESHOLD]
-            if strong:
-                hits = strong
-                fuzzy_used = True
-            else:
-                unmatched.append({"name": name, "reason": classify_unmatched(name)})
-                continue
+
+        if not hits and normalized:
+            # 2) containment: name side is substring of store side or vice versa
+            for hn, hit in pool:
+                if min(len(normalized), len(hn)) < MIN_UNIQUE_ANCHOR:
+                    continue
+                if normalized in hn or hn in normalized:
+                    hits.append(hit)
+                    fuzzy_used = True
+            # 3) prefix match: one side starts with the other (>= 3 chars)
+            if not hits and len(normalized) >= MIN_UNIQUE_ANCHOR:
+                for hn, hit in pool:
+                    if len(hn) < MIN_UNIQUE_ANCHOR:
+                        continue
+                    if hn.startswith(normalized) or normalized.startswith(hn):
+                        hits.append(hit)
+                        fuzzy_used = True
+            # 4) fuzzy over full pool with length pre-filter
+            if not hits:
+                lo, hi = max(1, len(normalized) - 6), len(normalized) + 6
+                scored = [
+                    (fuzz.ratio(normalized, hn), hit)
+                    for hn, hit in pool
+                    if lo <= len(hn) <= hi
+                ]
+                strong = sorted(scored, key=lambda s: -s[0])
+                for score, hit in strong:
+                    if score >= FUZZY_THRESHOLD:
+                        hits.append(hit)
+                if hits:
+                    fuzzy_used = True
+
+        if not hits:
+            unmatched.append({"name": name, "reason": classify_unmatched(name)})
+            continue
 
         hits = hits[:MAX_MATCHES_PER_NAME]
         matches.append(MatchResult(name=name, fuzzy_used=fuzzy_used, hits=hits))

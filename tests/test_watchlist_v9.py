@@ -58,13 +58,14 @@ def test_cap_at_five_per_name() -> None:
     assert len(matches[0].hits) == 5
 
 
-def test_short_cjk_no_false_positive() -> None:
+def test_short_cjk_prefix_recall() -> None:
     names = ["QQ"]
     listings = [_hit("1", "QQ音乐"), _hit("2", "QQ拼音输入法"), _hit("3", "QQ游戏")]
     matches, unmatched = match_names(names, listings)
-    # QQ is too short/far from the candidates: no fuzzy match
-    assert len(matches) == 0
-    assert len(unmatched) == 1
+    # 宽召回策略："QQ" 作为前缀应召回 QQ 系全部条目（运营点名 QQ = 腾讯 QQ 系）
+    assert len(matches) == 1
+    assert set(h.store_item_id for h in matches[0].hits) == {"1", "2", "3"}
+    assert unmatched == []
 
 
 def test_inactive_listing_still_matches_but_flagged_in_report() -> None:
