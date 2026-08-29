@@ -361,12 +361,6 @@ let trendChart = null;
 function renderTrend(data) {
   const el = $('#trend-chart');
   if (!data || !data.length) { el.innerHTML = '<div class="empty-state">暂无趋势数据</div>'; return; }
-  // 统计概览卡：过去 14 天真实数据求和（不硬编码）
-  const totalNew = data.reduce((s, d) => s + (Number(d.new) || 0), 0);
-  const totalUpd = data.reduce((s, d) => s + (Number(d.updates) || 0), 0);
-  const nEl = $('#trend-total-new'); if (nEl) nEl.textContent = totalNew;
-  const uEl = $('#trend-total-updates'); if (uEl) uEl.textContent = totalUpd;
-
   const dates = data.map(d => String(d.date || '').slice(5).replace('-', '/'));
   const newVals = data.map(d => Number(d.new) || 0);
   const updVals = data.map(d => Number(d.updates) || 0);
