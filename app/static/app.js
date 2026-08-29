@@ -532,21 +532,31 @@ async function loadCatalog() {
   renderCatalog();
 }
 function dedupeListings(rows) {
-  // 按"名称(归一化) + 发行商"分组：同一软件在不同来源/不同 sid 的商店
-  // 记录归一组；同名不同发行商保持分开（避免误合并同名的不同产品）。
+  // 归并策略：优先软件实体 id（同一实体=同一软件，跨来源同款归一组），
+  // 实体 id 不同但归一化名称相同时也归并（如 QQ浏览器 被拆成两个实体、
+  // 历史散落实体），保证目录展示"一个软件一行"。
   const groups = new Map();
   const normKey = r => (r.name || '').trim().toLowerCase();
-  const pubKey = r => (r.publisher_claimed || '').trim().toLowerCase();
-  const groupKey = r => `${normKey(r)}|${pubKey(r)}`;
+  const keyOf = r => (r.software_id || '');
   const mainScore = x => (x.is_active?2:0) + (x.version_claimed?1:0);
+  // 第一遍按归一化名称建组（合并所有 alt 拼写与散落实体）
+  const byName = new Map();
   for (const r of rows) {
-    const key = groupKey(r);
-    if (!groups.has(key)) { groups.set(key, {main: r, others: []}); continue; }
-    const g = groups.get(key);
-    if (mainScore(r) > mainScore(g.main)) { g.others.push(g.main); g.main = r; }
-    else g.others.push(r);
+    const nk = normKey(r);
+    if (!byName.has(nk)) byName.set(nk, []);
+    byName.get(nk).push(r);
   }
-  return [...groups.values()].map(g => Object.assign({}, g.main, {_other_sources: g.others}));
+  // 每个名称组输出一条主条目（其余为 extra 来源）
+  for (const [, items] of byName) {
+    let main = items[0];
+    const others = [];
+    for (const r of items.slice(1)) {
+      if (mainScore(r) > mainScore(main)) { others.push(main); main = r; }
+      else others.push(r);
+    }
+    groups.set(normKey(main), Object.assign({}, main, {_other_sources: others}));
+  }
+  return [...groups.values()];
 }
 function detailStateBadge(state) {
   return {live: `\u003cspan class="badge succeeded"\u003e可追溯\u003c/span\u003e`, dead: `\u003cspan class="badge failed" title="详情页曾验证为 404（可能已下架），原始快照仍保存在证据仓库"\u003e详情已失效\u003c/span\u003e`, placeholder: `\u003cspan class="badge meta" title="商店推荐位条目，无公开详情页"\u003e占位条目\u003c/span\u003e`}[state] || '';
