@@ -631,7 +631,10 @@ async def run_collector(source: str) -> CrawlRun:
                 (func.length(StoreListing.version_claimed) - func.length(func.replace(StoreListing.version_claimed, ".", "")) + 1 <= 2).desc(),
                 StoreListing.detail_verified_at.asc().nullsfirst(),
                 StoreListing.last_seen_at.desc(),
-            ).limit(settings.tencent_detail_poll_budget)
+            ).limit(
+                settings.qihoo360_detail_poll_budget if source == "qihoo360"
+                else settings.tencent_detail_poll_budget
+            )
             poll_rows = await session.execute(poll_stmt)
             poll_ids = {row[0] for row in poll_rows}
             # Permanently excluded items are dropped before upsert so they can

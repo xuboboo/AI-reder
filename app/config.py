@@ -113,6 +113,7 @@ class Settings(BaseSettings):
     qihoo360_max_list_pages: int = 2000
     qihoo360_detail_concurrency: int = 4
     qihoo360_detail_budget: int = 400
+    qihoo360_detail_poll_budget: int = 2400
     qihoo360_request_delay_seconds: float = 1.0
 
     # Watch list: operator-curated software getting fast build-level checks.
