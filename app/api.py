@@ -601,11 +601,13 @@ async def export_listings(
     source: str | None = None,
     q: str | None = None,
     detail_state: Literal["live", "dead", "placeholder"] | None = None,
+    dedup: bool | None = None,
 ) -> Response:
     """CSV export of listings (filtered like /listings) for offline review.
 
     Useful for triaging entries whose store detail page is dead (verified 404)
-    without paging through the UI.
+    without paging through the UI. Set dedup=true to collapse pure duplicate
+    copies (same source + normalized name + version) into one row each.
     """
     del user
     statement = select(StoreListing).order_by(desc(StoreListing.last_seen_at))
@@ -622,6 +624,18 @@ async def export_listings(
         else:
             statement = statement.where(no_detail, func.length(StoreListing.store_item_id) < 6)
     rows = list((await session.scalars(statement)).all())
+
+    if dedup:
+        # 同来源+归一化名称+版本一致的纯副本只保留最新一条
+        seen: set[tuple[str, str, str]] = set()
+        deduped: list[StoreListing] = []
+        for r in rows:
+            key = (r.source, r.normalized_name or r.name, r.version_claimed or "")
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(r)
+        rows = deduped
 
     buffer = io.StringIO()
     writer = csv.writer(buffer)

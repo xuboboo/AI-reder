@@ -92,6 +92,7 @@ class ListingOut(ORMModel):
     source: str
     store_item_id: str
     name: str
+    normalized_name: str | None
     publisher_claimed: str | None
     version_claimed: str | None
     category: str | None

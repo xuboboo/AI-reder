@@ -523,57 +523,58 @@ function renderEventsTable() {
 
 async function loadCatalog() {
   const params = new URLSearchParams({limit:'500'});
+  state.catalogDedupShown = undefined;
   const q = $('#catalog-query').value.trim(); const source = $('#catalog-source').value; const active = $('#catalog-active').value; const detail = $('#catalog-detail').value;
   if (q) params.set('q',q); if (source) params.set('source',source); if (active) params.set('active',active); if (detail) params.set('detail_state',detail);
-  const rows = await api(`/listings?${params}`);
-  // 合并同实体/同名的多条商店记录：同一软件在多个来源或多个 sid 的记录
-  // 只保留一条主条目，其余聚合为"其他来源"徽章，解决软件目录重复问题。
-  state.listings = dedupeListings(rows);
+  state.catalogRaw = await api(`/listings?${params}`);
+  state.catalogOffset = 500;
   renderCatalog();
 }
 function dedupeListings(rows) {
-  // 归并策略：优先软件实体 id（同一实体=同一软件，跨来源同款归一组），
-  // 实体 id 不同但归一化名称相同时也归并（如 QQ浏览器 被拆成两个实体、
-  // 历史散落实体），保证目录展示"一个软件一行"。
+  // 归并键：优先 DB 归一化名称（吃空格/标点/大小写变体，如 BD Sizer vs
+  // BDSizer、天龙八部:归来 vs 天龙八部·归来），无则本地降级处理。
+  const normFor = r => {
+    let n = (r.normalized_name || r.name || '').trim().toLowerCase();
+    // 本地兜底：去空格 + 全角/半角标点转半角 + 去括号
+    n = n.replace(/[\s\u3000]+/g, '').replace(/[：:·.。··]/g, '');
+    return n;
+  };
   const groups = new Map();
-  const normKey = r => (r.name || '').trim().toLowerCase();
-  const keyOf = r => (r.software_id || '');
   const mainScore = x => (x.is_active?2:0) + (x.version_claimed?1:0);
-  // 第一遍按归一化名称建组（合并所有 alt 拼写与散落实体）
-  const byName = new Map();
   for (const r of rows) {
-    const nk = normKey(r);
-    if (!byName.has(nk)) byName.set(nk, []);
-    byName.get(nk).push(r);
+    const key = normFor(r);
+    if (!groups.has(key)) { groups.set(key, {main: r, others: []}); continue; }
+    const g = groups.get(key);
+    if (mainScore(r) > mainScore(g.main)) { g.others.push(g.main); g.main = r; }
+    else g.others.push(r);
   }
-  // 每个名称组输出一条主条目（其余为 extra 来源）
-  for (const [, items] of byName) {
-    let main = items[0];
-    const others = [];
-    for (const r of items.slice(1)) {
-      if (mainScore(r) > mainScore(main)) { others.push(main); main = r; }
-      else others.push(r);
-    }
-    groups.set(normKey(main), Object.assign({}, main, {_other_sources: others}));
-  }
-  return [...groups.values()];
+  return [...groups.values()].map(g => Object.assign({}, g.main, {_other_sources: g.others}));
 }
 function detailStateBadge(state) {
   return {live: `\u003cspan class="badge succeeded"\u003e可追溯\u003c/span\u003e`, dead: `\u003cspan class="badge failed" title="详情页曾验证为 404（可能已下架），原始快照仍保存在证据仓库"\u003e详情已失效\u003c/span\u003e`, placeholder: `\u003cspan class="badge meta" title="商店推荐位条目，无公开详情页"\u003e占位条目\u003c/span\u003e`}[state] || '';
 }
 function renderCatalog() {
-  const deduped = state.listings || [];
-  $('#catalog-meta').textContent = `显示 ${deduped.length} 个软件`;
-  $('#catalog-table').innerHTML = deduped.length ? deduped.map((item,index)=>{
+  const raw = state.catalogRaw || [];
+  const deduped = dedupeListings(raw);
+  state.catalogDeduped = deduped;
+  const pageSize = 200;
+  const shown = deduped.slice(0, state.catalogDedupShown || pageSize);
+  $('#catalog-meta').textContent = `合并显示 ${deduped.length} 个软件（原始 ${raw.length} 条记录已去重）`;
+  const loadMore = deduped.length > shown.length
+    ? `<tr><td class="empty-state" colspan="8"><button class="button subtle" id="catalog-load-more">加载更多（剩余 ${deduped.length - shown.length}）</button></td></tr>`
+    : '';
+  $('#catalog-table').innerHTML = shown.length ? shown.map((item,index)=>{
     const extra = item._other_sources || [];
     const extrasHtml = extra.length ? `<span class="catalog-extra-sources" title="${escapeHtml(extra.map(e=>`${SOURCE_NAMES[e.source]||e.source}:${e.version_claimed||'最新'}`).join(' · '))}">+${extra.length} 条来源</span>` : '';
     return `<tr data-index="${index}"><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small></div></div></td><td><strong>${escapeHtml(item.version_claimed || '未知')}</strong></td><td>${sourceBadge(item.source)}${extrasHtml}</td><td>${escapeHtml(item.category || '—')}</td><td>${formatDate(item.store_date,false)}</td><td>${escapeHtml(relativeTime(item.last_seen_at))}</td><td>${statusBadge(item.is_active ? 'active' : 'inactive')}</td><td>${detailStateBadge(item.detail_url_state)}</td></tr>\``;
-  }).join('') : '<tr><td class="empty-state" colspan="8">暂无软件条目</td></tr>';
+  }).join('') + loadMore : '<tr><td class="empty-state" colspan="8">暂无软件条目</td></tr>';
   $$('tr[data-index]', $('#catalog-table')).forEach(row => row.addEventListener('click', () => openDetail(deduped[Number(row.dataset.index)])));
+  const more = $('#catalog-load-more');
+  if (more) more.addEventListener('click', () => { state.catalogDedupShown = (state.catalogDedupShown || pageSize) + pageSize; renderCatalog(); });
 }
 
 async function exportCatalog() {
-  const params = new URLSearchParams({});
+  const params = new URLSearchParams({dedup:'true'});
   const q = $('#catalog-query').value.trim(); const source = $('#catalog-source').value; const detail = $('#catalog-detail').value;
   if (q) params.set('q',q); if (source) params.set('source',source); if (detail) params.set('detail_state',detail);
   try {
