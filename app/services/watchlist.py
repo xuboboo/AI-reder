@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from rapidfuzz import fuzz
 
@@ -24,6 +25,14 @@ from app.services.normalization import normalize_name
 FUZZY_THRESHOLD = 90
 MIN_UNIQUE_ANCHOR = 2  # containment/prefix matches need more than 2 chars to matter
 MAX_MATCHES_PER_NAME = 5
+
+# Descriptor words that mark a store entry as a DIFFERENT artifact from the
+# curated name. Only strict different-products (mini-game shells) are filtered:
+# "微信" must not merge with "微信小程序母版", but "微信输入法" and common
+# sibling utilities stay recallable.
+_ARTIFACT_BLACKLIST = re.compile(
+    r"微信小游戏|小游戏|母版|评测|专题|合集|周边|礼包|CDK|攻略"
+)
 
 # Decoration suffixes/prefixes that commonly separate one store entry from
 # its display variants (Firefox 标准版 vs Firefox火狐浏览器, 微信 vs 微信PC版).
@@ -68,6 +77,11 @@ def _canonicalize(name: str) -> str:
     return _DECOR_PATTERN.sub("", normalize_name(name))
 
 
+def raw_name_key(name: str) -> str:
+    """Key used for alias-table lookups: trimmed, lowercased."""
+    return name.strip().lower()
+
+
 def _index_by_normalized(listings: list[ListingHit]) -> dict[str, list[ListingHit]]:
     idx: dict[str, list[ListingHit]] = defaultdict(list)
     for hit in listings:
@@ -75,12 +89,46 @@ def _index_by_normalized(listings: list[ListingHit]) -> dict[str, list[ListingHi
     return idx
 
 
+def _load_aliases() -> dict[str, list[tuple[str, str]]]:
+    """Load operator-verified name -> (source, sid) mappings.
+
+    data/watch_aliases.txt: one line per mapping, format
+    <curated-name><TAB><source>:<sid>(<store-name>). These skip the fuzzy
+    ladder outright: the operator manually confirmed the store entry.
+    """
+    path = Path(__file__).resolve().parent.parent.parent / "data" / "watch_aliases.txt"
+    aliases: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if "\t" not in line:
+                continue
+            name, rest = line.split("\t", 1)
+            name = name.strip()
+            m = re.match(r"^(\w+):([\w]+)", rest.strip())
+            if m:
+                aliases[name].append((m.group(1), m.group(2)))
+    except OSError:
+        pass
+    return aliases
+
+
 def match_names(
     names: list[str],
     listings: list[ListingHit],
+    aliases: dict[str, list[tuple[str, str]]] | None = None,
 ) -> tuple[list[MatchResult], list[dict[str, str]]]:
-    """Return (matches, unmatched). One MatchResult per unique curated name."""
+    """Return (matches, unmatched). One MatchResult per unique curated name.
+
+    aliases: operator-verified name -> [(source, sid)] mappings; pass an empty
+    dict from tests to isolate fixture behaviour from data/watch_aliases.txt.
+    """
+    if aliases is None:
+        aliases = _load_aliases()
     index = _index_by_normalized(listings)
+    listing_by_key = {(h.source, h.store_item_id): h for h in listings}
     # Full canonical pool for fuzzy/containment ladder (no first-char buckets:
     # variants like "DefenderUI" vs "Defender UI" still share enough).
     pool: list[tuple[str, ListingHit]] = [
@@ -102,8 +150,14 @@ def match_names(
         seen.add(name)
 
         normalized = _canonicalize(name)
-        hits = index.get(normalized, [])
-        fuzzy_used = False
+        # 0) operator-verified alias mapping (bypasses fuzzy ladder)
+        alias_hits = [
+            listing_by_key[(src, sid)]
+            for src, sid in aliases.get(raw_name_key(name), [])
+            if (src, sid) in listing_by_key
+        ]
+        hits = alias_hits
+        fuzzy_used = bool(alias_hits)
 
         if not hits and normalized:
             # 2) containment: name side is substring of store side or vice versa
@@ -111,6 +165,8 @@ def match_names(
                 if min(len(normalized), len(hn)) < MIN_UNIQUE_ANCHOR:
                     continue
                 if normalized in hn or hn in normalized:
+                    if _ARTIFACT_BLACKLIST.search(hit.name):
+                        continue
                     hits.append(hit)
                     fuzzy_used = True
             # 3) prefix match: one side starts with the other (>= 3 chars)
@@ -119,6 +175,8 @@ def match_names(
                     if len(hn) < MIN_UNIQUE_ANCHOR:
                         continue
                     if hn.startswith(normalized) or normalized.startswith(hn):
+                        if _ARTIFACT_BLACKLIST.search(hit.name):
+                            continue
                         hits.append(hit)
                         fuzzy_used = True
             # 4) fuzzy over full pool with length pre-filter
