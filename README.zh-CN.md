@@ -72,6 +72,14 @@ PC Software Radar 是一套面向 Windows/PC 软件的**新软件发现、版本
 
 详细说明见 [docs/SOURCE_HEALTH.md](docs/SOURCE_HEALTH.md)。
 
+### 检测时效与发现流水线
+
+- 四通道：热榜快检（每 1h，双源 Top300）、关注名单 watch（每 2h，运营名单）、列表巡检（每 4h，全库粗版本）、详情轮检（每 4h 滚动精修 build）。
+- 版本更新：热门 ≤1h / 关注名单 ≤2h / 普通 ≤4h（触发即精修）；新软件：全量巡检 ≤4h 必被发现。
+- 七道守卫拦截（精度揭示、日期翻转、震荡、跨源重复等），事件流零洪水零误报。
+
+详细说明见 [docs/DETECTION_TIMELINE.md](docs/DETECTION_TIMELINE.md)。
+
 ### 统一运行监控面板
 
 - 独立“运行监控”页面，不再把服务状态藏在系统设置中。
