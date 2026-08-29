@@ -525,15 +525,41 @@ async function loadCatalog() {
   const params = new URLSearchParams({limit:'500'});
   const q = $('#catalog-query').value.trim(); const source = $('#catalog-source').value; const active = $('#catalog-active').value; const detail = $('#catalog-detail').value;
   if (q) params.set('q',q); if (source) params.set('source',source); if (active) params.set('active',active); if (detail) params.set('detail_state',detail);
-  state.listings = await api(`/listings?${params}`); renderCatalog();
+  const rows = await api(`/listings?${params}`);
+  // 合并同实体/同名的多条商店记录：同一软件在多个来源或多个 sid 的记录
+  // 只保留一条主条目，其余聚合为"其他来源"徽章，解决软件目录重复问题。
+  state.listings = dedupeListings(rows);
+  renderCatalog();
+}
+function dedupeListings(rows) {
+  // 按"名称(归一化) + 发行商"分组：同一软件在不同来源/不同 sid 的商店
+  // 记录归一组；同名不同发行商保持分开（避免误合并同名的不同产品）。
+  const groups = new Map();
+  const normKey = r => (r.name || '').trim().toLowerCase();
+  const pubKey = r => (r.publisher_claimed || '').trim().toLowerCase();
+  const groupKey = r => `${normKey(r)}|${pubKey(r)}`;
+  const mainScore = x => (x.is_active?2:0) + (x.version_claimed?1:0);
+  for (const r of rows) {
+    const key = groupKey(r);
+    if (!groups.has(key)) { groups.set(key, {main: r, others: []}); continue; }
+    const g = groups.get(key);
+    if (mainScore(r) > mainScore(g.main)) { g.others.push(g.main); g.main = r; }
+    else g.others.push(r);
+  }
+  return [...groups.values()].map(g => Object.assign({}, g.main, {_other_sources: g.others}));
 }
 function detailStateBadge(state) {
   return {live: `\u003cspan class="badge succeeded"\u003e可追溯\u003c/span\u003e`, dead: `\u003cspan class="badge failed" title="详情页曾验证为 404（可能已下架），原始快照仍保存在证据仓库"\u003e详情已失效\u003c/span\u003e`, placeholder: `\u003cspan class="badge meta" title="商店推荐位条目，无公开详情页"\u003e占位条目\u003c/span\u003e`}[state] || '';
 }
 function renderCatalog() {
-  $('#catalog-meta').textContent = `显示 ${state.listings.length} 个软件条目`;
-  $('#catalog-table').innerHTML = state.listings.length ? state.listings.map((item,index)=>`<tr data-index="${index}"><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small></div></div></td><td><strong>${escapeHtml(item.version_claimed || '未知')}</strong></td><td>${sourceBadge(item.source)}</td><td>${escapeHtml(item.category || '—')}</td><td>${formatDate(item.store_date,false)}</td><td>${escapeHtml(relativeTime(item.last_seen_at))}</td><td>${statusBadge(item.is_active ? 'active' : 'inactive')}</td><td>${detailStateBadge(item.detail_url_state)}</td></tr>`).join('') : '<tr><td class="empty-state" colspan="8">暂无软件条目</td></tr>';
-  $$('tr[data-index]', $('#catalog-table')).forEach(row => row.addEventListener('click', () => openDetail(state.listings[Number(row.dataset.index)])));
+  const deduped = state.listings || [];
+  $('#catalog-meta').textContent = `显示 ${deduped.length} 个软件`;
+  $('#catalog-table').innerHTML = deduped.length ? deduped.map((item,index)=>{
+    const extra = item._other_sources || [];
+    const extrasHtml = extra.length ? `<span class="catalog-extra-sources" title="${escapeHtml(extra.map(e=>`${SOURCE_NAMES[e.source]||e.source}:${e.version_claimed||'最新'}`).join(' · '))}">+${extra.length} 条来源</span>` : '';
+    return `<tr data-index="${index}"><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small></div></div></td><td><strong>${escapeHtml(item.version_claimed || '未知')}</strong></td><td>${sourceBadge(item.source)}${extrasHtml}</td><td>${escapeHtml(item.category || '—')}</td><td>${formatDate(item.store_date,false)}</td><td>${escapeHtml(relativeTime(item.last_seen_at))}</td><td>${statusBadge(item.is_active ? 'active' : 'inactive')}</td><td>${detailStateBadge(item.detail_url_state)}</td></tr>\``;
+  }).join('') : '<tr><td class="empty-state" colspan="8">暂无软件条目</td></tr>';
+  $$('tr[data-index]', $('#catalog-table')).forEach(row => row.addEventListener('click', () => openDetail(deduped[Number(row.dataset.index)])));
 }
 
 async function exportCatalog() {

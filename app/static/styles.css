@@ -278,8 +278,7 @@ th { color: var(--muted); background: var(--surface-2); font-size: 9px; font-wei
 td { font-size: 11px; }
 tbody tr:last-child td { border-bottom: 0; }
 /* Long prose/URL cells (source-health reasons, crawl messages, errors) must
-   wrap instead of inflating the table width (horizontal scrollbar). */
-.wrap-table { table-layout: fixed; width: 100%; min-width: 0; }
+   wrap instead of inflating the table width (horizontal scrollbar). */.wrap-table { table-layout: fixed; width: 100%; min-width: 0; }
 .wrap-table td { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
 .wrap-table th { white-space: nowrap; }
 /* Wide-ish layout: give the prose/URL column the bulk of remaining space. */
@@ -534,4 +533,11 @@ tbody tr:hover td { background: color-mix(in srgb, var(--surface-2) 75%, transpa
 @media (max-width: 760px) {
   .trend-card .legend { display: none; }
   .trend-card .chart { height: 300px; }
+}
+
+/* Catalog dedup: merged extra source badge */
+.catalog-extra-sources{
+  display:inline-block;margin-left:6px;padding:2px 7px;border-radius:99px;
+  background:var(--primary-soft);color:var(--primary);font-size:10px;font-weight:600;
+  vertical-align:middle;cursor:help;
 }
