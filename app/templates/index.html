@@ -142,7 +142,7 @@
           <div class="page-heading compact"><div><span class="eyebrow">动态追踪</span><h1>软件动态</h1><p>追踪每一次首次收录、版本变化与元数据变化。</p></div></div>
           <div class="filter-bar">
             <div class="search-input"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="events-query" placeholder="搜索软件名称"></div>
-            <select id="events-source"><option value="">全部来源</option><option value="tencent">腾讯软件中心</option><option value="qihoo360">360 软件开放平台</option></select>
+            <select id="events-source" class="card-select"><option value="">全部来源</option><option value="tencent">腾讯软件中心</option><option value="qihoo360">360 软件开放平台</option></select>
             <select id="events-type"><option value="">全部事件</option><option value="store_first_seen">新软件</option><option value="store_version_changed">版本更新</option><option value="store_metadata_changed">信息变化</option><option value="library_version_changed">监控库更新</option><option value="library_check_failed">监控失败</option><option value="library_check_recovered">监控恢复</option></select>
             <button class="button subtle" id="events-refresh">刷新</button>
           </div>
@@ -186,18 +186,18 @@
           <div class="page-heading compact"><div><span class="eyebrow">质量门禁</span><h1>质量与复核</h1><p>可疑版本先进入人工复核，安装包只做静态下载、哈希与签名验证，不会执行。</p></div><div class="heading-actions"><button class="button subtle" id="quality-refresh">刷新</button><button class="button primary admin-only" id="open-artifact-form">验证安装包</button></div></div>
           <div class="mini-metrics" id="quality-metrics"></div>
           <div class="dashboard-grid">
-            <article class="card span-2 table-card"><div class="card-header"><div><h2>更新复核队列</h2><p>低置信度、来源冲突、主版本异常跳跃等更新会在通知前被拦截。</p></div><select id="review-status"><option value="pending">待复核</option><option value="">全部状态</option><option value="approved">已通过</option><option value="rejected">已拒绝</option><option value="ignored">已忽略</option></select></div><div class="table-wrap"><table><thead><tr><th>风险</th><th>软件</th><th>版本变化</th><th>来源</th><th>原因</th><th>创建时间</th><th></th></tr></thead><tbody id="review-table"></tbody></table></div></article>
+            <article class="card span-2 table-card"><div class="card-header"><div><h2>更新复核队列</h2><p>低置信度、来源冲突、主版本异常跳跃等更新会在通知前被拦截。</p></div><select id="review-status" class="card-select"><option value="pending">待复核</option><option value="">全部状态</option><option value="approved">已通过</option><option value="rejected">已拒绝</option><option value="ignored">已忽略</option></select></div><div class="table-wrap"><table><thead><tr><th>风险</th><th>软件</th><th>版本变化</th><th>来源</th><th>原因</th><th>创建时间</th><th></th></tr></thead><tbody id="review-table"></tbody></table></div></article>
             <article class="card"><div class="card-header"><div><h2>质量门禁</h2><p>自动放行和人工复核的原则</p></div></div><div class="quality-policy"><div><strong>高可信自动通知</strong><small>官方端点、身份匹配和跨源共识达到阈值。</small></div><div><strong>异常先拦截</strong><small>候选冲突、大版本跳跃、低可信来源不会直接改写当前版本。</small></div><div><strong>证据可回查</strong><small>每个决定保存算法版本、分数组成、原始 URL 与操作审计。</small></div><div><strong>安装包不执行</strong><small>仅计算 SHA-256；Windows 节点额外读取 Authenticode 和文件版本。</small></div></div></article>
           </div>
-          <article class="card table-card"><div class="card-header"><div><h2>制品验证记录</h2><p>支持 URL、期望 SHA-256、发布者匹配和 Windows Authenticode。</p></div><select id="artifact-status"><option value="">全部状态</option><option value="queued">排队</option><option value="downloading">下载中</option><option value="verified">已验证</option><option value="failed">失败</option></select></div><div class="table-wrap"><table><thead><tr><th>文件</th><th>软件</th><th>状态</th><th>SHA-256</th><th>数字签名</th><th>发布者匹配</th><th>时间</th><th></th></tr></thead><tbody id="artifact-table"></tbody></table></div></article>
+          <article class="card table-card"><div class="card-header"><div><h2>制品验证记录</h2><p>支持 URL、期望 SHA-256、发布者匹配和 Windows Authenticode。</p></div><select id="artifact-status" class="card-select"><option value="">全部状态</option><option value="queued">排队</option><option value="downloading">下载中</option><option value="verified">已验证</option><option value="failed">失败</option></select></div><div class="table-wrap"><table><thead><tr><th>文件</th><th>软件</th><th>状态</th><th>SHA-256</th><th>数字签名</th><th>发布者匹配</th><th>时间</th><th></th></tr></thead><tbody id="artifact-table"></tbody></table></div></article>
         </section>
 
         <section class="page" data-page-panel="monitoring">
           <div class="page-heading compact">
             <div><span class="eyebrow">运行监控</span><h1>运行监控</h1><p>统一查看服务实例、任务吞吐、队列积压、通知投递、NATS JetStream、数据库和系统告警。</p></div>
             <div class="heading-actions monitoring-toolbar">
-              <select id="monitoring-window" aria-label="监控时间窗口"><option value="6">最近 6 小时</option><option value="24" selected>最近 24 小时</option><option value="72">最近 3 天</option><option value="168">最近 7 天</option></select>
-              <select id="monitoring-refresh-rate" aria-label="自动刷新间隔"><option value="0">关闭自动刷新</option><option value="15">每 15 秒</option><option value="30" selected>每 30 秒</option><option value="60">每分钟</option></select>
+              <select id="monitoring-window" class="card-select" aria-label="监控时间窗口"><option value="6">最近 6 小时</option><option value="24" selected>最近 24 小时</option><option value="72">最近 3 天</option><option value="168">最近 7 天</option></select>
+              <select id="monitoring-refresh-rate" class="card-select" aria-label="自动刷新间隔"><option value="0">关闭自动刷新</option><option value="15">每 15 秒</option><option value="30" selected>每 30 秒</option><option value="60">每分钟</option></select>
               <button class="button subtle" id="copy-diagnostics">复制诊断信息</button>
               <button class="button primary" id="monitoring-refresh">立即刷新</button>
             </div>
