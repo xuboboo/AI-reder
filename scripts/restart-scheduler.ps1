@@ -1,0 +1,80 @@
+# restart-scheduler.ps1 - graceful scheduler restart on Windows.
+# Kills every app.scheduler process, clears the stale lock, removes phantom
+# heartbeat rows for the dead pids, starts a fresh instance, updates
+# logs\pids.json and waits for the startup log line.
+# Usage: powershell -File scripts\restart-scheduler.ps1
+$ErrorActionPreference = "Continue"
+Set-Location (Split-Path $PSScriptRoot -Parent)
+
+# ---------- 1. find and kill every scheduler process ----------
+$schedulers = @(Get-CimInstance Win32_Process -Filter "Name like '%python%'" |
+    Where-Object { $_.CommandLine -match 'app\.scheduler' })
+$killedPids = @()
+if ($schedulers.Count -eq 0) {
+    Write-Output "[step1] no scheduler process found"
+} else {
+    foreach ($s in $schedulers) {
+        Write-Output "[step1] kill scheduler pid=$($s.ProcessId) ($($s.ExecutablePath))"
+        Stop-Process -Id $s.ProcessId -Force -ErrorAction SilentlyContinue
+        $killedPids += $s.ProcessId
+    }
+}
+Start-Sleep -Seconds 3
+
+# ---------- 2. clear stale instance lock ----------
+if (Test-Path "data\scheduler.lock") {
+    Remove-Item "data\scheduler.lock" -Force
+    Write-Output "[step2] stale lock removed"
+} else {
+    Write-Output "[step2] no lock to remove"
+}
+
+# ---------- 3. drop phantom heartbeat rows for the dead pids ----------
+if ($killedPids.Count -gt 0) {
+    $py = (Resolve-Path ".venv\Scripts\python.exe").Path
+    & $py "scripts\cleanup_stale_heartbeats.py" $killedPids
+}
+
+# ---------- 4. start a fresh detached scheduler ----------
+$python = (Resolve-Path ".venv\Scripts\python.exe").Path
+$proc = Start-Process -FilePath $python -ArgumentList "-m", "app.scheduler" `
+    -WorkingDirectory (Get-Location).Path `
+    -RedirectStandardOutput "logs\scheduler.out.log" `
+    -RedirectStandardError "logs\scheduler.err.log" `
+    -PassThru -WindowStyle Hidden
+Write-Output "[step4] new scheduler pid=$($proc.Id)"
+
+# ---------- 5. update pids.json so ops triage stays correct ----------
+$pidsFile = "logs\pids.json"
+if (Test-Path $pidsFile) {
+    $pids = Get-Content $pidsFile -Raw | ConvertFrom-Json
+    $cols = @($pids.PSObject.Properties.Name)
+    if ($cols -contains "collector_scheduler") {
+        $pids.collector_scheduler = $proc.Id
+    } else {
+        $pids | Add-Member -NotePropertyName "collector_scheduler" -NotePropertyValue $proc.Id
+    }
+    $pids | ConvertTo-Json | Set-Content $pidsFile -Encoding utf8
+    Write-Output "[step5] pids.json updated"
+}
+
+# ---------- 6. health confirmation ----------
+$deadline = (Get-Date).AddSeconds(45)
+$ok = $false
+while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Seconds 3
+    if (-not (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)) {
+        Write-Output "[step6] FATAL: new scheduler exited early"
+        exit 1
+    }
+    $log = Get-Content "logs\scheduler.err.log" -Raw
+    if ($log -match "scheduler started") {
+        $ok = $true
+        break
+    }
+}
+if ($ok) {
+    Write-Output "[step6] health OK: scheduler started"
+} else {
+    Write-Output "[step6] WARN: process alive but startup line not seen yet"
+}
