@@ -8,7 +8,7 @@ def test_javascript_id_selectors_exist_in_html():
     ids = set(re.findall(r'id="([A-Za-z0-9_-]+)"', html))
     selectors = set(re.findall(r"\$\('#([A-Za-z0-9_-]+)'\)", js))
     # Some controls are intentionally rendered after an async API response.
-    dynamic_ids = {"add-search-result"}
+    dynamic_ids = {"add-search-result", "catalog-load-more"}
     missing = sorted(selectors - ids - dynamic_ids)
     assert not missing, missing
 

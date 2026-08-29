@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 
 from app.collectors.qihoo360 import APPID_RE
 from app.config import get_settings
@@ -344,29 +344,75 @@ async def recover_dead_detail_links() -> int:
     return len(restored)
 
 
+async def deactivate_duplicate_copies() -> int:
+    """Deactivate pure duplicate sid copies (same source+name+version).
+
+    Store catalogs legitimately expose the same software through multiple sids
+    (QQ浏览器 x7, WorkBuddy x6). The collector faithfully keeps every sid so
+    upstream changes are never missed; the UI merges by normalized name and
+    CSV export dedups, but raw active rows still count as duplicates in
+    statistics. This routine keeps only the newest listing of each
+    (source, name, version) group active, picking up copies re-activated by
+    the collector after it re-observes them on the store pages.
+    """
+    partition = select(
+        StoreListing.id,
+        func.row_number().over(
+            partition_by=(
+                StoreListing.source,
+                StoreListing.name,
+                func.coalesce(StoreListing.version_claimed, ""),
+            ),
+            order_by=(StoreListing.last_seen_at.desc(), StoreListing.store_item_id),
+        ).label("rn"),
+    ).subquery()
+    async with SessionLocal() as session:
+        dup_ids = (
+            await session.execute(
+                select(partition.c.id).where(partition.c.rn > 1)
+            )
+        ).scalars().all()
+        if dup_ids:
+            await session.execute(
+                update(StoreListing)
+                .where(StoreListing.id.in_(dup_ids), StoreListing.is_active.is_(True))
+                .values(is_active=False)
+            )
+            await session.commit()
+        return len(dup_ids)
+
+
 async def main() -> None:
-    settings = get_settings()
-    await init_db()
-    logger.info("maintenance worker started")
-    last_link_verify = datetime.min.replace(tzinfo=timezone.utc)
-    async with heartbeat_context("maintenance-worker", lane="control"):
-        while True:
-            try:
-                recovered = await recover_stale_tasks()
-                leases = await recover_source_leases()
-                cleaned = await cleanup_history()
-                if recovered or leases or any(cleaned.values()):
-                    logger.info("maintenance recovered=%s source_leases=%s cleaned=%s", recovered, leases, cleaned)
-                now = utcnow()
-                if now - last_link_verify >= timedelta(hours=settings.source_link_verify_interval_hours):
-                    cleared = await verify_source_detail_links()
-                    restored = await recover_dead_detail_links()
-                    last_link_verify = now
-                    if cleared or restored:
-                        logger.info("maintenance source link verify cleared=%s restored=%s", cleared, restored)
-            except Exception:
-                logger.exception("maintenance iteration failed")
-            await asyncio.sleep(settings.maintenance_interval_seconds)
+        settings = get_settings()
+        await init_db()
+        logger.info("maintenance worker started")
+        last_link_verify = datetime.min.replace(tzinfo=timezone.utc)
+        last_dup_clean = datetime.min.replace(tzinfo=timezone.utc)
+        async with heartbeat_context("maintenance-worker", lane="control"):
+            while True:
+                try:
+                    recovered = await recover_stale_tasks()
+                    leases = await recover_source_leases()
+                    cleaned = await cleanup_history()
+                    if recovered or leases or any(cleaned.values()):
+                        logger.info("maintenance recovered=%s source_leases=%s cleaned=%s", recovered, leases, cleaned)
+                    now = utcnow()
+                    if now - last_link_verify >= timedelta(hours=settings.source_link_verify_interval_hours):
+                        cleared = await verify_source_detail_links()
+                        restored = await recover_dead_detail_links()
+                        last_link_verify = now
+                        if cleared or restored:
+                            logger.info("maintenance source link verify cleared=%s restored=%s", cleared, restored)
+                    # 每日压平一次重复副本（同源同名同版本纯副本只留最新一条活跃）。
+                    # 采集器会如实反映商店状态，被复活的副本在次日再压平，保证目录/导出干净。
+                    if now - last_dup_clean >= timedelta(hours=24):
+                        dup = await deactivate_duplicate_copies()
+                        last_dup_clean = now
+                        if dup:
+                            logger.info("maintenance deactivated %d duplicate copy(ies)", dup)
+                except Exception:
+                    logger.exception("maintenance iteration failed")
+                await asyncio.sleep(settings.maintenance_interval_seconds)
 
 
 if __name__ == "__main__":
