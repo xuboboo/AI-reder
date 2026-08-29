@@ -279,9 +279,12 @@ td { font-size: 11px; }
 tbody tr:last-child td { border-bottom: 0; }
 /* Long prose/URL cells (source-health reasons, crawl messages, errors) must
    wrap instead of inflating the table width (horizontal scrollbar). */
+.wrap-table { table-layout: fixed; width: 100%; min-width: 0; }
 .wrap-table td { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
-.wrap-table td:nth-last-child(1) { max-width: 340px; min-width: 120px; }
 .wrap-table th { white-space: nowrap; }
+/* Wide-ish layout: give the prose/URL column the bulk of remaining space. */
+.wrap-table td:nth-last-child(1) { width: 42%; }
+.wrap-table th:nth-last-child(1) { width: 42%; }
 tbody tr:hover td { background: color-mix(in srgb, var(--surface-2) 75%, transparent); }
 .software-cell { display: flex; align-items: center; gap: 10px; min-width: 180px; }
 .software-icon { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; flex: 0 0 auto; background: linear-gradient(135deg, var(--primary-soft), var(--cyan-soft)); color: var(--primary); font-size: 14px; font-weight: 800; overflow: hidden; }
