@@ -274,6 +274,18 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
             if not target_ids:
                 stats["skipped"] = -2
                 return stats
+            now = utcnow()
+            watched_sids = {
+                row.store_item_id
+                for row in (
+                    await session.execute(
+                        select(WatchedItem.store_item_id).where(
+                            WatchedItem.source == source,
+                            WatchedItem.is_active.is_(True),
+                        )
+                    )
+                ).all()
+            }
             for sid in target_ids:
                 listing = await session.scalar(
                     select(StoreListing).where(
@@ -299,7 +311,7 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
                     icon_url=listing.icon_url,
                     os_claimed=listing.os_claimed,
                     description=listing.description,
-                    raw_metadata=listing.raw_metadata or {},
+                    raw_metadata=dict(listing.raw_metadata or {}),
                     evidence_url=listing.detail_url,
                 )
                 try:
@@ -318,6 +330,10 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
                     # payload equals the row except for real release changes —
                     # zero metadata-event churn per recheck cycle.
                     item.version_claimed = parsed.version_claimed
+                    # A successful detail fetch counts as a build-level check:
+                    # mark it so the rotation timestamp (detail_verified_at)
+                    # and watch last_checked_at stay coherent across lanes.
+                    item.raw_metadata["detail_verified"] = True
                 except CollectorError:
                     stats["skipped"] += 1
                     continue
@@ -329,6 +345,15 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
                         session, item, notify=baseline_ready,
                         confirm_client=None, collector=collector,
                     )
+                    if sid in watched_sids:
+                        stamp = await session.scalar(
+                            select(WatchedItem).where(
+                                WatchedItem.source == source,
+                                WatchedItem.store_item_id == sid,
+                            )
+                        )
+                        if stamp is not None:
+                            stamp.last_checked_at = now
                     await session.commit()
                     stats["checked"] += 1
                     if outcome.status in {"new", "changed"}:
