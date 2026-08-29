@@ -357,74 +357,100 @@ function renderOverviewMetrics(stats) {
   $('#overview-metrics').innerHTML = items.map(item => `<article class="metric-card" style="--metric-color:${item.color};--metric-soft:${item.soft}"><div class="metric-top"><span class="metric-label">${item.label}</span><span class="metric-icon">${metricIcon(item.type)}</span></div><strong class="metric-value">${typeof item.value === 'number' ? compactNumber(item.value) : item.value}</strong><div class="metric-foot">${item.foot}</div></article>`).join('');
 }
 
+let trendChart = null;
 function renderTrend(data) {
   const el = $('#trend-chart');
   if (!data || !data.length) { el.innerHTML = '<div class="empty-state">暂无趋势数据</div>'; return; }
-  const w = Math.max(320, el.clientWidth);
-  const h = 258, pad = {l:46, r:46, t:16, b:30};
-  // Each series gets its own friendly axis ceiling so one day's outlier no
-  // longer flattens the other series against the bottom edge.
-  const niceTop = vals => {
-    const rawMax = Math.max(1, ...vals);
-    const mag = Math.pow(10, Math.floor(Math.log10(rawMax)));
-    const step = Math.max(1, mag * (rawMax / mag > 5 ? 2 : 1));
-    return Math.ceil(rawMax / step) * step;
-  };
-  const topNew = niceTop(data.map(d => d.new));
-  const topUpd = niceTop(data.map(d => d.updates));
-  const x = i => pad.l + i * ((w - pad.l - pad.r) / Math.max(data.length - 1, 1));
-  const yScale = top => v => pad.t + (h - pad.t - pad.b) * (1 - v / top);
-  const yNew = yScale(topNew), yUpd = yScale(topUpd);
-  const py = (key, d) => key === 'new' ? yNew(d.new) : yUpd(d.updates);
-  const points = key => data.map((d, i) => `${x(i)},${py(key, d)}`).join(' ');
-  // Shared horizontal grid; left labels read the 新软件 scale, right the 版本更新 scale.
-  const grid = [0, .25, .5, .75, 1].map(v => {
-    const yy = pad.t + (h - pad.t - pad.b) * (1 - v);
-    return `<line class="chart-grid-line" x1="${pad.l}" x2="${w - pad.r}" y1="${yy}" y2="${yy}"/>
-      <text class="chart-axis-label chart-axis-new" x="${pad.l - 7}" y="${yy + 3}" text-anchor="end">${compactNumber(Math.round(topNew * v))}</text>
-      <text class="chart-axis-label chart-axis-update" x="${w - pad.r + 7}" y="${yy + 3}" text-anchor="start">${compactNumber(Math.round(topUpd * v))}</text>`;
-  }).join('');
-  const labels = data.map((d, i) => i % 2 === 0 || i === data.length - 1
-    ? `<text class="chart-axis-label" x="${x(i)}" y="${h - 8}" text-anchor="middle">${(d.date || '').slice(5).replace('-', '/')}</text>` : '').join('');
-  const area = `${pad.l},${h - pad.b} ${points('new')} ${w - pad.r},${h - pad.b}`;
-  const dots = data.map((d, i) => `
-    <g class="chart-dot-group" data-i="${i}">
-      <circle class="chart-dot chart-dot-new" cx="${x(i)}" cy="${yNew(d.new)}" r="3.4"/>
-      <circle class="chart-dot chart-dot-update" cx="${x(i)}" cy="${yUpd(d.updates)}" r="3.4"/>
-    </g>`).join('');
-  // 在每个非零点标注精确数值，省去对轴读数；新软件标在点上方、版本更新在点下方，避免互相遮挡。
-  const valueLabels = data.map((d, i) => [
-    d.new > 0 ? `<text class="chart-value chart-value-new" x="${x(i)}" y="${Math.max(pad.t + 5, yNew(d.new) - 7)}" text-anchor="middle">${compactNumber(d.new)}</text>` : '',
-    d.updates > 0 ? `<text class="chart-value chart-value-update" x="${x(i)}" y="${Math.min(h - pad.b - 5, yUpd(d.updates) + 13)}" text-anchor="middle">${compactNumber(d.updates)}</text>` : ''
-  ].join('')).join('');
-  el.innerHTML = `
-    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="14天动态趋势" style="position:relative">
-      <defs><linearGradient id="area-new" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#5b5ce2" stop-opacity=".22"/><stop offset="1" stop-color="#5b5ce2" stop-opacity="0"/>
-      </linearGradient></defs>
-      ${grid}${labels}
-      <polygon class="chart-area-new" points="${area}"/>
-      <polyline class="chart-line-new" points="${points('new')}"/>
-      <polyline class="chart-line-update" points="${points('updates')}"/>
-      ${dots}${valueLabels}
-    </svg>
-    <div class="chart-tooltip" id="trend-tooltip" hidden></div>`;
-  const tooltip = $('#trend-tooltip', el);
-  el.addEventListener('mousemove', (e) => {
-    const rect = el.getBoundingClientRect();
-    const px = e.clientX - rect.left;
-    const slot = (w - pad.l - pad.r) / Math.max(data.length - 1, 1);
-    const i = Math.max(0, Math.min(data.length - 1, Math.round((px - pad.l) / slot)));
-    const d = data[i];
-    tooltip.innerHTML = `<strong>${escapeHtml(d.date || '')}</strong><span>新软件 <b>${d.new}</b> · 版本更新 <b>${d.updates}</b></span>`;
-    tooltip.hidden = false;
-    const tx = Math.max(pad.l + 40, Math.min(w - 60, x(i)));
-    tooltip.style.left = `${tx}px`;
-    tooltip.style.top = `${Math.max(8, Math.min(yNew(d.new), yUpd(d.updates)) - 14)}px`;
-    // Highlight the hovered day's dots.
-    $$('.chart-dot-group', el).forEach(g => g.classList.toggle('active', Number(g.dataset.i) === i));
+  // 统计概览卡：过去 14 天真实数据求和（不硬编码）
+  const totalNew = data.reduce((s, d) => s + (Number(d.new) || 0), 0);
+  const totalUpd = data.reduce((s, d) => s + (Number(d.updates) || 0), 0);
+  const nEl = $('#trend-total-new'); if (nEl) nEl.textContent = totalNew;
+  const uEl = $('#trend-total-updates'); if (uEl) uEl.textContent = totalUpd;
+
+  const dates = data.map(d => String(d.date || '').slice(5).replace('-', '/'));
+  const newVals = data.map(d => Number(d.new) || 0);
+  const updVals = data.map(d => Number(d.updates) || 0);
+  const AXIS_TEXT = '#64748B';
+
+  if (trendChart) { trendChart.dispose(); trendChart = null; }
+  trendChart = echarts.init(el);
+  trendChart.setOption({
+    color: ['#6366F1', '#06B6D4'],
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      backgroundColor: '#ffffff',
+      borderColor: '#E5E7EB',
+      borderWidth: 1,
+      borderRadius: 8,
+      padding: [10, 14],
+      shadowBlur: 12,
+      shadowColor: 'rgba(15, 23, 42, 0.12)',
+      textStyle: { fontSize: 13, color: '#0F172A' },
+    },
+    legend: {
+      top: 0, right: 0,
+      icon: 'circle',
+      itemWidth: 8, itemHeight: 8,
+      itemGap: 18,
+      textStyle: { fontSize: 13, color: AXIS_TEXT },
+    },
+    grid: { left: 16, right: 16, top: 44, bottom: 16, containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: dates,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: {
+        fontSize: 12.5, color: AXIS_TEXT,
+        fontWeight: 400,
+        hiddenInterval: 0,
+        // 日期较密时每隔一天显示一个刻度
+        interval: dates.length > 10 ? 1 : 0,
+      },
+    },
+    yAxis: {
+      type: 'value',
+      min: 0,
+      minInterval: 1,
+      splitLine: { show: true, lineStyle: { color: '#EEF2F6', width: 1 } },
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { fontSize: 12.5, color: AXIS_TEXT },
+    },
+    series: [
+      {
+        name: '新软件',
+        type: 'bar',
+        data: newVals,
+        barMaxWidth: 20,
+        itemStyle: { borderRadius: [4, 4, 0, 0] },
+        label: {
+          show: true, position: 'top',
+          fontSize: 12, fontWeight: 600,
+          color: '#6366F1',
+          formatter: ({ value }) => value ? value : '',
+        },
+      },
+      {
+        name: '版本更新',
+        type: 'bar',
+        data: updVals,
+        barMaxWidth: 20,
+        itemStyle: { borderRadius: [4, 4, 0, 0] },
+        label: {
+          show: true, position: 'top',
+          fontSize: 12, fontWeight: 600,
+          color: '#06B6D4',
+          formatter: ({ value }) => value ? value : '',
+        },
+      },
+    ],
   });
-  el.addEventListener('mouseleave', () => { tooltip.hidden = true; $$('.chart-dot-group', el).forEach(g => g.classList.remove('active')); });
+  if (!window._trendResizeBound) {
+    window.addEventListener('resize', () => { trendChart && trendChart.resize(); });
+    window._trendResizeBound = true;
+  }
 }
 
 function renderDonut(rows) {

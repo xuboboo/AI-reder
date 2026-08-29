@@ -117,9 +117,14 @@
           <div class="alert-banner warning" id="config-warning" hidden><svg viewBox="0 0 24 24"><path d="M12 9v4m0 4h.01M10.3 4.2 2.7 17.5A1.7 1.7 0 0 0 4.2 20h15.6a1.7 1.7 0 0 0 1.5-2.5L13.7 4.2a2 2 0 0 0-3.4 0Z"/></svg><div><strong>上线前还有配置项需要处理</strong><p id="config-warning-text"></p></div><button data-page="settings">查看配置</button></div>
           <div class="metric-grid" id="overview-metrics"></div>
           <div class="dashboard-grid">
-            <article class="card chart-card span-2">
-              <div class="card-header"><div><h2>14 天动态趋势</h2><p>新软件与版本更新的检测量</p></div><div class="legend"><span><i class="legend-new"></i>新软件<small class="legend-axis">左轴</small></span><span><i class="legend-update"></i>版本更新<small class="legend-axis">右轴</small></span></div></div>
+            <article class="card chart-card span-2 trend-card">
+              <div class="card-header trend-header"><div><h2>14 天动态趋势</h2><p>新软件与版本更新的数量统计</p></div><div class="legend"><span><i class="legend-new"></i>新软件</span><span><i class="legend-update"></i>版本更新</span></div></div>
+              <div class="trend-summary">
+                <div class="trend-stat trend-stat-new"><span>14 天新增软件</span><strong id="trend-total-new">0</strong></div>
+                <div class="trend-stat trend-stat-update"><span>14 天版本更新</span><strong id="trend-total-updates">0</strong></div>
+              </div>
               <div class="chart" id="trend-chart"><div class="skeleton chart-skeleton"></div></div>
+              <div class="trend-footnote">统计过去 14 天内每天新软件的数量和版本更新的数量</div>
             </article>
             <article class="card">
               <div class="card-header"><div><h2>来源覆盖</h2><p>当前目录条目分布</p></div></div>
@@ -320,6 +325,7 @@
     </form>
   </dialog>
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
-  <script src="/static/app.js?v={{ js_version }}"></script>
+  <script src="/static/vendor/echarts.min.js"></script>
+<script src="/static/app.js?v={{ js_version }}"></script>
 </body>
 </html>
