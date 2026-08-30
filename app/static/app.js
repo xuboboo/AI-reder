@@ -358,6 +358,10 @@ function renderOverviewMetrics(stats) {
 }
 
 let trendChart = null;
+// 卡片头部的 HTML 图例仅在小屏会被 CSS 隐藏，此时改用图表内置图例
+function trendLegendShown() {
+  return window.matchMedia('(max-width: 760px)').matches;
+}
 function renderTrend(data) {
   const el = $('#trend-chart');
   if (!data || !data.length) { el.innerHTML = '<div class="empty-state">暂无趋势数据</div>'; return; }
@@ -368,6 +372,7 @@ function renderTrend(data) {
 
   if (trendChart) { trendChart.dispose(); trendChart = null; }
   trendChart = echarts.init(el);
+  const legendShown = trendLegendShown();
   trendChart.setOption({
     color: ['#6366F1', '#06B6D4'],
     tooltip: {
@@ -388,8 +393,9 @@ function renderTrend(data) {
       itemWidth: 8, itemHeight: 8,
       itemGap: 18,
       textStyle: { fontSize: 13, color: AXIS_TEXT },
+      show: legendShown,
     },
-    grid: { left: 16, right: 16, top: 44, bottom: 16, containLabel: true },
+    grid: { left: 16, right: 16, top: legendShown ? 44 : 22, bottom: 16, containLabel: true },
     xAxis: {
       type: 'category',
       data: dates,
@@ -398,7 +404,6 @@ function renderTrend(data) {
       axisLabel: {
         fontSize: 12.5, color: AXIS_TEXT,
         fontWeight: 400,
-        hiddenInterval: 0,
         // 日期较密时每隔一天显示一个刻度
         interval: dates.length > 10 ? 1 : 0,
       },
@@ -442,7 +447,11 @@ function renderTrend(data) {
     ],
   });
   if (!window._trendResizeBound) {
-    window.addEventListener('resize', () => { trendChart && trendChart.resize(); });
+    window.addEventListener('resize', () => {
+      if (!trendChart) return;
+      trendChart.setOption({ legend: { show: trendLegendShown() }, grid: { top: trendLegendShown() ? 44 : 22 } });
+      trendChart.resize();
+    });
     window._trendResizeBound = true;
   }
 }
