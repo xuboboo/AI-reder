@@ -350,6 +350,22 @@ tbody tr:hover td { background: color-mix(in srgb, var(--surface-2) 75%, transpa
 .api-key-item { padding: 12px 0; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .api-key-item:last-child { border-bottom: 0; }.api-key-item strong, .api-key-item small { display: block; }.api-key-item strong { font-size: 11px; }.api-key-item small { color: var(--muted); font-size: 9px; margin-top: 3px; }
 
+.report-form { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; padding: 18px; }
+.report-form label { display: grid; gap: 7px; color: var(--muted); font-size: 10px; font-weight: 700; }
+.report-form input { width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 10px; background-color: var(--surface-2); color: var(--text); padding: 0 12px; outline: none; }
+.report-form input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.report-form label.report-check { display: flex; align-items: center; gap: 8px; align-self: end; min-height: 42px; }
+.report-form label.report-check input { width: 16px; height: 16px; min-height: auto; }
+.report-switch { display: flex; align-items: center; gap: 8px; font-size: 10px; font-weight: 700; color: var(--muted); cursor: pointer; }
+.report-switch input { width: 38px; height: 21px; appearance: none; border: 0; border-radius: 999px; background: var(--line-strong); position: relative; cursor: pointer; transition: .2s; }
+.report-switch input::after { content: ""; position: absolute; width: 17px; height: 17px; border-radius: 50%; left: 2px; top: 2px; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); transition: .2s; }
+.report-switch input:checked { background: var(--primary); }
+.report-switch input:checked::after { transform: translateX(17px); }
+.report-status { padding: 14px 18px 0; color: var(--muted); font-size: 10px; line-height: 1.8; }
+.report-status strong { color: var(--text); }
+.report-actions { display: flex; gap: 8px; }
+@media (max-width: 720px) { .report-form { grid-template-columns: 1fr; } }
+
 .drawer { position: fixed; z-index: 70; right: 0; top: 0; bottom: 0; width: min(520px, 92vw); background: var(--surface); border-left: 1px solid var(--line); box-shadow: var(--shadow-lg); transform: translateX(102%); transition: transform .28s var(--ease); }
 .drawer.is-open { transform: translateX(0); }
 .drawer-backdrop { position: fixed; z-index: 60; inset: 0; border: 0; background: rgba(4,9,20,.42); opacity: 0; visibility: hidden; transition: .2s; backdrop-filter: blur(3px); }

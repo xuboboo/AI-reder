@@ -165,6 +165,13 @@ services:
       api:
         condition: service_healthy
 
+  report-worker:
+    <<: *app-common
+    command: ["python", "-m", "app.workers.report_worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+
   maintenance-worker:
     <<: *app-common
     command: ["python", "-m", "app.workers.maintenance"]

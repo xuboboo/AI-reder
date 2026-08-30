@@ -34,6 +34,7 @@ $services = [ordered]@{
   "monitor_scheduler"   = "app.workers.monitor_scheduler"
   "collector_scheduler" = "app.scheduler"
   "notifier"            = "app.notifier"
+  "report_worker"       = "app.workers.report_worker"
   "maintenance"         = "app.workers.maintenance"
   "source_health"       = "app.workers.source_health_worker"
 }

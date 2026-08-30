@@ -322,6 +322,64 @@ class WatchRuleOut(ORMModel):
     updated_at: datetime
 
 
+class EmailReportSettingsUpdate(BaseModel):
+    is_enabled: bool | None = None
+    smtp_host: str | None = Field(default=None, min_length=1, max_length=200)
+    smtp_port: int | None = Field(default=None, ge=1, le=65535)
+    smtp_use_ssl: bool | None = None
+    smtp_username: str | None = Field(default=None, min_length=1, max_length=320)
+    # Only set when the operator supplies a new one; absent/empty keeps the old.
+    smtp_password: str | None = Field(default=None, max_length=500)
+    sender: str | None = Field(default=None, max_length=500)
+    recipients: list[str] | None = Field(default=None, max_length=50)
+    interval_hours: int | None = Field(default=None, ge=1, le=720)
+    archive_days: int | None = Field(default=None, ge=0, le=3650)
+    subject_prefix: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class EmailReportSettingsOut(ORMModel):
+    id: str
+    is_enabled: bool
+    smtp_host: str
+    smtp_port: int
+    smtp_use_ssl: bool
+    smtp_username: str
+    smtp_password_masked: str = ""
+    sender: str
+    recipients: list[str]
+    interval_hours: int
+    archive_days: int
+    subject_prefix: str
+    last_report_at: datetime | None
+    last_report_status: str | None
+    last_report_error: str | None
+    last_report_new_count: int
+    last_report_version_count: int
+    last_report_disappeared_count: int
+    last_report_path: str | None
+    consecutive_failures: int
+    next_report_at: datetime | None = None
+
+
+class EmailReportSendNow(BaseModel):
+    window_hours: float | None = Field(default=None, ge=1, le=720)
+
+
+class EmailReportLogOut(ORMModel):
+    id: str
+    status: str
+    window_start: datetime
+    window_end: datetime
+    new_count: int
+    version_count: int
+    disappeared_count: int
+    major_count: int
+    recipients: list[str]
+    storage_path: str | None
+    error: str | None
+    created_at: datetime
+
+
 class TeamUserCreate(BaseModel):
     email: EmailStr
     display_name: str = Field(min_length=1, max_length=160)

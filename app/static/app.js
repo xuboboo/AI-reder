@@ -673,6 +673,69 @@ async function crawlAll(button) {
 async function loadNotificationsPage() {
   const [notifications,channels,rules] = await Promise.all([api('/notifications?limit=300'),api('/channels'),api('/watch-rules')]);
   Object.assign(state,{notifications,channels,rules}); renderNotificationMetrics(); renderChannels(); renderRules(); renderNotificationQueue();
+  loadEmailReport();
+}
+async function loadEmailReport() {
+  const [cfg,logs] = await Promise.all([api('/email-report/settings'),api('/email-report/logs?limit=20')]);
+  Object.assign(state,{emailReport:cfg,emailReportLogs:logs}); renderEmailReport();
+}
+function renderEmailReport() {
+  const cfg = state.emailReport; if (!cfg) return;
+  $('#email-report-enabled').checked = !!cfg.is_enabled;
+  $('#email-report-smtp-host').value = cfg.smtp_host || '';
+  $('#email-report-smtp-port').value = cfg.smtp_port || 465;
+  $('#email-report-smtp-ssl').checked = !!cfg.smtp_use_ssl;
+  $('#email-report-smtp-username').value = cfg.smtp_username || '';
+  $('#email-report-smtp-password').value = '';
+  $('#email-report-smtp-password').placeholder = cfg.smtp_password_masked ? `已配置：${cfg.smtp_password_masked}，留空不修改` : '客户端授权码';
+  $('#email-report-sender').value = cfg.sender || '';
+  $('#email-report-recipients').value = (cfg.recipients || []).join(', ');
+  $('#email-report-interval').value = cfg.interval_hours || 48;
+  $('#email-report-archive-days').value = cfg.archive_days || 30;
+  $('#email-report-subject-prefix').value = cfg.subject_prefix || '';
+  const lines = [];
+  if (cfg.last_report_at) lines.push(`上次发送：<strong>${formatDate(cfg.last_report_at)}</strong> · 新软件 <strong>${cfg.last_report_new_count}</strong> · 版本更新 <strong>${cfg.last_report_version_count}</strong> · 疑似下架 <strong>${cfg.last_report_disappeared_count}</strong>`);
+  else lines.push('尚未发送过报表');
+  if (cfg.is_enabled) lines.push(cfg.next_report_at ? `下次预计发送：<strong>${formatDate(cfg.next_report_at)}</strong>` : '启用后按汇总周期自动发送');
+  else lines.push('当前未启用');
+  if (cfg.last_report_status === 'failed') lines.push(`最近状态：<strong style="color:var(--orange)">失败</strong>（连续 ${cfg.consecutive_failures} 次）${cfg.last_report_error ? `：${escapeHtml(cfg.last_report_error)}` : ''}`);
+  else if (cfg.last_report_status === 'sending') lines.push('最近状态：<strong>生成中…</strong>');
+  else if (cfg.last_report_status === 'sent') lines.push(`最近状态：<strong style="color:var(--green)">成功</strong>${cfg.last_report_path ? ` · 留档 ${escapeHtml(cfg.last_report_path)}` : ''}`);
+  $('#email-report-status').innerHTML = lines.join('<br>');
+  $('#email-report-logs').innerHTML = (state.emailReportLogs||[]).length ? state.emailReportLogs.map(log=>`<tr><td>${formatDate(log.created_at)}</td><td>${statusBadge(log.status)}</td><td title="${escapeHtml(`${log.window_start} ~ ${log.window_end}`)}">${formatDate(log.window_start,false)} ~ ${formatDate(log.window_end,false)}</td><td>${log.new_count}</td><td>${log.version_count}</td><td>${log.major_count}</td><td>${log.disappeared_count}</td><td>${escapeHtml((log.recipients||[]).join(', ')||'—')}</td><td><span class="error-text" title="${escapeHtml(log.error||'')}">${escapeHtml(log.error||(log.storage_path?'已留档':'—'))}</span></td></tr>`).join('') : '<tr><td class="empty-state" colspan="9">暂无发送记录</td></tr>';
+  applyRoleVisibility();
+}
+async function saveEmailReport(event){
+  const btn = event.currentTarget; setLoading(btn,true);
+  const body = {
+    is_enabled: $('#email-report-enabled').checked,
+    smtp_host: $('#email-report-smtp-host').value.trim(),
+    smtp_port: Number($('#email-report-smtp-port').value) || 465,
+    smtp_use_ssl: $('#email-report-smtp-ssl').checked,
+    smtp_username: $('#email-report-smtp-username').value.trim(),
+    sender: $('#email-report-sender').value.trim(),
+    recipients: String($('#email-report-recipients').value||'').split(/[,，]/).map(s=>s.trim()).filter(Boolean),
+    interval_hours: Number($('#email-report-interval').value) || 48,
+    archive_days: Number($('#email-report-archive-days').value) || 30,
+    subject_prefix: $('#email-report-subject-prefix').value.trim(),
+  };
+  const pwd = $('#email-report-smtp-password').value;
+  if (pwd) body.smtp_password = pwd;
+  try { await api('/email-report/settings',{method:'PATCH',body:JSON.stringify(body)}); toast('配置已保存','','success'); loadEmailReport(); }
+  catch(e){ toast('保存失败',e.message,'error'); }
+  finally { setLoading(btn,false); }
+}
+async function testEmailReport(event){
+  const btn = event.currentTarget; setLoading(btn,true);
+  try { const r = await api('/email-report/test',{method:'POST'}); if(r.status==='sent') toast('测试邮件已发送','','success'); else throw new Error(r.error||'发送失败'); }
+  catch(e){ toast('测试失败',e.message,'error'); }
+  finally { setLoading(btn,false); loadEmailReport(); }
+}
+async function sendEmailReportNow(event){
+  const btn = event.currentTarget; setLoading(btn,true);
+  try { const r = await api('/email-report/send-now',{method:'POST',body:JSON.stringify({})}); if(r.status==='sent') toast('报表已发送',`新软件 ${r.new_count} · 版本更新 ${r.version_count}`,'success'); else throw new Error(r.error||'发送失败'); }
+  catch(e){ toast('发送失败',e.message,'error'); }
+  finally { setLoading(btn,false); loadEmailReport(); }
 }
 function renderNotificationMetrics() {
   const counts = {pending:0,sending:0,retry:0,sent:0,dead:0}; state.notifications.forEach(n=>counts[n.status]=(counts[n.status]||0)+1);
@@ -989,6 +1052,7 @@ function wireEvents(){
   $$('[data-close-dialog]').forEach(el=>el.addEventListener('click',()=>{const d=el.closest('dialog');if(d){try{d.close('cancel');}catch{}}})); $$('[data-close-drawer]').forEach(el=>el.addEventListener('click',closeDetail));
   $('#add-channel').addEventListener('click',openChannelModal); $('#channel-type').addEventListener('change',e=>$('#channel-fields').innerHTML=channelFieldMarkup(e.target.value));
   $('#channel-form').addEventListener('submit',submitChannel); $('#add-rule').addEventListener('click',()=>openRuleModal()); $('#rule-form').addEventListener('submit',submitRule);
+  $('#email-report-save').addEventListener('click',saveEmailReport); $('#email-report-test').addEventListener('click',testEmailReport); $('#email-report-send-now').addEventListener('click',sendEmailReportNow);
   $('#add-user').addEventListener('click',()=>{$('#user-form').reset();$('#user-modal').showModal();}); $('#user-form').addEventListener('submit',submitUser);
   $('#add-api-key').addEventListener('click',()=>{$('#api-key-form').reset();$('#api-key-modal').showModal();}); $('#api-key-form').addEventListener('submit',submitApiKey);
   $('#change-password').addEventListener('click',()=>{$('#password-form').reset();$('#password-modal').showModal();}); $('#password-form').addEventListener('submit',submitPassword);

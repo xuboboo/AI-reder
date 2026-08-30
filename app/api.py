@@ -27,6 +27,8 @@ from app.models import (
     CrawlRun,
     CrawlStatus,
     DiscoveryEvent,
+    EmailReportLog,
+    EmailReportSettings,
     EventType,
     LoginAttempt,
     MonitoringCheck,
@@ -56,6 +58,10 @@ from app.schemas import (
     ChangePasswordIn,
     CrawlRunOut,
     DashboardStats,
+    EmailReportLogOut,
+    EmailReportSendNow,
+    EmailReportSettingsOut,
+    EmailReportSettingsUpdate,
     EventOut,
     ListingOut,
     LoginIn,
@@ -95,6 +101,7 @@ from app.security import (
 )
 from app.services.audit import write_audit
 from app.services.collector_runner import _lease_owner_alive, make_lease_owner, run_collector
+from app.services.email_report import run_report_and_record
 from app.services.normalization import like_escape
 from app.services.source_health import (
     ensure_source_state,
@@ -1185,6 +1192,209 @@ async def delete_watch_rule(
     await session.delete(row)
     await session.commit()
     return {"status": "deleted"}
+
+
+async def _get_email_report_settings(session: AsyncSession, workspace_id: str) -> EmailReportSettings:
+    from sqlalchemy.exc import IntegrityError
+
+    row = await session.scalar(
+        select(EmailReportSettings).where(EmailReportSettings.workspace_id == workspace_id)
+    )
+    if row is None:
+        row = EmailReportSettings(workspace_id=workspace_id)
+        session.add(row)
+        try:
+            await session.flush()
+            await session.commit()
+        except IntegrityError:
+            # Concurrent requests raced to create the single row; the loser
+            # reuses the committed one.
+            await session.rollback()
+            row = await session.scalar(
+                select(EmailReportSettings).where(EmailReportSettings.workspace_id == workspace_id)
+            )
+            if row is None:
+                raise
+        await session.refresh(row)
+    return row
+
+
+def _clean_report_header_field(value: str | None, label: str) -> str | None:
+    """Reject CR/LF in email-header-bound values: a crafted payload could
+    otherwise smuggle extra headers (Bcc, Reply-To, ...) into outgoing mail."""
+    if value is None:
+        return None
+    if "\r" in value or "\n" in value:
+        raise HTTPException(status_code=422, detail=f"{label} 不能包含换行符")
+    return value.strip()
+
+
+def _valid_email_address(value: str) -> bool:
+    # Deliberately permissive (RFC-ish shape) but rejects CR/LF, spaces and
+    # obviously malformed values that would fail at SMTP time anyway.
+    if "\r" in value or "\n" in value or " " in value or "\t" in value:
+        return False
+    if value.count("@") != 1:
+        return False
+    local, _, domain = value.partition("@")
+    return bool(local) and "." in domain and domain.startswith((".", "-")) is False
+
+
+def _email_report_out(row: EmailReportSettings, settings: Settings) -> EmailReportSettingsOut:
+    masked = ""
+    if row.smtp_password_encrypted:
+        try:
+            masked = _mask(decrypt_secret(row.smtp_password_encrypted, settings))
+        except Exception:
+            masked = "••••"
+    next_report_at = None
+    if row.is_enabled:
+        base = ensure_utc(row.last_report_at) or ensure_utc(row.created_at)
+        next_report_at = base + timedelta(hours=row.interval_hours)
+    return EmailReportSettingsOut(
+        id=row.id,
+        is_enabled=row.is_enabled,
+        smtp_host=row.smtp_host,
+        smtp_port=row.smtp_port,
+        smtp_use_ssl=row.smtp_use_ssl,
+        smtp_username=row.smtp_username,
+        smtp_password_masked=masked,
+        sender=row.sender,
+        recipients=list(row.recipients),
+        interval_hours=row.interval_hours,
+        archive_days=row.archive_days,
+        subject_prefix=row.subject_prefix,
+        last_report_at=ensure_utc(row.last_report_at),
+        last_report_status=row.last_report_status,
+        last_report_error=row.last_report_error,
+        last_report_new_count=row.last_report_new_count,
+        last_report_version_count=row.last_report_version_count,
+        last_report_disappeared_count=row.last_report_disappeared_count,
+        last_report_path=row.last_report_path,
+        consecutive_failures=row.consecutive_failures,
+        next_report_at=next_report_at,
+    )
+
+
+@router.get("/email-report/settings", response_model=EmailReportSettingsOut)
+async def get_email_report_settings(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> EmailReportSettingsOut:
+    row = await _get_email_report_settings(session, user.workspace_id)
+    return _email_report_out(row, settings)
+
+
+@router.patch("/email-report/settings", response_model=EmailReportSettingsOut)
+async def update_email_report_settings(
+    data: EmailReportSettingsUpdate,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> EmailReportSettingsOut:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    row = await _get_email_report_settings(session, user.workspace_id)
+    changes = data.model_dump(exclude_unset=True)
+    password = changes.pop("smtp_password", None)
+    if password:
+        row.smtp_password_encrypted = encrypt_secret(password, settings)
+    # Header-bound values: strip CR/LF so no header injection reaches the mail.
+    for field in ("smtp_host", "smtp_username", "sender", "subject_prefix"):
+        if changes.get(field) is not None:
+            changes[field] = _clean_report_header_field(changes[field], field)
+    if changes.get("recipients") is not None:
+        cleaned = []
+        for recipient in changes["recipients"]:
+            recipient = str(recipient).strip()
+            if not recipient:
+                continue
+            if not _valid_email_address(recipient):
+                raise HTTPException(status_code=422, detail=f"收件人邮箱格式不正确：{recipient}")
+            cleaned.append(recipient)
+        if not cleaned:
+            raise HTTPException(status_code=422, detail="至少需要一个收件人邮箱")
+        changes["recipients"] = cleaned
+    for key, value in changes.items():
+        setattr(row, key, value)
+    await write_audit(session, action="email_report.settings_updated", user=user, request=request, resource_type="email_report", resource_id=row.id)
+    await session.commit()
+    await session.refresh(row)
+    return _email_report_out(row, settings)
+
+
+@router.post("/email-report/test")
+async def test_email_report(
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, str]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    row = await _get_email_report_settings(session, user.workspace_id)
+    from app.services.email_report import send_report_email
+
+    try:
+        await send_report_email(
+            row,
+            f"{(row.subject_prefix or '').strip() or 'PC软件雷达'} 测试邮件",
+            "这是一封来自 PC 软件雷达的测试邮件。\n\n如果收到此邮件，说明邮件汇总报表的 SMTP 配置正确。",
+            None,
+            None,
+            settings,
+        )
+        result = {"status": "sent"}
+    except Exception as exc:
+        result = {"status": "failed", "error": str(exc)}
+    await write_audit(session, action="email_report.tested", user=user, request=request, resource_type="email_report", resource_id=row.id, metadata=result)
+    await session.commit()
+    return result
+
+
+@router.post("/email-report/send-now")
+async def send_email_report_now(
+    data: EmailReportSendNow | None = None,
+    request: Request = None,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, object]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    row = await _get_email_report_settings(session, user.workspace_id)
+    if not row.is_enabled:
+        raise HTTPException(status_code=400, detail="请先启用邮件汇总报表并完善 SMTP 配置")
+    window_hours = (data or EmailReportSendNow()).window_hours
+    result = await run_report_and_record(
+        session,
+        row,
+        settings,
+        window_hours=window_hours,
+    )
+    await write_audit(session, action="email_report.send_now", user=user, request=request, resource_type="email_report", resource_id=row.id, metadata={"window_hours": window_hours, "status": result.get("status")})
+    await session.commit()
+    return result
+
+
+@router.get("/email-report/logs", response_model=list[EmailReportLogOut])
+async def list_email_report_logs(
+    limit: int = Query(default=20, ge=1, le=200),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> list[EmailReportLog]:
+    return list(
+        (
+            await session.scalars(
+                select(EmailReportLog)
+                .where(EmailReportLog.workspace_id == user.workspace_id)
+                .order_by(desc(EmailReportLog.created_at))
+                .limit(limit)
+            )
+        ).all()
+    )
 
 
 @router.get("/team", response_model=list[UserOut])

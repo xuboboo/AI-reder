@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+aiosqlite:///./data/radar.db"
     snapshot_dir: Path = Path("./data/snapshots")
     import_dir: Path = Path("./data/imports")
+    artifact_dir: Path = Path("./data/artifacts")
+    # Archived Excel digests sent by the email report channel.
+    report_dir: Path = Path("./data/reports")
     user_agent: str = "PCSoftwareRadar/6.0 (+https://example.com/bot)"
     contact_email: str = "ops@example.com"
     respect_robots: bool = True
@@ -162,6 +165,8 @@ class Settings(BaseSettings):
     notification_send_delay_seconds: float = 0.2
     notification_source_allowlist: list[str] = Field(default_factory=list)
     notification_name_keywords: list[str] = Field(default_factory=list)
+    # Email digest worker cadence (config stored in the dashboard, not env).
+    email_report_poll_seconds: int = 300
 
 
     # Distributed task fabric and monitoring engine.
@@ -284,6 +289,7 @@ class Settings(BaseSettings):
         self.snapshot_dir.mkdir(parents=True, exist_ok=True)
         self.import_dir.mkdir(parents=True, exist_ok=True)
         self.artifact_dir.mkdir(parents=True, exist_ok=True)
+        self.report_dir.mkdir(parents=True, exist_ok=True)
         if self.database_url.startswith("sqlite"):
             db_path = self.database_url.rsplit("///", 1)[-1]
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)

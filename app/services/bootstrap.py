@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.config import get_settings
 from app.db import SessionLocal
-from app.models import EventType, User, UserRole, WatchRule, Workspace
+from app.models import EmailReportSettings, EventType, User, UserRole, WatchRule, Workspace
 from app.security import hash_password
 
 logger = logging.getLogger(__name__)
@@ -59,6 +59,13 @@ async def bootstrap_default_workspace() -> None:
                         is_enabled=True,
                     )
                 )
+
+            report_settings = await session.scalar(
+                select(EmailReportSettings).where(EmailReportSettings.workspace_id == workspace.id)
+            )
+            if report_settings is None:
+                session.add(EmailReportSettings(workspace_id=workspace.id))
+                logger.info("created email report settings workspace_id=%s", workspace.id)
             await session.commit()
         except IntegrityError:
             # Multiple API workers may start simultaneously. Unique constraints make

@@ -45,6 +45,7 @@ EVENT_NAMES = {
     "source_recovered": "数据源恢复可用",
     "source_disabled": "数据源已停用",
     "source_maintenance": "数据源进入维护",
+    "report_failed": "邮件汇总报表发送失败",
 }
 
 
@@ -238,6 +239,7 @@ def format_text(payload: dict[str, Any]) -> str:
         "source_recovered": "✅",
         "source_disabled": "⏹️",
         "source_maintenance": "🛠️",
+        "report_failed": "📧",
     }.get(event_type, "🔔")
     source_health_event = event_type.startswith("source_")
     subject = payload.get("source_name") if source_health_event else payload.get("name", "未知")
@@ -254,6 +256,9 @@ def format_text(payload: dict[str, Any]) -> str:
             lines.append(f"错误：{str(payload['error'])[:500]}")
     elif event_type == "library_check_recovered":
         lines.append(f"此前连续失败：{payload.get('failure_count') or 0} 次")
+    elif event_type == "report_failed":
+        if payload.get("error"):
+            lines.append(f"错误：{str(payload['error'])[:500]}")
     elif source_health_event:
         if payload.get("old_status") or payload.get("new_status"):
             lines.append(f"状态：{payload.get('old_status') or '未知'} → {payload.get('new_status') or '未知'}")

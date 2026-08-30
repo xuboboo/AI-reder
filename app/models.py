@@ -781,6 +781,61 @@ class ArtifactVerification(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class EmailReportSettings(Base):
+    """Periodic Excel digest settings (one row per workspace), fully managed
+    from the dashboard: SMTP credentials are stored encrypted, and the row
+    also carries the last-run state so the report worker can be idempotent."""
+
+    __tablename__ = "email_report_settings"
+    __table_args__ = (UniqueConstraint("workspace_id", name="uq_email_report_workspace"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    smtp_host: Mapped[str] = mapped_column(String(200), default="smtp.qiye.aliyun.com")
+    smtp_port: Mapped[int] = mapped_column(Integer, default=465)
+    smtp_use_ssl: Mapped[bool] = mapped_column(Boolean, default=True)
+    smtp_username: Mapped[str] = mapped_column(String(320), default="")
+    smtp_password_encrypted: Mapped[str] = mapped_column(Text, default="")
+    sender: Mapped[str] = mapped_column(String(500), default="")
+    recipients: Mapped[list[str]] = mapped_column(JSON, default=list)
+    interval_hours: Mapped[int] = mapped_column(Integer, default=48)
+    archive_days: Mapped[int] = mapped_column(Integer, default=30)
+    subject_prefix: Mapped[str] = mapped_column(String(200), default="[PC软件雷达]")
+    # Runtime state for the scheduled digest worker.
+    last_report_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_report_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_report_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_report_new_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_report_version_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_report_disappeared_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_report_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class EmailReportLog(Base):
+    """Send history of the periodic Excel digest for full traceability."""
+
+    __tablename__ = "email_report_logs"
+    __table_args__ = (Index("ix_report_log_workspace_created", "workspace_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(32), default="sent", index=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    new_count: Mapped[int] = mapped_column(Integer, default=0)
+    version_count: Mapped[int] = mapped_column(Integer, default=0)
+    disappeared_count: Mapped[int] = mapped_column(Integer, default=0)
+    major_count: Mapped[int] = mapped_column(Integer, default=0)
+    recipients: Mapped[list[str]] = mapped_column(JSON, default=list)
+    storage_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
 class LoginAttempt(Base):
     """Shared (DB-backed) login failure ledger so rate limiting works across
     multiple API workers, unlike an in-process dict."""
