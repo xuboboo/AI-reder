@@ -24,5 +24,6 @@ data/imports/
 data/artifacts/
 data/nats/
 data/*.json
-data/*.txt
+# watch aliases are shared operational data
+!data/watch_aliases.txt
 data/*.lock

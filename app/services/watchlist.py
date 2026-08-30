@@ -49,6 +49,25 @@ _DECOR_PATTERN = re.compile(
     r"64位|32位|x64|x86)"
 )
 
+# Cross-platform suffixes: stripping them is fine for recall, but a curated
+# PC name must never glue onto a mobile/web-version listing (京东桌面版 is NOT
+# 京东手机版; DeepSeek-网页版 is NOT DeepSeek-手机版). Presence must match.
+_PLATFORM_PATTERN = re.compile(
+    r"手游电脑版|手机版|手机端|移动版|网页版|手游版|云手机|安卓版|安卓|苹果版|iOS版?",
+    re.I,
+)
+
+# Edition suffixes: two different editions are different artifacts
+# (Firefox 标准版 vs 多功能版, Bandizip专业版 vs BandiZip试用版). When the
+# curated name carries an edition suffix, the hit must carry the same one —
+# or be the bare undecorated name.
+_EDITION_PATTERN = re.compile(
+    r"多功能版|标准版|正式版|官方版|专业版|升级版|专版|极速版|旗舰版|豪华版|绿色版|便携版|"
+    r"纯净版|去广告版|流畅版|清爽版|体验版|内测版|试用版|免费版|经典版|高清版|全能版|"
+    r"家庭版|个人版|企业版|社区版|测试版|稳定版|简体中文版|精装版|怀旧版",
+    re.I,
+)
+
 
 @dataclass
 class ListingHit:
@@ -84,6 +103,25 @@ def _canonicalize(name: str) -> str:
 def raw_name_key(name: str) -> str:
     """Key used for alias-table lookups: trimmed, lowercased."""
     return name.strip().lower()
+
+
+def variant_compatible(curated: str, listing_name: str) -> bool:
+    """Post-hit variant gate: decor-suffixed names must not glue different products.
+
+    Canonicalization strips decoration suffixes for recall, but the final hits
+    must respect the suffix the operator actually wrote:
+      - platform suffixes (手机版/网页版/手游版…) must match on both sides
+        (京东桌面版 is NOT 京东手机版; DeepSeek-网页版 is NOT DeepSeek-手机版);
+      - when the curated name carries an edition suffix (标准版/专业版/免费版…),
+        the hit must carry the same one — different edition (Firefox 标准版 vs
+        多功能版, Bandizip专业版 vs BandiZip试用版) or nothing at all
+        (bare-name listings stay recallable from an edition-specific lookup).
+    """
+    if set(_PLATFORM_PATTERN.findall(curated)) != set(_PLATFORM_PATTERN.findall(listing_name)):
+        return False
+    curated_editions = set(_EDITION_PATTERN.findall(curated))
+    listing_editions = set(_EDITION_PATTERN.findall(listing_name))
+    return not (curated_editions and listing_editions and curated_editions != listing_editions)
 
 
 def _index_by_normalized(listings: list[ListingHit]) -> dict[str, list[ListingHit]]:
@@ -164,7 +202,11 @@ def match_names(
 
         # 1) exact canonical match
         if not hits and normalized:
-            hits = list(index.get(normalized, []))
+            hits = [
+                hit
+                for hit in index.get(normalized, [])
+                if variant_compatible(name, hit.name)
+            ]
 
         # 2) conservative fuzzy: 4+ char names, near-equal length only
         if not hits and normalized and len(normalized) >= FUZZY_MIN_NAME_LEN:
@@ -178,7 +220,10 @@ def match_names(
             strong = sorted(scored, key=lambda s: -s[0])
             for score, hit in strong:
                 if score >= FUZZY_THRESHOLD:
-                    if _ARTIFACT_BLACKLIST.search(hit.name):
+                    if (
+                        _ARTIFACT_BLACKLIST.search(hit.name)
+                        or not variant_compatible(name, hit.name)
+                    ):
                         continue
                     hits.append(hit)
             if hits:
