@@ -206,8 +206,8 @@
           <div class="runtime-status-banner" id="runtime-status-banner"><span class="runtime-status-orb"></span><div><strong>正在读取运行状态</strong><p>正在聚合服务、队列、数据库和消息系统指标。</p></div><small id="monitoring-updated-at">—</small></div>
           <div class="metric-grid runtime-metrics" id="runtime-metrics"></div>
           <div class="dashboard-grid">
-            <article class="card chart-card span-2">
-              <div class="card-header"><div><h2>任务吞吐与失败</h2><p>创建、成功和失败任务的时间序列</p></div><div class="legend"><span><i class="legend-created"></i>创建</span><span><i class="legend-success"></i>成功</span><span><i class="legend-failed"></i>失败</span></div></div>
+            <article class="card chart-card span-2 runtime-task-card">
+              <div class="card-header"><div><h2>任务吞吐与失败</h2><p id="runtime-task-subtitle">过去 24 小时</p></div><div class="legend runtime-task-legend"><span><i class="legend-created"></i><em>创建</em><strong id="legend-created-value">0</strong></span><span><i class="legend-success"></i><em>成功</em><strong id="legend-success-value">0</strong></span><span><i class="legend-failed"></i><em>失败</em><strong id="legend-failed-value">0</strong></span></div></div>
               <div class="chart runtime-chart" id="runtime-task-chart"><div class="skeleton chart-skeleton"></div></div>
             </article>
             <article class="card">

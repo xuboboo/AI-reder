@@ -714,7 +714,7 @@ async function saveEmailReport(event){
     smtp_use_ssl: $('#email-report-smtp-ssl').checked,
     smtp_username: $('#email-report-smtp-username').value.trim(),
     sender: $('#email-report-sender').value.trim(),
-    recipients: String($('#email-report-recipients').value||'').split(/[,，]/).map(s=>s.trim()).filter(Boolean),
+    recipients: String($('#email-report-recipients').value||'').split(/[,，;；\s]+/).map(s=>s.trim()).filter(Boolean),
     interval_hours: Number($('#email-report-interval').value) || 48,
     archive_days: Number($('#email-report-archive-days').value) || 30,
     subject_prefix: $('#email-report-subject-prefix').value.trim(),
@@ -969,25 +969,65 @@ function renderMonitoring(){
     {label:'基础设施',value:(db.available&&nats.available)?'在线':'异常',foot:`DB ${db.latency_ms??'—'}ms · NATS ${nats.latency_ms??'—'}ms`,type:'software',tone:(db.available&&nats.available?'good':'bad')}
   ];
   $('#runtime-metrics').innerHTML=metrics.map(item=>`<article class="metric-card runtime ${item.tone}"><div class="metric-top"><span class="metric-label">${item.label}</span><span class="metric-icon">${metricIcon(item.type)}</span></div><strong class="metric-value">${escapeHtml(item.value)}</strong><small>${escapeHtml(item.foot)}</small></article>`).join('');
+  const winLabel=s.window_hours===6?'过去 6 小时':s.window_hours===72?'过去 3 天':s.window_hours===168?'过去 7 天':'过去 24 小时';
+  const sub=$('#runtime-task-subtitle'); if(sub)sub.textContent=winLabel;
   renderRuntimeChart(t?.points||[]); renderRuntimeAlerts(alerts); renderRuntimeComponents(s); renderRuntimeServices(services); renderRuntimeQueues(task); renderRuntimeSources(sources);
   const badge=$('#nav-monitor-badge');badge.textContent=critical+warning;badge.hidden=!(critical+warning);
   $('#runtime-truncated-note').textContent=(task.truncated||notify.truncated||t?.truncated)?'部分统计达到安全行数上限，已标记为截断。':'';
 }
 function renderRuntimeChart(points){
-  const el=$('#runtime-task-chart'); if(!points.length){el.innerHTML='<div class="empty-state">当前窗口没有任务数据</div>';return;}
-  // 创建/成功共用左侧吞吐轴；失败数量极小，给独立右侧轴，避免被大计数压扁。
-  const w=Math.max(320,el.clientWidth), h=248, pad={l:44,r:46,t:16,b:26};
-  const niceTop=vals=>{const rawMax=Math.max(1,...vals);const mag=10**Math.floor(Math.log10(rawMax));const step=Math.max(1,mag*(rawMax/mag>5?2:1));return Math.ceil(rawMax/step)*step;};
-  const topMain=niceTop(points.flatMap(p=>[p.tasks_created,p.tasks_succeeded]));
-  const topFail=niceTop(points.map(p=>p.tasks_failed));
-  const x=i=>pad.l+(i/(Math.max(1,points.length-1)))*(w-pad.l-pad.r);
-  const yS=top=>v=>pad.t+(h-pad.t-pad.b)*(1-(Number(v||0)/top));
-  const yMain=yS(topMain), yFail=yS(topFail);
-  const y=(key,p)=>key==='tasks_failed'?yFail(p[key]||0):yMain(p[key]||0);
-  const line=key=>points.map((p,i)=>`${x(i).toFixed(1)},${y(key,p).toFixed(1)}`).join(' ');
-  const labels=points.filter((_,i)=>i===0||i===points.length-1||i===Math.floor(points.length/2)).map((p)=>{const d=parseInstant(p.timestamp);return `<text x="${x(points.indexOf(p)).toFixed(1)}" y="${h-8}" text-anchor="middle">${d?new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(d):'—'}</text>`;}).join('');
-  const grid=[0,.25,.5,.75,1].map(v=>{const yy=pad.t+(h-pad.t-pad.b)*(1-v);return `<line class="chart-grid-line" x1="${pad.l}" x2="${w-pad.r}" y1="${yy}" y2="${yy}"/><text class="chart-axis-label" x="${pad.l-7}" y="${yy+3}" text-anchor="end">${compactNumber(Math.round(topMain*v))}</text><text class="chart-axis-label chart-axis-failed" x="${w-pad.r+7}" y="${yy+3}" text-anchor="start">${compactNumber(Math.round(topFail*v))}</text>`;}).join('');
-  el.innerHTML=`<svg class="runtime-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="任务吞吐图">${grid}<polyline class="created" points="${line('tasks_created')}"/><polyline class="success" points="${line('tasks_succeeded')}"/><polyline class="failed" points="${line('tasks_failed')}"/>${labels}</svg>`;
+  const el=$('#runtime-task-chart'); if(!el)return;
+  const chips=[['tasks_created','#007AFF','创建'],['tasks_succeeded','#34C759','成功'],['tasks_failed','#FF3B30','失败']];
+  const total=k=>points.reduce((sum,p)=>sum+(Number(p?.[k])||0),0);
+  $('#legend-created-value').textContent=total('tasks_created');
+  $('#legend-success-value').textContent=total('tasks_succeeded');
+  $('#legend-failed-value').textContent=total('tasks_failed');
+  const flat=points.flatMap(p=>[Number(p?.tasks_created)||0,Number(p?.tasks_succeeded)||0,Number(p?.tasks_failed)||0]);
+  if(!points.length||flat.every(v=>v===0)){
+    el.innerHTML='<div class="runtime-empty"><strong>暂无任务数据</strong><span>当前时间范围内没有任务活动</span></div>';
+    return;
+  }
+  // macOS 风格：单一左侧整数刻度轴，无坐标轴线和刻度；0 基线离底边留白。
+  const w=Math.max(320,el.clientWidth), h=238, pad={l:46,r:18,t:24,b:38};
+  const plotW=w-pad.l-pad.r, plotH=h-pad.t-pad.b;
+  const rawMax=Math.max(1,...flat);
+  const niceSteps=[1,2,5,10,20,25,50,100,200,250,500,1000,2000,2500,5000,10000,20000,25000,50000,100000,200000,250000,500000,1000000,2000000,2500000,5000000,10000000];
+  const step=niceSteps.find(s=>rawMax/s<=4)??niceSteps[niceSteps.length-1];
+  const top=Math.max(1,step*Math.ceil(rawMax/step));
+  const ticks=[];for(let v=0;v<=top;v+=step)ticks.push(v);
+  const x=i=>pad.l+(i/(Math.max(1,points.length-1)))*plotW;
+  const y=v=>pad.t+(0.05+0.88*(1-(Number(v||0)/top)))*plotH;
+  const path=key=>{const pts=points.map((p,i)=>[x(i),y(p[key])]);let d=`M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;for(let i=1;i<pts.length;i++){const mx=((pts[i-1][0]+pts[i][0])/2).toFixed(1),my=((pts[i-1][1]+pts[i][1])/2).toFixed(1);d+=` Q${pts[i-1][0].toFixed(1)},${pts[i-1][1].toFixed(1)} ${mx},${my}`;}d+=` L${pts[pts.length-1][0].toFixed(1)},${pts[pts.length-1][1].toFixed(1)}`;return d;};
+  const fmt=d=>new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(d);
+  const grid=ticks.map(v=>{const yy=y(v).toFixed(1);return `<line class="grid-line" x1="${pad.l}" x2="${w-pad.r}" y1="${yy}" y2="${yy}"/><text class="y-label" x="${pad.l-10}" y="${(Number(yy)+4).toFixed(1)}" text-anchor="end">${v}</text>`;}).join('');
+  const lines=points.length===1?chips.map(([key,c])=>`<circle class="pt-dot" cx="${x(0).toFixed(1)}" cy="${y(points[0][key]).toFixed(1)}" r="3" fill="${c}"/>`).join(''):chips.map(([key])=>`<path class="rline ${key==='tasks_created'?'created':key==='tasks_succeeded'?'success':'failed'}" d="${path(key)}"/>`).join('');
+  const xIdx=[...new Set([0,Math.floor((points.length-1)/2),points.length-1])];
+  const xLabels=xIdx.map(i=>{const d=parseInstant(points[i].timestamp);return `<text class="x-label" x="${x(i).toFixed(1)}" y="${h-10}" text-anchor="middle">${d?fmt(d):'—'}</text>`;}).join('');
+  const dots=chips.map(([key,c])=>`<circle id="hover-dot-${key}" r="3" cx="0" cy="0" fill="${c}" stroke="#fff" stroke-width="1.5"/>`).join('');
+  el.innerHTML=`<svg class="runtime-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="任务吞吐图">${grid}${lines}<g id="hover-marks" visibility="hidden"><line id="hover-ref" x1="0" x2="0" y1="${pad.t}" y2="${pad.t+plotH}"/><g id="hover-dots">${dots}</g></g>${xLabels}<rect id="hover-hit" x="${pad.l}" y="${pad.t}" width="${plotW}" height="${plotH}" fill="transparent"/></svg><div class="mac-tip" hidden></div>`;
+  const svg=el.querySelector('svg'), marks=svg.querySelector('#hover-marks'), hit=svg.querySelector('#hover-hit'), ref=svg.querySelector('#hover-ref'), tip=el.querySelector('.mac-tip');
+  hit.addEventListener('mousemove', ev=>{
+    const rect=svg.getBoundingClientRect();
+    const t=(ev.clientX-rect.left-pad.l)/plotW;
+    const i=Math.min(points.length-1,Math.max(0,Math.round(t*(points.length-1))));
+    if(!isFinite(i))return;
+    const cx=x(i);
+    const vals=chips.map(([key])=>Number(points[i][key])||0);
+    const cy=y(Math.max(...vals));
+    chips.forEach(([key,color])=>{const dot=svg.querySelector(`#hover-dot-${key}`);dot.setAttribute('cx',cx);dot.setAttribute('cy',y(points[i][key]));});
+    ref.setAttribute('x1',cx);ref.setAttribute('x2',cx);
+    marks.setAttribute('visibility','visible');
+    const d=parseInstant(points[i].timestamp);
+    tip.innerHTML=`<div class="mac-tip-time">${d?fmt(d):'—'}</div>${chips.map(([key,color,label])=>`<div class="mac-tip-row"><i style="background:${color}"></i><span>${label}</span><b>${Number(points[i][key])||0}</b></div>`).join('')}`;
+    tip.hidden=false;
+    const tipH=tip.offsetHeight||96;
+    const below=(cy-12)<tipH+8;
+    const left=Math.min(w-(tip.offsetWidth/2+8),Math.max(tip.offsetWidth/2+8,cx));
+    tip.style.left=`${left.toFixed(1)}px`;
+    tip.style.top=below?`${(cy+14).toFixed(1)}px`:`${(cy-12).toFixed(1)}px`;
+    tip.style.transform=below?'translate(-50%,0)':'translate(-50%,-100%)';
+  });
+  el.addEventListener('mouseleave',()=>{marks.setAttribute('visibility','hidden');tip.hidden=true;});
 }
 function renderRuntimeAlerts(alerts){
   $('#runtime-alert-count').textContent=alerts.length; $('#runtime-alert-list').innerHTML=alerts.length?alerts.map(a=>`<div class="runtime-alert ${escapeHtml(a.severity)}"><span>${a.severity==='critical'?'!':'△'}</span><div><strong>${escapeHtml(a.title)}</strong><p>${escapeHtml(a.detail)}</p>${a.action?`<small>${escapeHtml(a.action)}</small>`:''}</div></div>`).join(''):'<div class="runtime-empty-ok"><span>✓</span><strong>当前没有活动告警</strong><small>所有关键组件均在阈值范围内。</small></div>';
@@ -1010,10 +1050,15 @@ function renderRuntimeQueues(task){
 function renderRuntimeSources(data){
   $('#runtime-sources-table').innerHTML=data.sources?.length?data.sources.map(row=>`<tr><td><strong>${escapeHtml(SOURCE_NAMES[row.source]||row.source)}</strong></td><td>${healthStatusBadge(row.status)}</td><td>${Math.round(row.health_score||0)}%</td><td>${row.last_http_status??'—'}</td><td>${row.last_latency_ms==null?'—':`${Math.round(row.last_latency_ms)} ms`}</td><td>${relativeTime(row.last_success_at)}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="6">暂无来源状态</td></tr>';
 }
-async function copyRuntimeDiagnostics(){
-  if(!state.runtimeSummary)return; const safe={generated_at:state.runtimeSummary.generated_at,overall_status:state.runtimeSummary.overall_status,alerts:state.runtimeSummary.alerts,services:state.runtimeSummary.services,tasks:state.runtimeSummary.tasks,notifications:state.runtimeSummary.notifications,sources:state.runtimeSummary.sources,database:state.runtimeSummary.database,messaging:state.runtimeSummary.messaging};
+async function copyRuntimeDiagnostics(){  if(!state.runtimeSummary)return; const safe={generated_at:state.runtimeSummary.generated_at,overall_status:state.runtimeSummary.overall_status,alerts:state.runtimeSummary.alerts,services:state.runtimeSummary.services,tasks:state.runtimeSummary.tasks,notifications:state.runtimeSummary.notifications,sources:state.runtimeSummary.sources,database:state.runtimeSummary.database,messaging:state.runtimeSummary.messaging};
   await navigator.clipboard.writeText(JSON.stringify(safe,null,2));toast('诊断信息已复制','不包含账号密码和通知密钥','success');
 }
+let runtimeChartResizeTimer;
+window.addEventListener('resize',()=>{
+  if(state.page!=='monitoring')return;
+  if(runtimeChartResizeTimer)clearTimeout(runtimeChartResizeTimer);
+  runtimeChartResizeTimer=setTimeout(()=>renderRuntimeChart(state.runtimeTimeline?.points||[]),150);
+});
 
 function wireEvents(){
   document.addEventListener('click', event => { void handleDelegatedAction(event); });

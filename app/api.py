@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import os
+import re
 import secrets
 import socket
 from datetime import datetime, timedelta, timezone
@@ -1230,14 +1231,20 @@ def _clean_report_header_field(value: str | None, label: str) -> str | None:
 
 
 def _valid_email_address(value: str) -> bool:
-    # Deliberately permissive (RFC-ish shape) but rejects CR/LF, spaces and
-    # obviously malformed values that would fail at SMTP time anyway.
+    # Deliberately permissive (RFC-ish shape) but rejects CR/LF, whitespace and
+    # obviously malformed values that would fail at SMTP time anyway. Domains
+    # without a dot (e.g. internal mailboxes) are allowed: the SMTP server
+    # decides routability.
     if "\r" in value or "\n" in value or " " in value or "\t" in value:
         return False
     if value.count("@") != 1:
         return False
     local, _, domain = value.partition("@")
-    return bool(local) and "." in domain and domain.startswith((".", "-")) is False
+    if not local or not domain:
+        return False
+    if domain.startswith((".", "-")) or domain.endswith((".", "-")):
+        return False
+    return True
 
 
 def _email_report_out(row: EmailReportSettings, settings: Settings) -> EmailReportSettingsOut:
@@ -1307,13 +1314,15 @@ async def update_email_report_settings(
             changes[field] = _clean_report_header_field(changes[field], field)
     if changes.get("recipients") is not None:
         cleaned = []
-        for recipient in changes["recipients"]:
-            recipient = str(recipient).strip()
-            if not recipient:
-                continue
-            if not _valid_email_address(recipient):
-                raise HTTPException(status_code=422, detail=f"收件人邮箱格式不正确：{recipient}")
-            cleaned.append(recipient)
+        for raw in changes["recipients"]:
+            # Tolerate pasted lists separated by commas (half/full width),
+            # semicolons or whitespace; each part is validated individually.
+            for part in re.split(r"[,，;；\s]+", str(raw or "").strip()):
+                if not part:
+                    continue
+                if not _valid_email_address(part):
+                    raise HTTPException(status_code=422, detail=f"收件人邮箱格式不正确：{part}")
+                cleaned.append(part)
         if not cleaned:
             raise HTTPException(status_code=422, detail="至少需要一个收件人邮箱")
         changes["recipients"] = cleaned

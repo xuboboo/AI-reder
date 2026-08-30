@@ -4,6 +4,7 @@
   --surface: #ffffff;
   --surface-2: #f8fafc;
   --surface-3: #eef2f7;
+  --monitor-bg: #F5F5F7;
   --sidebar: #0b1020;
   --sidebar-2: #111833;
   --text: #111827;
@@ -35,6 +36,7 @@
 html[data-theme="dark"] {
   color-scheme: dark;
   --bg: #090d18;
+  --monitor-bg: var(--bg);
   --surface: #111827;
   --surface-2: #151d2d;
   --surface-3: #1d2738;
@@ -210,13 +212,13 @@ button.mobile-menu { display: grid; }
 .chart-value-new { fill: var(--primary); }
 .chart-value-update { fill: var(--cyan); }
 .legend-axis { color: var(--muted-2); font-weight: 400; }
-/* 运行时任务吞吐图：三条序列分色，失败用红色并走右侧独立轴 */
-.runtime-svg .created, .chart-line-created { stroke: var(--primary); stroke-width: 2.2; fill: none; }
-.runtime-svg .success, .chart-line-success { stroke: var(--green); stroke-width: 2.2; fill: none; }
-.runtime-svg .failed, .chart-line-failed { stroke: var(--red); stroke-width: 2.2; fill: none; }
-.legend-created { background: var(--primary); }
-.legend-success { background: var(--green); }
-.legend-failed { background: var(--red); }
+/* 运行时任务吞吐图：Apple system colors，无渐变无面积，细线 */
+.runtime-svg .created { stroke:#007AFF; stroke-width:2; fill:none; }
+.runtime-svg .success { stroke:#34C759; stroke-width:2; fill:none; }
+.runtime-svg .failed  { stroke:#FF3B30; stroke-width:2; fill:none; }
+.runtime-task-legend .legend-created { background:#007AFF; }
+.runtime-task-legend .legend-success { background:#34C759; }
+.runtime-task-legend .legend-failed  { background:#FF3B30; }
 .chart-area-new { fill: url(#area-new); stroke: none; }
 .chart-line-new { stroke: var(--primary); stroke-width: 2.2; fill: none; }
 .chart-line-update { stroke: var(--cyan); stroke-width: 2.2; fill: none; }
@@ -558,3 +560,85 @@ tbody tr:hover td { background: color-mix(in srgb, var(--surface-2) 75%, transpa
   background:var(--primary-soft);color:var(--primary);font-size:10px;font-weight:600;
   vertical-align:middle;cursor:help;
 }
+
+/* ===== 任务吞吐与失败：Apple / macOS 风格数据卡片 ===== */
+.page[data-page-panel="monitoring"] { background: var(--monitor-bg); border-radius: 24px; padding: 30px 12px 60px; margin: -30px -12px 0; }
+.monitoring-toolbar .card-select {
+  height: 28px; min-width: 132px; margin: 0; padding: 0 28px 0 11px;
+  border: 1px solid rgba(0,0,0,.04); border-radius: 999px;
+  background-color: rgba(118,118,128,.10);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5' fill='none' stroke='%2386868B' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center; background-size: 10px;
+  color: var(--text); font-size: 12px; box-shadow: none;
+}
+.monitoring-toolbar .card-select:hover { box-shadow: none; border-color: rgba(0,0,0,.10); }
+.monitoring-toolbar .card-select:focus { border-color: rgba(0,0,0,.06); box-shadow: none; }
+
+.runtime-task-card {
+  background: rgba(255,255,255,.94);
+  border: 1px solid rgba(0,0,0,.05);
+  border-radius: 20px;
+  box-shadow: 0 8px 30px rgba(0,0,0,.045);
+  padding: 22px 24px 18px;
+  min-height: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", sans-serif;
+}
+.runtime-task-card .card-header { min-height: 0; padding: 0 0 14px; border-bottom: 0; align-items: flex-start; }
+.runtime-task-card .card-header h2 { font-size: 15px; font-weight: 600; color: #1D1D1F; letter-spacing: -.01em; }
+.runtime-task-card .card-header p { margin-top: 3px; font-size: 12px; font-weight: 400; color: #86868B; }
+
+.runtime-task-legend { display: flex; align-items: center; gap: 20px; margin-top: 1px; font-size: 12px; color: #86868B; flex: 0 0 auto; }
+.runtime-task-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.runtime-task-legend i { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.runtime-task-legend em { font-style: normal; font-weight: 400; }
+.runtime-task-legend strong { color: #1D1D1F; font-weight: 600; font-variant-numeric: tabular-nums; min-width: 16px; text-align: right; }
+
+.chart.runtime-chart { height: 238px; min-height: 0; padding: 0; position: relative; }
+.runtime-svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.runtime-svg .grid-line { stroke: rgba(60,60,67,.08); stroke-width: 1; }
+.runtime-svg .y-label, .runtime-svg .x-label { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; font-size: 11px; font-weight: 400; }
+.runtime-svg .y-label { fill: #AEAEB2; font-variant-numeric: tabular-nums; }
+.runtime-svg .x-label { fill: #86868B; }
+.runtime-svg #hover-ref { stroke: rgba(60,60,67,.16); stroke-width: 1; pointer-events: none; }
+.runtime-svg #hover-dots { pointer-events: none; }
+.runtime-svg #hover-hit { cursor: crosshair; }
+.runtime-svg .pt-dot { stroke: none; pointer-events: none; }
+
+.mac-tip {
+  position: absolute; z-index: 6; pointer-events: none; display: none;
+  min-width: 128px; padding: 10px 12px;
+  background: rgba(255,255,255,.96);
+  border: 1px solid rgba(0,0,0,.06);
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgba(0,0,0,.10);
+  color: #1D1D1F; font-size: 12px; font-weight: 400;
+}
+.mac-tip:not([hidden]) { display: block; }
+.mac-tip-time { font-size: 11px; font-weight: 600; color: #1D1D1F; font-variant-numeric: tabular-nums; }
+.mac-tip-row { display: grid; grid-template-columns: 12px 1fr 48px; gap: 8px; align-items: center; margin-top: 6px; }
+.mac-tip-row i { width: 6px; height: 6px; border-radius: 50%; }
+.mac-tip-row span { color: #48484A; }
+.mac-tip-row b { text-align: right; color: #1D1D1F; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.runtime-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; }
+.runtime-empty strong { font-size: 15px; font-weight: 600; color: #1D1D1F; }
+.runtime-empty span { font-size: 12px; font-weight: 400; color: #86868B; }
+
+@media (max-width: 700px) {
+  .runtime-task-card { padding: 18px 18px 14px; }
+  .runtime-task-legend { gap: 14px; }
+  .chart.runtime-chart { height: 220px; }
+}
+
+html[data-theme="dark"] .runtime-task-card { background: var(--surface); border-color: var(--line); box-shadow: var(--shadow-sm); }
+html[data-theme="dark"] .runtime-task-card .card-header h2,
+html[data-theme="dark"] .runtime-task-legend strong { color: var(--text); }
+html[data-theme="dark"] .runtime-task-card .card-header p,
+html[data-theme="dark"] .runtime-task-legend em { color: var(--muted); }
+html[data-theme="dark"] .runtime-svg .x-label { fill: var(--muted); }
+html[data-theme="dark"] .mac-tip { background: rgba(32,32,37,.96); border-color: rgba(255,255,255,.08); box-shadow: 0 8px 30px rgba(0,0,0,.35); }
+html[data-theme="dark"] .mac-tip-time,
+html[data-theme="dark"] .mac-tip-row b { color: #F2F2F4; }
+html[data-theme="dark"] .mac-tip-row span { color: #AEAEB2; }
+html[data-theme="dark"] .runtime-empty strong { color: var(--text); }
+html[data-theme="dark"] .runtime-empty span { color: var(--muted); }

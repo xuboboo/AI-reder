@@ -126,11 +126,15 @@ def test_safe_cell_neutralizes_formula_injection() -> None:
 def test_valid_email_address() -> None:
     assert _valid_email_address("a@example.com") is True
     assert _valid_email_address("a.b+c@example.co.uk") is True
+    assert _valid_email_address("admin@localhost") is True  # internal mailbox
+    assert _valid_email_address("a@corp") is True
     assert _valid_email_address("a@example.com\r\nbcc:evil@x.com") is False
     assert _valid_email_address("a b@example.com") is False
-    assert _valid_email_address("a@example") is False
     assert _valid_email_address("@example.com") is False
     assert _valid_email_address("a@@example.com") is False
+    assert _valid_email_address("a@") is False
+    assert _valid_email_address("a@-x.com") is False
+    assert _valid_email_address("a@x.com-") is False
 
 
 def test_xlsx_formula_injection_neutralized(tmp_path) -> None:

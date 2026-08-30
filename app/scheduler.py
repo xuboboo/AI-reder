@@ -92,7 +92,7 @@ def _pid_is_scheduler_owner(pid: int, recorded_created_at: float | None) -> bool
 
 def acquire_instance_lock() -> bool:
     """True when this process won the scheduler slot; False = duplicate exits."""
-    for _ in range(5):
+    for attempt in range(12):
         try:
             fd = os.open(INSTANCE_LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             signature = f"{os.getpid()}:{_win_process_created_unix(os.getpid()) if os.name == 'nt' else ''}"
@@ -112,6 +112,16 @@ def acquire_instance_lock() -> bool:
                 and _pid_alive(pid)
                 and _pid_is_scheduler_owner(pid, recorded_created_at)
             ):
+                # The owner may be a *just-terminated* process: Windows keeps
+                # the process object (and PID liveness) alive for a moment
+                # after termination, so a restart can look like a live
+                # duplicate and kill the new scheduler permanently. Wait a few
+                # seconds for the zombie to drain before giving up.
+                if attempt < 9:
+                    import time
+
+                    time.sleep(2.0)
+                    continue
                 logger.info("another scheduler instance pid=%s running, exiting", pid)
                 return False
             if pid is None:
