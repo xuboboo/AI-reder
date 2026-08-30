@@ -417,7 +417,27 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
             if source == "tencent":
                 hot_ids = _load_auto_hot_sids()
             else:
-                hot_ids = set(await _hot_candidates_360(session, max(10, settings.tencent_hot_auto_top)))
+                # Coverage gap fix: the hot 300 rot*ates hourly and some entries
+                # stay in the pool but are never actually checked that hour, so
+                # naive watch-dedup left them unchecked by both lanes. Only
+                # stand aside for hot candidates verified within the last
+                # ~1.5h — everything else falls to the watch lane.
+                hot_all = set(await _hot_candidates_360(session, max(10, settings.tencent_hot_auto_top)))
+                if hot_all:
+                    hot_rows = (
+                        await session.execute(
+                            select(StoreListing.store_item_id)
+                            .where(
+                                StoreListing.source == "qihoo360",
+                                StoreListing.store_item_id.in_(hot_all),
+                                StoreListing.detail_verified_at.is_not(None),
+                                StoreListing.detail_verified_at > utcnow() - timedelta(minutes=90),
+                            )
+                        )
+                    ).scalars().all()
+                    hot_ids = set(hot_rows)
+                else:
+                    hot_ids = set()
             excluded_ids = {
                 row.store_item_id
                 for row in (
