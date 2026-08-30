@@ -27,3 +27,5 @@ data/*.json
 # watch aliases are shared operational data
 !data/watch_aliases.txt
 data/*.lock
+data/hot_luban_top.txt
+data/hot_software.txt
