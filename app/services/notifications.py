@@ -46,6 +46,7 @@ EVENT_NAMES = {
     "source_disabled": "数据源已停用",
     "source_maintenance": "数据源进入维护",
     "report_failed": "邮件汇总报表发送失败",
+    "heat_auth_expired": "软件热度登录态失效",
 }
 
 
@@ -240,6 +241,7 @@ def format_text(payload: dict[str, Any]) -> str:
         "source_disabled": "⏹️",
         "source_maintenance": "🛠️",
         "report_failed": "📧",
+        "heat_auth_expired": "🔑",
     }.get(event_type, "🔔")
     source_health_event = event_type.startswith("source_")
     subject = payload.get("source_name") if source_health_event else payload.get("name", "未知")
@@ -272,11 +274,13 @@ def format_text(payload: dict[str, Any]) -> str:
             lines.append(f"冷却至：{payload['cooldown_until']}")
     if payload.get("category"):
         lines.append(f"分类：{payload['category']}")
-    if not source_health_event:
+    if not source_health_event and event_type != "heat_auth_expired":
         lines.append(f"来源：{payload.get('source_name') or payload.get('source')}")
     lines.append(f"检测时间：{payload.get('detected_at', '')}")
     if payload.get("watch_rule"):
         lines.append(f"匹配规则：{payload['watch_rule']}")
+    if event_type == "heat_auth_expired" and payload.get("message"):
+        lines.append(payload["message"])
     if payload.get("detail_url"):
         lines.extend(["", f"来源详情：{payload['detail_url']}"])
     if payload.get("dashboard_url"):
@@ -353,7 +357,7 @@ async def _send_webhook(client: httpx.AsyncClient, payload: dict[str, Any], conf
         raise ValueError("Webhook URL 不能为空")
     # Reuse the SSRF guard so a misconfigured webhook cannot target private
     # networks, loopback or cloud metadata endpoints.
-    from app.services.url_safety import ensure_safe_source_url
+    from app.services.url_safety import assert_post_connect_safe, ensure_safe_source_url
 
     await ensure_safe_source_url(url)
     timestamp = str(int(time.time()))
@@ -368,6 +372,7 @@ async def _send_webhook(client: httpx.AsyncClient, payload: dict[str, Any], conf
         signature = hmac.new(signing_secret.encode("utf-8"), timestamp.encode("ascii") + b"." + raw, hashlib.sha256).hexdigest()
         headers["X-Radar-Signature"] = f"v1={signature}"
     response = await client.post(url, headers=headers, content=raw)
+    await assert_post_connect_safe(url)
     response.raise_for_status()
     return DeliveryResult(response.status_code, response.text[:2000])
 

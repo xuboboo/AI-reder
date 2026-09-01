@@ -847,3 +847,81 @@ class LoginAttempt(Base):
     client_ip: Mapped[str] = mapped_column(String(64), index=True)
     email: Mapped[str] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class SoftwareHeatSettings(Base):
+    """Software heat (Baidu Fengchao keyword PV) feature settings, one row per
+    workspace, fully managed from the dashboard. Baidu credentials are stored
+    encrypted; the row also carries runtime state (last run, auth-expiry
+    notification ledger) so the query worker is idempotent."""
+
+    __tablename__ = "software_heat_settings"
+    __table_args__ = (UniqueConstraint("workspace_id", name="uq_heat_settings_workspace"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    # Master switch for the whole feature (requirement: 支持在系统配置关闭和开启).
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    # Full-run cadence; 12h = twice a day.
+    interval_hours: Mapped[int] = mapped_column(Integer, default=12)
+    # Baidu marketing platform credentials (凤巢 keyword PV API).
+    cookie_encrypted: Mapped[str] = mapped_column(Text, default="")
+    user_id_encrypted: Mapped[str] = mapped_column(Text, default="")
+    token_encrypted: Mapped[str] = mapped_column(Text, default="")
+    batch_size: Mapped[int] = mapped_column(Integer, default=1000)
+    concurrency: Mapped[int] = mapped_column(Integer, default=3)
+    delay_seconds: Mapped[float] = mapped_column(Float, default=1.5)
+    retention_days: Mapped[int] = mapped_column(Integer, default=30)
+    # Run state for the background worker.
+    running: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_run_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_run_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_run_total: Mapped[int] = mapped_column(Integer, default=0)
+    last_run_with_data: Mapped[int] = mapped_column(Integer, default=0)
+    last_run_zero: Mapped[int] = mapped_column(Integer, default=0)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+    # Auth-expiry alert ledger: dedupe = one notification per cooldown window.
+    last_expiry_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SoftwareHeatRun(Base):
+    """One full keyword-PV sweep: run metadata + status used by the UI and the
+    "re-pull the full software list every run" guarantee (never a checkpoint)."""
+
+    __tablename__ = "software_heat_runs"
+    __table_args__ = (Index("ix_heat_run_workspace_started", "workspace_id", "started_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(32), default="running", index=True)  # running/succeeded/auth_failed/failed
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    total_keywords: Mapped[int] = mapped_column(Integer, default=0)
+    with_data: Mapped[int] = mapped_column(Integer, default=0)
+    zero: Mapped[int] = mapped_column(Integer, default=0)
+    error_count: Mapped[int] = mapped_column(Integer, default=0)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class SoftwareHeatSnapshot(Base):
+    """Per-software PV per sweep: the time-series row powering ranking,
+    trend comparisons and the top-500 list."""
+
+    __tablename__ = "software_heat_snapshots"
+    __table_args__ = (
+        Index("ix_heat_snap_software_created", "software_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("software_heat_runs.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    software_id: Mapped[str] = mapped_column(String(36), index=True)
+    keyword: Mapped[str] = mapped_column(String(300))
+    monthly_pv: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="ok", index=True)  # ok / zero / failed
+    batch_no: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

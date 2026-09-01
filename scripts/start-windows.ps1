@@ -18,6 +18,12 @@ Get-CimInstance Win32_Process -Filter "Name like '%python%'" | Where-Object {
 }
 Start-Sleep -Seconds 1
 
+# The killed scheduler's process object can stay visible through a Windows
+# zombie window ("another scheduler instance pid=... running"), so a fresh
+# scheduler exits forever. The lock owner was just killed above: drop the
+# lock so the new instance can acquire it immediately.
+Remove-Item (Join-Path $root "data\scheduler.lock") -Force -ErrorAction SilentlyContinue
+
 & $python -m alembic upgrade head
 & $python -m app.cli bootstrap
 
@@ -35,6 +41,7 @@ $services = [ordered]@{
   "collector_scheduler" = "app.scheduler"
   "notifier"            = "app.notifier"
   "report_worker"       = "app.workers.report_worker"
+  "heat_worker"         = "app.workers.heat_worker"
   "maintenance"         = "app.workers.maintenance"
   "source_health"       = "app.workers.source_health_worker"
 }

@@ -200,6 +200,15 @@ async def ready(session: AsyncSession = Depends(get_session)) -> dict[str, objec
     }
 
 
+def _dummy_password_hash() -> str:
+    """Lazily-built argon2 hash for unknown emails (constant-time guard)."""
+    cached = getattr(_dummy_password_hash, "value", None)
+    if cached is None:
+        cached = hash_password(secrets.token_urlsafe(24))
+        _dummy_password_hash.value = cached
+    return cached
+
+
 @router.post("/auth/login", response_model=MeOut)
 async def login(
     data: LoginIn,
@@ -227,8 +236,25 @@ async def login(
     if attempt_count >= settings.login_max_attempts:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="登录尝试过多，请稍后再试")
     users = list((await session.scalars(select(User).where(User.email == email, User.is_active.is_(True)))).all())
-    if len(users) != 1 or not verify_password(data.password, users[0].password_hash):
+    if len(users) != 1:
+        # Constant-time user-enumeration guard: verify against a dummy hash so
+        # unknown emails take the same argon2 path as real accounts.
+        verify_password(data.password, _dummy_password_hash())
         session.add(LoginAttempt(client_ip=client_ip, email=email))
+        await session.execute(delete(LoginAttempt).where(LoginAttempt.created_at < window_start))
+        await write_audit(
+            session,
+            action="auth.login_failed",
+            user=None,
+            request=request,
+            resource_type="auth",
+            metadata={"email": email, "client_ip": client_ip},
+        )
+        await session.commit()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="邮箱或密码错误")
+    if not verify_password(data.password, users[0].password_hash):
+        session.add(LoginAttempt(client_ip=client_ip, email=email))
+        await session.execute(delete(LoginAttempt).where(LoginAttempt.created_at < window_start))
         await write_audit(
             session,
             action="auth.login_failed",

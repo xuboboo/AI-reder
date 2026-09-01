@@ -1,7 +1,7 @@
 const SOURCE_NAMES = {tencent: '腾讯软件中心', qihoo360: '360 软件开放平台', custom_library:'自定义监控库', catalog:'软件目录', github_release:'GitHub Releases', winget:'WinGet', official_json:'官方 JSON', official_appcast:'官方 Appcast'};
 const SOURCE_SHORT = {tencent: '腾讯', qihoo360: '360'};
-const EVENT_NAMES = {store_first_seen: '新软件', store_version_changed: '版本更新', store_metadata_changed: '信息变化', store_disappeared: '疑似下架', library_version_changed:'监控库更新', library_check_failed:'监控失败', library_check_recovered:'监控恢复', source_degraded:'来源降级', source_cooldown:'来源冷却', source_half_open:'恢复探测', source_blocked:'来源阻断', source_recovered:'来源恢复', source_disabled:'来源停用', source_maintenance:'来源维护', review_pending:'等待复核'};
-const EVENT_CLASS = {store_first_seen: 'new', store_version_changed: 'update', store_metadata_changed: 'meta', store_disappeared: 'dead', library_version_changed:'update', library_check_failed:'dead', library_check_recovered:'new', source_degraded:'meta', source_cooldown:'meta', source_half_open:'meta', source_blocked:'dead', source_recovered:'new', source_disabled:'dead', source_maintenance:'meta'};
+const EVENT_NAMES = {store_first_seen: '新软件', store_version_changed: '版本更新', store_metadata_changed: '信息变化', store_disappeared: '疑似下架', library_version_changed:'监控库更新', library_check_failed:'监控失败', library_check_recovered:'监控恢复', source_degraded:'来源降级', source_cooldown:'来源冷却', source_half_open:'恢复探测', source_blocked:'来源阻断', source_recovered:'来源恢复', source_disabled:'来源停用', source_maintenance:'来源维护', review_pending:'等待复核', heat_auth_expired:'登录态失效'};
+const EVENT_CLASS = {store_first_seen: 'new', store_version_changed: 'update', store_metadata_changed: 'meta', store_disappeared: 'dead', library_version_changed:'update', library_check_failed:'dead', library_check_recovered:'new', source_degraded:'meta', source_cooldown:'meta', source_half_open:'meta', source_blocked:'dead', source_recovered:'new', source_disabled:'dead', source_maintenance:'meta', heat_auth_expired:'dead'};
 const ROLE_NAMES = {owner: '所有者', admin: '管理员', viewer: '只读'};
 const CHANNEL_NAMES = {feishu: '飞书机器人', telegram: 'Telegram Bot', ntfy: 'ntfy', webhook: '通用 Webhook'};
 const STATUS_NAMES = {pending: '待发送', sending: '发送中', retry: '等待重试', sent: '已发送', dead: '失败', queued:'排队', dispatched:'已分发', running: '运行中', succeeded: '成功', failed: '失败', skipped: '已跳过', active:'正常', paused:'暂停', resolving:'检查中', error:'异常', canceled:'已取消', processing:'处理中', partial:'部分成功', unknown:'待检测', healthy:'健康', degraded:'降级', cooldown:'冷却中', half_open:'半开探测', blocked:'已阻断', disabled:'已停用', maintenance:'维护中', network:'网络检测', business:'业务检测', collection:'真实采集', manual:'手动检测', approved:'已通过', rejected:'已拒绝', ignored:'已忽略', expired:'已过期', verified:'已验证', downloading:'下载中', skipped:'已跳过', low:'低风险', medium:'中风险', high:'高风险', critical:'严重风险', unsupported_platform:'非 Windows 节点', valid:'签名有效', notsigned:'未签名', hashmismatch:'哈希不匹配'};
@@ -12,7 +12,8 @@ const state = {
   library: [], libraryStats: null, libraryOffset: 0, libraryLimit: 50, imports: [], tasks: [], activeSearch: null,
   sourceSummaries: {}, sourceHealthSamples: [], sourceHealthEvents: [], selectedHealthSource: 'tencent',
   runtimeSummary: null, runtimeTimeline: null, monitoringTimer: null,
-  qualitySummary: null, reviews: [], artifacts: [], activeReview: null
+  qualitySummary: null, reviews: [], artifacts: [], activeReview: null,
+  heat: null, heatSettings: null
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -319,6 +320,7 @@ async function loadPage(page) {
   if (page === 'tasks') return loadTasks();
   if (page === 'quality') return loadQuality();
   if (page === 'monitoring') return loadMonitoring();
+  if (page === 'heat') return loadHeat();
   if (page === 'sources') return loadSources();
   if (page === 'notifications') return loadNotificationsPage();
   if (page === 'team') return loadTeam();
@@ -800,6 +802,7 @@ function renderSettings(){
     {ok:state.stats.source_total>0,title:'数据持久化',desc:'PostgreSQL / SQLite 连接正常'}
   ];
   $('#readiness-list').innerHTML=checks.map(c=>`<div class="readiness-item"><span class="readiness-icon ${c.ok?'ok':'warn'}">${c.ok?'✓':'!'}</span><div><strong>${c.title}</strong><small>${c.desc}</small></div><span class="badge ${c.ok?'succeeded':'pending'}">${c.ok?'已通过':'待处理'}</span></div>`).join('');
+  loadHeatSettings().catch(() => {});
 }
 
 function setDetailDrawer(open){
@@ -1050,7 +1053,8 @@ function renderRuntimeQueues(task){
 function renderRuntimeSources(data){
   $('#runtime-sources-table').innerHTML=data.sources?.length?data.sources.map(row=>`<tr><td><strong>${escapeHtml(SOURCE_NAMES[row.source]||row.source)}</strong></td><td>${healthStatusBadge(row.status)}</td><td>${Math.round(row.health_score||0)}%</td><td>${row.last_http_status??'—'}</td><td>${row.last_latency_ms==null?'—':`${Math.round(row.last_latency_ms)} ms`}</td><td>${relativeTime(row.last_success_at)}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="6">暂无来源状态</td></tr>';
 }
-async function copyRuntimeDiagnostics(){  if(!state.runtimeSummary)return; const safe={generated_at:state.runtimeSummary.generated_at,overall_status:state.runtimeSummary.overall_status,alerts:state.runtimeSummary.alerts,services:state.runtimeSummary.services,tasks:state.runtimeSummary.tasks,notifications:state.runtimeSummary.notifications,sources:state.runtimeSummary.sources,database:state.runtimeSummary.database,messaging:state.runtimeSummary.messaging};
+async function copyRuntimeDiagnostics(){
+  if(!state.runtimeSummary)return; const safe={generated_at:state.runtimeSummary.generated_at,overall_status:state.runtimeSummary.overall_status,alerts:state.runtimeSummary.alerts,services:state.runtimeSummary.services,tasks:state.runtimeSummary.tasks,notifications:state.runtimeSummary.notifications,sources:state.runtimeSummary.sources,database:state.runtimeSummary.database,messaging:state.runtimeSummary.messaging};
   await navigator.clipboard.writeText(JSON.stringify(safe,null,2));toast('诊断信息已复制','不包含账号密码和通知密钥','success');
 }
 let runtimeChartResizeTimer;
@@ -1059,6 +1063,128 @@ window.addEventListener('resize',()=>{
   if(runtimeChartResizeTimer)clearTimeout(runtimeChartResizeTimer);
   runtimeChartResizeTimer=setTimeout(()=>renderRuntimeChart(state.runtimeTimeline?.points||[]),150);
 });
+
+/* ===== 软件热度（百度凤巢关键词月均搜索量） ===== */
+async function loadHeat(){
+  const [settings, rank, runs] = await Promise.all([
+    api('/heat/settings'), api('/heat/rank'), api('/heat/runs?limit=12')
+  ]);
+  state.heatSettings = settings;
+  state.heat = {rank, runs};
+  renderHeat();
+}
+function heatStatusLabel(run){
+  const status = run?.status;
+  if (!status) return '未运行';
+  if (status === 'succeeded') return '查询成功';
+  if (status === 'auth_failed') return '登录态失效';
+  if (status === 'running') return '查询中';
+  return '查询失败';
+}
+function heatDeltaHtml(item){
+  if (item.prev_pv == null) return '<span class="heat-delta flat">—</span>';
+  const d = item.monthly_pv - item.prev_pv;
+  if (d === 0) return '<span class="heat-delta flat">→ 持平</span>';
+  const css = d > 0 ? 'up' : 'down';
+  return `<span class="heat-delta ${css}">${d > 0 ? '↑' : '↓'} ${compactNumber(Math.abs(d))}</span>`;
+}
+function heatTrack(values, width = 96, height = 24){
+  const vals = (values || []).map(v => Number(v)).filter(v => Number.isFinite(v));
+  if (vals.length < 2) return '<span class="heat-spark-empty">—</span>';
+  const max = Math.max(...vals), min = Math.min(...vals);
+  const span = (max - min) || 1;
+  const step = width / (vals.length - 1);
+  const pts = vals.map((v, i) => `${(i * step).toFixed(1)},${(height - 2 - (height - 5) * ((v - min) / span)).toFixed(1)}`);
+  const area = `M0,${height} L${pts.join(' L')} L${width},${height} Z`;
+  return `<svg class="heat-spark" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" aria-hidden="true"><path d="${area}" fill="rgba(91,92,226,.07)"/><polyline points="${pts.join(' ')}" fill="none" stroke="var(--primary)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+function renderHeat(){
+  const rank = state.heat?.rank || {run: null, items: []};
+  const run = rank.run || null;
+  const items = rank.items || [];
+  const settings = state.heatSettings || {};
+  const running = !!settings.running;
+  const metrics = [
+    {label:'软件实体', value:run ? run.total_keywords : 0, foot:'本次查询的关键词数（全量）'},
+    {label:'有搜索数据', value:run ? run.with_data : 0, foot:'月均搜索量大于 0 的软件'},
+    {label:'数据时间', value:run ? formatDate(run.finished_at || run.started_at) : '—', foot: run?.finished_at ? '' : '等待首次查询'},
+    {label:'查询状态', value:running ? '查询进行中' : heatStatusLabel(run), foot: run?.message || (settings.cookie_set ? '已启用' : '请先在系统设置启用并配置')}
+  ];
+  $('#heat-metrics').innerHTML = metrics.map(x => `<div class="mini-metric"><span>${x.label}</span><strong>${escapeHtml(String(x.value))}</strong><small>${escapeHtml(x.foot)}</small></div>`).join('');
+  const sortType = $('#heat-sort')?.value || 'pv';
+  const order = $('#heat-order')?.value === 'asc' ? 1 : -1;
+  const sorted = [...items];
+  if (sortType === 'name') sorted.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN') * order);
+  else if (sortType === 'change') sorted.sort((a, b) => ((a.monthly_pv - (a.prev_pv ?? a.monthly_pv)) - (b.monthly_pv - (b.prev_pv ?? b.monthly_pv))) * order);
+  else sorted.sort((a, b) => (a.monthly_pv - b.monthly_pv) * order || a.name.localeCompare(b.name, 'zh-CN') * order);
+  if (!sorted.length) {
+    $('#heat-table').innerHTML = `<tr><td class="empty-state" colspan="5">${run?.status === 'auth_failed' ? '最近一次查询登录态失效 — 请同事前往「系统设置 → 软件热度」更新百度凤巢凭据' : (running ? '查询进行中，完成后将自动展示榜单…' : '暂无热度数据 — 在系统设置启用「软件热度」并配置百度凤巢凭据后，系统将定时全量查询')}</td></tr>`;
+    $('#heat-note').textContent = run?.status === 'auth_failed' ? '最近一次查询登录态失效，请更新 Cookie' : '等待首次查询…';
+    return;
+  }
+  $('#heat-table').innerHTML = sorted.map((item, i) => `<tr><td><span class="heat-rank ${i < 3 ? 'top' : ''}">${i + 1}</span></td><td><div class="software-cell"><span class="software-icon">${escapeHtml(initials(item.name))}</span><div><strong>${escapeHtml(item.name)}</strong></div></div></td><td><strong class="heat-pv">${compactNumber(item.monthly_pv)}</strong></td><td>${heatDeltaHtml(item)}</td><td>${heatTrack(item.sparkline)}</td></tr>`).join('');
+  let note = `${sorted.length} 条${sorted.length >= 500 ? '（展示上限 500 条）' : ''} · 数据来源 ${formatDate(run?.finished_at || run?.started_at)} 的查询 · 每 ${settings.interval_hours || 12} 小时自动更新`;
+  if (settings.last_run_status === 'auth_failed') note += ' · 最近一次查询登录态失效，榜单保留上一次成功数据';
+  $('#heat-note').textContent = note;
+}
+async function loadHeatSettings(){
+  const s = await api('/heat/settings');
+  state.heatSettings = s;
+  if (!$('#heat-enabled')) return;
+  $('#heat-enabled').checked = !!s.is_enabled;
+  $('#heat-interval').value = s.interval_hours;
+  $('#heat-retention').value = s.retention_days;
+  $('#heat-cookie').placeholder = s.cookie_set ? '已配置（留空表示不修改）' : '粘贴百度营销后台的最新 Cookie';
+  $('#heat-user-id').placeholder = s.user_id_set ? '已配置（留空表示不修改）' : '31854803';
+  $('#heat-token').placeholder = s.token_set ? '已配置（留空表示不修改）' : '431537618';
+  renderHeatSettingsStatus(s);
+}
+function renderHeatSettingsStatus(s){
+  const parts = [s.is_enabled ? '功能已启用' : '功能已关闭'];
+  if (s.cookie_set) parts.push('凭据已配置');
+  if (s.running) parts.push('查询进行中…');
+  if (s.last_run_at) parts.push(`上次查询 ${formatDate(s.last_run_at)} · ${s.last_run_status === 'succeeded' ? '成功' : s.last_run_status === 'auth_failed' ? '登录态失效' : s.last_run_status === 'failed' ? '失败' : '—'}`);
+  if (s.last_run_error) parts.push(`错误：${s.last_run_error}`);
+  $('#heat-settings-status').innerHTML = parts.map(p => escapeHtml(p)).join(' · ') || '尚未配置。';
+}
+async function saveHeatSettings(){
+  const body = {
+    is_enabled: $('#heat-enabled').checked,
+    interval_hours: Number($('#heat-interval').value) || 12,
+    retention_days: Number($('#heat-retention').value) || 30
+  };
+  const cookie = $('#heat-cookie').value.trim();
+  const userId = $('#heat-user-id').value.trim();
+  const token = $('#heat-token').value.trim();
+  if (cookie) body.cookie = cookie;
+  if (userId) body.user_id = userId;
+  if (token) body.token = token;
+  const s = await api('/heat/settings', {method: 'PATCH', body: JSON.stringify(body)});
+  state.heatSettings = s;
+  $('#heat-cookie').value = ''; $('#heat-user-id').value = ''; $('#heat-token').value = '';
+  renderHeatSettingsStatus(s);
+  toast('软件热度配置已保存', cookie ? '凭据已加密存储' : '', 'success');
+  if (cookie) loadHeat().catch(() => {});
+}
+async function triggerHeatRun(btn){
+  try { await api('/heat/run', {method: 'POST'}); toast('查询任务已启动', '全量查询将在后台执行，完成后此处自动刷新', 'success'); }
+  catch (e) { toast('启动失败', e.message, 'error'); return; }
+  if (btn) setLoading(btn, true);
+  const started = Date.now();
+  const tick = setInterval(async () => {
+    try {
+      const s = await api('/heat/settings');
+      if (!s.running) {
+        clearInterval(tick);
+        if (btn) setLoading(btn, false);
+        await loadHeat();
+        return;
+      }
+    } catch { /* keep polling */ }
+    if (Date.now() - started > 30 * 60 * 1000) { clearInterval(tick); if (btn) setLoading(btn, false); }
+  }, 5000);
+}
+
 
 function wireEvents(){
   document.addEventListener('click', event => { void handleDelegatedAction(event); });
@@ -1113,6 +1239,11 @@ function wireEvents(){
   ['tasks-type','tasks-status'].forEach(id=>$(`#${id}`).addEventListener('change',loadTasks)); $('#tasks-refresh').addEventListener('click',loadTasks);
   $('#quality-refresh').addEventListener('click',loadQuality); $('#review-status').addEventListener('change',loadQuality); $('#artifact-status').addEventListener('change',loadQuality); $('#open-artifact-form').addEventListener('click',()=>openArtifactModal()); $('#artifact-form').addEventListener('submit',submitArtifact); $$('[data-close-review]').forEach(el=>el.addEventListener('click',()=>$('#review-modal').close())); $('#review-approve').addEventListener('click',()=>decideReview('approve')); $('#review-reject').addEventListener('click',()=>decideReview('reject')); $('#review-ignore').addEventListener('click',()=>decideReview('ignore'));
   $('#monitoring-refresh').addEventListener('click',event=>{setLoading(event.currentTarget,true);loadMonitoring().then(()=>toast('运行状态已刷新','','success')).catch(e=>toast('刷新失败',e.message,'error')).finally(()=>setLoading(event.currentTarget,false));}); $('#monitoring-window').addEventListener('change',loadMonitoring); $('#monitoring-refresh-rate').addEventListener('change',configureMonitoringTimer); $('#copy-diagnostics').addEventListener('click',()=>copyRuntimeDiagnostics().catch(e=>toast('复制失败',e.message,'error')));
+  $('#heat-refresh').addEventListener('click',()=>loadHeat().catch(e=>toast('加载失败',e.message,'error')));
+  $('#heat-sort').addEventListener('change',renderHeat);
+  $('#heat-order').addEventListener('change',renderHeat);
+  $('#heat-run').addEventListener('click',event=>triggerHeatRun(event.currentTarget));
+  $('#heat-save-settings').addEventListener('click',()=>saveHeatSettings().catch(e=>toast('保存失败',e.message,'error')));
   $('#open-api-docs').addEventListener('click',()=>location.assign('/docs'));
   $('#copy-health-url').addEventListener('click',()=>navigator.clipboard.writeText(`${location.origin}/api/v1/health`).then(()=>toast('健康检查地址已复制','','success')));
 }

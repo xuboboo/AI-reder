@@ -18,7 +18,7 @@ from app.config import Settings, get_settings
 from app.metrics import ARTIFACT_VERIFICATIONS
 from app.models import ArtifactStatus, ArtifactVerification, SoftwareLibraryItem, TaskRecord
 from app.services.normalization import normalize_name
-from app.services.url_safety import ensure_safe_source_url
+from app.services.url_safety import assert_post_connect_safe, ensure_safe_source_url
 
 
 def utcnow() -> datetime:
@@ -50,6 +50,7 @@ async def _download(settings: Settings, url: str, destination: Path) -> tuple[st
         for _ in range(6):
             await ensure_safe_source_url(current, allowed_ports=set(settings.artifact_allowed_ports), allow_private_networks=settings.allow_private_source_urls)
             async with client.stream("GET", current) as response:
+                await assert_post_connect_safe(current, allow_private_networks=settings.allow_private_source_urls)
                 if response.status_code in {301, 302, 303, 307, 308}:
                     location = response.headers.get("location")
                     if not location:

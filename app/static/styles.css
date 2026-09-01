@@ -624,6 +624,21 @@ tbody tr:hover td { background: color-mix(in srgb, var(--surface-2) 75%, transpa
 .runtime-empty strong { font-size: 15px; font-weight: 600; color: #1D1D1F; }
 .runtime-empty span { font-size: 12px; font-weight: 400; color: #86868B; }
 
+/* ===== 软件热度（百度凤巢关键词月均搜索量） ===== */
+.heat-rank { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: var(--muted); font-size: 11px; font-weight: 700; background: var(--surface-2); }
+.heat-rank.top { color: #fff; background: var(--primary); }
+.heat-pv { font-variant-numeric: tabular-nums; font-size: 13px; }
+.heat-delta { font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.heat-delta.up { color: var(--green); }
+.heat-delta.down { color: var(--red); }
+.heat-delta.flat { color: var(--muted-2); }
+.heat-spark { display: block; }
+.heat-spark-empty { color: var(--muted-2); font-size: 11px; }
+#heat-table td:nth-child(3), #heat-table td:nth-child(4), #heat-table td:nth-child(5) { width: 1%; white-space: nowrap; }
+#heat-metrics .mini-metric small { display: block; margin-top: 4px; color: var(--muted); font-size: 9px; }
+#heat-settings-card .report-form textarea { width: 100%; min-height: 64px; border: 1px solid var(--line); border-radius: 10px; background-color: var(--surface-2); color: var(--text); padding: 10px 12px; outline: none; resize: vertical; font-family: inherit; }
+#heat-settings-card .report-form textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+
 @media (max-width: 700px) {
   .runtime-task-card { padding: 18px 18px 14px; }
   .runtime-task-legend { gap: 14px; }

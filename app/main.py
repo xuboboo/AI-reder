@@ -8,7 +8,7 @@ from pathlib import Path
 
 import json
 
-from fastapi import FastAPI, Header, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -18,12 +18,13 @@ from typing import Annotated
 import secrets
 
 from app.api import router
+from app.heat_api import router as heat_router
 from app.library_api import router as library_router
 from app.monitoring_api import router as monitoring_router
 from app.quality_api import router as quality_router
 from app.config import get_settings
 from app.db import SessionLocal, init_db
-from app.security import COOKIE_NAME
+from app.security import COOKIE_NAME, decode_access_token
 from app.metrics import HTTP_LATENCY, HTTP_REQUESTS
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from app.services.bootstrap import bootstrap_default_workspace
@@ -61,6 +62,13 @@ def asset_version(name: str) -> str:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # The JWT/Fernet signing key is the root of trust: never boot with the
+    # public default or a short key in ANY environment. Without this, a
+    # mislabelled dev .env silently exposes a forgeable session secret.
+    if settings.app_secret_key == "change-this-before-production" or len(settings.app_secret_key) < 32:
+        raise RuntimeError("APP_SECRET_KEY 必须是至少 32 位的随机值（当前缺失，拒绝启动）")
+    if settings.field_encryption_key and len(settings.field_encryption_key) < 32:
+        raise RuntimeError("FIELD_ENCRYPTION_KEY 必须是至少 32 位的随机值（拒绝启动）")
     await init_db()
     await bootstrap_default_workspace()
     if settings.environment.lower() == "production":
@@ -80,13 +88,15 @@ app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     lifespan=lifespan,
-    docs_url=None if is_production else "/docs",
+    docs_url=None,
     redoc_url=None,
+    openapi_url=None,
     default_response_class=UTCJSONResponse,
 )
 app.add_middleware(GZipMiddleware, minimum_size=800)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_hosts or ["*"])
 app.include_router(router)
+app.include_router(heat_router)
 app.include_router(library_router)
 app.include_router(monitoring_router)
 app.include_router(quality_router)
@@ -120,9 +130,26 @@ async def security_and_observability(request: Request, call_next):
     return response
 
 
+def _has_valid_login_cookie(request: Request) -> bool:
+    """True only when the cookie holds a structurally valid access token.
+
+    A stale/forged cookie (e.g. issued before a password change) must not
+    redirect /login -> / -> /login forever: the frontend reloads on a 401
+    /auth/me, so an only-presence check would spin the browser forever.
+    """
+    raw = request.cookies.get(COOKIE_NAME)
+    if not raw:
+        return False
+    try:
+        payload = decode_access_token(raw, settings)
+    except HTTPException:
+        return False
+    return bool(payload.get("sub")) and payload.get("type") == "access"
+
+
 @app.get("/", response_class=HTMLResponse)
 async def dashboard(request: Request):
-    if not request.cookies.get(COOKIE_NAME):
+    if not _has_valid_login_cookie(request):
         return RedirectResponse("/login", status_code=302)
     return templates.TemplateResponse(
         request=request,
@@ -140,7 +167,7 @@ async def dashboard(request: Request):
 
 @app.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
-    if request.cookies.get(COOKIE_NAME):
+    if _has_valid_login_cookie(request):
         return RedirectResponse("/", status_code=302)
     return templates.TemplateResponse(
         request=request,

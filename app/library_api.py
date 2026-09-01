@@ -653,7 +653,24 @@ async def list_tasks(
             raise HTTPException(400, "无效任务状态") from exc
     rows = list((await session.scalars(statement.order_by(TaskRecord.created_at.desc()).limit(limit))).all())
     return [
-        {"id": row.id, "task_type": row.task_type, "subject": row.subject, "status": row.status.value, "priority": row.priority, "attempt_count": row.attempt_count, "max_attempts": row.max_attempts, "not_before": row.not_before, "last_error": row.last_error, "payload": row.payload_json, "result": row.result_json, "created_at": row.created_at, "started_at": row.started_at, "finished_at": row.finished_at}
+        {
+            "id": row.id,
+            "task_type": row.task_type,
+            "subject": row.subject,
+            "status": row.status.value,
+            "priority": row.priority,
+            "attempt_count": row.attempt_count,
+            "max_attempts": row.max_attempts,
+            "not_before": row.not_before,
+            "last_error": row.last_error,
+            # Workspace-wide (global) tasks are shared; only owners/admins see
+            # their raw payload/result, others get sanitised placeholders.
+            "payload": row.payload_json if user.role in (UserRole.OWNER, UserRole.ADMIN) or row.workspace_id is not None else {},
+            "result": row.result_json if user.role in (UserRole.OWNER, UserRole.ADMIN) or row.workspace_id is not None else {},
+            "created_at": row.created_at,
+            "started_at": row.started_at,
+            "finished_at": row.finished_at,
+        }
         for row in rows
     ]
 

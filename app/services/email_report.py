@@ -395,8 +395,10 @@ async def send_report_email(
             try:
                 server.starttls()
                 server.ehlo()
-            except smtplib.SMTPException:
-                pass
+            except smtplib.SMTPException as exc:
+                # Never silently fall back to plaintext: SMTP credentials
+                # (app-specific passwords) would cross the network in clear.
+                raise RuntimeError(f"SMTP STARTTLS 失败（{settings_row.smtp_host}），拒绝以明文模式发送") from exc
             server.login(username, password)
             server.send_message(message)
 

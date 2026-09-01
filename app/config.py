@@ -167,6 +167,9 @@ class Settings(BaseSettings):
     notification_name_keywords: list[str] = Field(default_factory=list)
     # Email digest worker cadence (config stored in the dashboard, not env).
     email_report_poll_seconds: int = 300
+    # Software heat (Baidu Fengchao keyword PV) worker poll cadence. Feature
+    # configuration (credentials, interval, enable switch) lives in the DB.
+    heat_worker_poll_seconds: int = 60
 
 
     # Distributed task fabric and monitoring engine.

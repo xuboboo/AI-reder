@@ -64,7 +64,13 @@ async def dispatch_once(session: AsyncSession, nc, settings: Settings | None = N
     now = utcnow()
     # SQLite stores naive UTC; comparisons against aware datetimes crash the
     # ORM's post-synchronize evaluation (offset-naive vs offset-aware).
-    now_naive = now.replace(tzinfo=None)
+    # PostgreSQL timestamptz requires aware UTC: binding a naive UTC value is
+    # re-interpreted in the session timezone (e.g. Asia/Shanghai, -8h) and
+    # every not_before comparison silently misses new tasks.
+    if session.get_bind().dialect.name == "sqlite":
+        now_naive = now.replace(tzinfo=None)
+    else:
+        now_naive = now
     statement = (
         select(TaskRecord)
         .where(

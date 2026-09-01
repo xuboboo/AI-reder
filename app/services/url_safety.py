@@ -73,6 +73,41 @@ async def ensure_safe_source_url(
             raise UnsafeSourceUrl(f"自定义来源解析到非公网地址：{', '.join(blocked[:3])}")
 
 
+async def assert_post_connect_safe(
+    url: str,
+    *,
+    allow_private_networks: bool = False,
+) -> None:
+    """Re-resolve after the connection was made: DNS-rebinding guard.
+
+    A rebinding attacker serves a global IP during the pre-check and a
+    private/metadata address to the actual connection. The pre-check cannot
+    pin anything, so refuse the response when the name now maps to blocked
+    addresses.
+    """
+    hostname = urlparse(url).hostname
+    if not hostname:
+        return
+    try:
+        ipaddress.ip_address(hostname.rstrip("."))
+        return  # literal IP: pre-check already screened it
+    except ValueError:
+        pass
+    loop = asyncio.get_running_loop()
+    try:
+        infos = await loop.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        return  # transient failure: pre-check already passed
+    addresses = {info[4][0].split("%", 1)[0] for info in infos}
+    if allow_private_networks:
+        return
+    blocked = sorted(address for address in addresses if _is_blocked_ip(address))
+    if blocked:
+        raise UnsafeSourceUrl(
+            f"自定义来源域名解析发生重绑定：{hostname} 解析到非公网地址 {', '.join(blocked[:3])}"
+        )
+
+
 async def safe_get(
     client: httpx.AsyncClient,
     url: str,
@@ -90,6 +125,7 @@ async def safe_get(
             allow_private_networks=allow_private_networks,
         )
         response = await client.get(current, follow_redirects=False, **kwargs)
+        await assert_post_connect_safe(current, allow_private_networks=allow_private_networks)
         if response.status_code not in {301, 302, 303, 307, 308}:
             return response
         location = response.headers.get("location")
