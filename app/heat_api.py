@@ -12,10 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
 from app.db import SessionLocal, get_session
-from app.models import SoftwareHeatRun, SoftwareHeatSettings, User, UserRole
+from app.models import SoftwareHeatRun, SoftwareHeatSettings, SoftwareHeatSnapshot, User, UserRole
 from app.security import encrypt_secret, get_current_user, require_csrf
 from app.services.audit import write_audit
-from app.services.software_heat import rank_payload, run_heat_query
+from app.services.software_heat import latest_completed_run, rank_payload, run_heat_query
 
 router = APIRouter(prefix="/api/v1/heat", tags=["software-heat"])
 
@@ -175,6 +175,58 @@ async def get_heat_rank(
 ) -> dict[str, Any]:
     row = await _get_heat_settings(session, user.workspace_id)
     return await rank_payload(session, user.workspace_id, row, limit=limit)
+
+
+@router.get("/export.xlsx")
+async def export_heat_excel(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> Any:
+    """Full software-heat export (all keywords of the latest completed sweep)."""
+    from io import BytesIO
+
+    from fastapi.responses import Response
+    from openpyxl import Workbook
+
+    run = await latest_completed_run(session, user.workspace_id)
+    if run is None:
+        raise HTTPException(404, "暂无热度数据，请先完成一次查询")
+    rows = list(
+        (
+            await session.scalars(
+                select(SoftwareHeatSnapshot)
+                .where(
+                    SoftwareHeatSnapshot.run_id == run.id,
+                    SoftwareHeatSnapshot.workspace_id == user.workspace_id,
+                )
+                .order_by(
+                    SoftwareHeatSnapshot.monthly_pv.desc(),
+                    SoftwareHeatSnapshot.keyword.asc(),
+                )
+            )
+        ).all()
+    )
+    wb = Workbook(write_only=True)
+    ws = wb.create_sheet("软件热度")
+    ws.append(["口径说明", "百度凤巢关键词月均搜索量（用户搜索意向指数），非安装量/下载量"])
+    ws.append(["排名", "软件名称", "月均搜索量", "状态", "批次", "记录时间"])
+    for index, r in enumerate(rows, start=1):
+        ws.append([
+            index,
+            r.keyword,
+            r.monthly_pv,
+            "有数据" if r.status == "ok" and r.monthly_pv > 0 else ("0 搜索量" if r.status == "zero" else "失败"),
+            r.batch_no or 0,
+            r.created_at.isoformat() if r.created_at else None,
+        ])
+    buffer = BytesIO()
+    wb.save(buffer)
+    filename = f"software_heat_{run.started_at.strftime('%Y%m%d') if run.started_at else 'latest'}.xlsx"
+    return Response(
+        bytes(buffer.getvalue()),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/runs")

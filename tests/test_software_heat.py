@@ -30,6 +30,7 @@ from app.services.software_heat import (
     parse_response,
     rank_payload,
     run_heat_query,
+    utcnow,
 )
 
 
@@ -557,6 +558,27 @@ async def test_trigger_heat_run_is_atomic(db_session, db_engine):
         with pytest.raises(Exception) as exc_info:
             await trigger_heat_run(request, user, db_session)
     assert exc_info.value.status_code == 409
+
+
+async def test_run_heat_query_duplicate_guard(db_session) -> None:
+    """P0 回归：90 分钟内已有 succeeded run 时不得再起第二次无意义全量 sweep。"""
+    ws = await add_workspace(db_session)
+    db_session.add(SoftwareEntity(canonical_name="蛋仔派对", normalized_name="蛋仔派对"))
+    db_session.add(SoftwareHeatRun(workspace_id=ws.id, status="succeeded", started_at=utcnow()))
+    await db_session.commit()
+    settings = Settings(_env_file=None, app_secret_key="y" * 48, field_encryption_key="")
+    row = SoftwareHeatSettings(
+        workspace_id=ws.id,
+        is_enabled=True,
+        cookie_encrypted=encrypt_secret("c", settings),
+        user_id_encrypted=encrypt_secret("1", settings),
+    )
+    db_session.add(row)
+    await db_session.commit()
+    with patch("app.services.software_heat.httpx.AsyncClient", FakeClient):
+        result = await run_heat_query(db_session, row, settings)
+    assert result["status"] == "failed"
+    assert result["reason"] == "duplicate_guard"
 
 
 async def test_rank_payload_empty(db_session) -> None:

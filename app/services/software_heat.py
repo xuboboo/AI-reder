@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
-from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 
 from app.models import (
     NotificationChannel,
@@ -268,6 +268,30 @@ async def run_heat_query(
     finished: dict[str, Any] = {"status": "failed"}
 
     try:
+        # Hard guard: the classic Redis/boolean race — two claimers (scheduled
+        # worker + manual trigger, or duplicate worker copies) can both pass
+        # their UPDATE between commits. Never run two sweeps for the same
+        # workspace within the half-life of a sweep.
+        recent = await session.scalar(
+            select(func.count())
+            .select_from(SoftwareHeatRun)
+            .where(
+                SoftwareHeatRun.workspace_id == heat_row.workspace_id,
+                SoftwareHeatRun.started_at >= now - timedelta(minutes=90),
+                SoftwareHeatRun.status.in_(["running", "succeeded"]),
+            )
+        )
+        if int(recent or 0) > 1:
+            run.status = "failed"
+            run.finished_at = utcnow()
+            run.message = "检测到 90 分钟内已有运行/成功的查询，跳过重复执行"
+            heat_row.last_run_at = run.finished_at
+            heat_row.last_run_status = "failed"
+            heat_row.last_run_error = run.message
+            await session.commit()
+            logger.warning("heat duplicate sweep guarded workspace=%s", heat_row.workspace_id)
+            return {"status": "failed", "total": heat_row.last_run_total or 0, "reason": "duplicate_guard"}
+
         kw_pairs = await collect_keywords(session)
         sid_by_name: dict[str, str] = {}
         for software_id, name in kw_pairs:
@@ -365,33 +389,36 @@ async def run_heat_query(
 
         # Write per-software time-series rows (also keeps "failed" keywords as
         # status=failed so the trend is gap-free).
-        snapshots: list[SoftwareHeatSnapshot] = []
-        for no, batch in enumerate(batches):
-            for kw in batch:
-                software_id = sid_by_name.get(kw, "")
-                pv = results.get(kw)
-                if pv is None:
-                    snap_status = "failed"
-                    pv = 0
-                elif pv == 0:
-                    snap_status = "zero"
-                else:
-                    snap_status = "ok"
-                snapshots.append(
-                    SoftwareHeatSnapshot(
-                        run_id=run.id,
-                        workspace_id=heat_row.workspace_id,
-                        software_id=software_id,
-                        keyword=kw,
-                        monthly_pv=pv,
-                        status=snap_status,
-                        batch_no=no,
-                        created_at=run.finished_at,
+        # Auth failures are NOT materialized: a dead session would otherwise
+        # write 50k+ no-data rows per failure (5 failures = 267k useless rows).
+        if run.status != "auth_failed":
+            snapshots: list[SoftwareHeatSnapshot] = []
+            for no, batch in enumerate(batches):
+                for kw in batch:
+                    software_id = sid_by_name.get(kw, "")
+                    pv = results.get(kw)
+                    if pv is None:
+                        snap_status = "failed"
+                        pv = 0
+                    elif pv == 0:
+                        snap_status = "zero"
+                    else:
+                        snap_status = "ok"
+                    snapshots.append(
+                        SoftwareHeatSnapshot(
+                            run_id=run.id,
+                            workspace_id=heat_row.workspace_id,
+                            software_id=software_id,
+                            keyword=kw,
+                            monthly_pv=pv,
+                            status=snap_status,
+                            batch_no=no,
+                            created_at=run.finished_at,
+                        )
                     )
-                )
-        for offset in range(0, len(snapshots), 1000):
-            session.add_all(snapshots[offset : offset + 1000])
-            await session.flush()
+            for offset in range(0, len(snapshots), 1000):
+                session.add_all(snapshots[offset : offset + 1000])
+                await session.flush()
 
         heat_row.last_run_at = run.finished_at
         heat_row.last_run_total = total
@@ -570,7 +597,7 @@ async def maybe_run_due(
                         ),
                     ),
                 )
-                .values(running=True)
+                .values(running=True, last_run_at=now)
             )
             await session.commit()
             if claimed.rowcount != 1:

@@ -1122,10 +1122,20 @@ function renderHeat(){
     $('#heat-note').textContent = run?.status === 'auth_failed' ? '最近一次查询登录态失效，请更新 Cookie' : '等待首次查询…';
     return;
   }
-  $('#heat-table').innerHTML = sorted.map((item, i) => `<tr><td><span class="heat-rank ${i < 3 ? 'top' : ''}">${i + 1}</span></td><td><div class="software-cell"><span class="software-icon">${escapeHtml(initials(item.name))}</span><div><strong>${escapeHtml(item.name)}</strong></div></div></td><td><strong class="heat-pv">${compactNumber(item.monthly_pv)}</strong></td><td>${heatDeltaHtml(item)}</td><td>${heatTrack(item.sparkline)}</td></tr>`).join('');
-  let note = `${sorted.length} 条${sorted.length >= 500 ? '（展示上限 500 条）' : ''} · 数据来源 ${formatDate(run?.finished_at || run?.started_at)} 的查询 · 每 ${settings.interval_hours || 12} 小时自动更新`;
+  $('#heat-table').innerHTML = sorted.map((item, i) => {const zero = item.status !== 'ok' || !Number(item.monthly_pv); return `<tr class="clickable" data-heat-name="${escapeHtml(item.name)}" title="点击查看 «${escapeHtml(item.name)}» 的版本溯源"><td><span class="heat-rank ${i < 3 ? 'top' : ''}">${i + 1}</span></td><td><div class="software-cell"><span class="software-icon">${escapeHtml(initials(item.name))}</span><div><strong>${escapeHtml(item.name)}</strong></div></div></td><td><strong class="${zero ? 'heat-zero' : 'heat-pv'}">${zero ? '—' : compactNumber(item.monthly_pv)}</strong></td><td>${heatDeltaHtml(item)}</td><td>${heatTrack(item.sparkline)}</td></tr>`;}).join('');
+  let note = `${sorted.length} 条${sorted.length >= 500 ? '（展示上限 500 条）' : ''} · 数据来源 ${formatDate(run?.finished_at || run?.started_at)} 的查询 · 每 ${settings.interval_hours || 12} 小时自动更新 · 口径：百度凤巢关键词月均搜索量（用户搜索意向指数），非安装量/下载量`;
   if (settings.last_run_status === 'auth_failed') note += ' · 最近一次查询登录态失效，榜单保留上一次成功数据';
   $('#heat-note').textContent = note;
+}
+async function openHeatTrace(name){
+  const query = String(name || '').trim();
+  if (!query) return;
+  if (state.page !== 'search') setPage('search');
+  const form = $('#version-search-form');
+  const input = form?.elements?.query;
+  if (input) input.value = query;
+  $('#version-search-result').innerHTML = '<div class="empty-hero"><span>⌕</span><strong>准备溯源</strong><p>正在创建解析任务…</p></div>';
+  if (form) form.requestSubmit();
 }
 async function loadHeatSettings(){
   const s = await api('/heat/settings');
@@ -1188,6 +1198,10 @@ async function triggerHeatRun(btn){
 
 function wireEvents(){
   document.addEventListener('click', event => { void handleDelegatedAction(event); });
+  document.addEventListener('click', event => {
+    const row = event.target.closest('tr[data-heat-name]');
+    if (row) void openHeatTrace(row.dataset.heatName);
+  });
   $$('[data-page]').forEach(el=>el.addEventListener('click',()=>setPage(el.dataset.page)));
   // nav-item already bound via [data-page]
   const sidebarMobileMq = matchMedia('(max-width: 880px)');
@@ -1240,6 +1254,7 @@ function wireEvents(){
   $('#quality-refresh').addEventListener('click',loadQuality); $('#review-status').addEventListener('change',loadQuality); $('#artifact-status').addEventListener('change',loadQuality); $('#open-artifact-form').addEventListener('click',()=>openArtifactModal()); $('#artifact-form').addEventListener('submit',submitArtifact); $$('[data-close-review]').forEach(el=>el.addEventListener('click',()=>$('#review-modal').close())); $('#review-approve').addEventListener('click',()=>decideReview('approve')); $('#review-reject').addEventListener('click',()=>decideReview('reject')); $('#review-ignore').addEventListener('click',()=>decideReview('ignore'));
   $('#monitoring-refresh').addEventListener('click',event=>{setLoading(event.currentTarget,true);loadMonitoring().then(()=>toast('运行状态已刷新','','success')).catch(e=>toast('刷新失败',e.message,'error')).finally(()=>setLoading(event.currentTarget,false));}); $('#monitoring-window').addEventListener('change',loadMonitoring); $('#monitoring-refresh-rate').addEventListener('change',configureMonitoringTimer); $('#copy-diagnostics').addEventListener('click',()=>copyRuntimeDiagnostics().catch(e=>toast('复制失败',e.message,'error')));
   $('#heat-refresh').addEventListener('click',()=>loadHeat().catch(e=>toast('加载失败',e.message,'error')));
+  $('#heat-export').addEventListener('click',()=>location.assign('/api/v1/heat/export.xlsx'));
   $('#heat-sort').addEventListener('change',renderHeat);
   $('#heat-order').addEventListener('change',renderHeat);
   $('#heat-run').addEventListener('click',event=>triggerHeatRun(event.currentTarget));

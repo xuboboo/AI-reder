@@ -71,6 +71,9 @@
           <div><strong id="workspace-name">加载中</strong><small id="workspace-plan">自托管 · 免费</small></div>
         </div>
         <div class="sidebar-actions">
+          <a class="icon-button" href="https://github.com/xuboboo/AI-reder" target="_blank" rel="noopener" title="GitHub 仓库" aria-label="GitHub 仓库">
+            <svg viewBox="0 0 24 24"><path d="M12 2A10 10 0 0 0 2 12c0 4.42 2.87 8.17 6.84 9.5.5.08.66-.23.66-.5v-1.69c-2.77.6-3.36-1.34-3.36-1.34-.46-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.89 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.58 9.58 0 0 1 2.5-.34c.85 0 1.7.11 2.5.34 1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85V21c0 .27.16.59.67.5C19.14 20.16 22 16.42 22 12A10 10 0 0 0 12 2Z"/></svg>
+          </a>
           <button class="icon-button" id="theme-toggle" title="切换主题" aria-label="切换主题">
             <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.5-.04-1-.12-1.47A7 7 0 0 1 12 3Z"/></svg>
           </button>
@@ -238,6 +241,7 @@
           <div class="page-heading compact">
             <div><span class="eyebrow">市场热度</span><h1>软件热度</h1><p>基于百度凤巢关键词月均搜索量，跟踪系统内软件实体的搜索热度与趋势变化。</p></div>
             <div class="heading-actions">
+              <button class="button subtle" id="heat-export">导出 Excel</button>
               <button class="button subtle" id="heat-refresh">刷新</button>
               <button class="button primary admin-only" id="heat-run">立即查询</button>
             </div>
@@ -248,7 +252,7 @@
             <select id="heat-order" aria-label="排序方向"><option value="desc">降序</option><option value="asc">升序</option></select>
             <span class="data-note" id="heat-note">正在加载…</span>
           </div>
-          <article class="card table-card"><div class="table-wrap"><table><thead><tr><th>#</th><th>软件</th><th>月均搜索量</th><th>较上次</th><th>趋势</th></tr></thead><tbody id="heat-table"><tr><td class="empty-state" colspan="5">正在加载…</td></tr></tbody></table></div></article>
+          <article class="card table-card"><div class="table-meta"><span>月均搜索量来自百度凤巢关键词规划师</span><span>点击软件可查看版本溯源</span></div><div class="table-wrap"><table><thead><tr><th>#</th><th>软件</th><th>月均搜索量</th><th>较上次</th><th>趋势</th></tr></thead><tbody id="heat-table"><tr><td class="empty-state" colspan="5">正在加载…</td></tr></tbody></table></div></article>
         </section>
 
         <section class="page" data-page-panel="sources">          <div class="page-heading compact"><div><span class="eyebrow">来源健康</span><h1>来源健康中心</h1><p>集中监控可用性、限流、冷却、熔断、半开恢复与采集积压。</p></div><div class="heading-actions"><button class="button subtle admin-only" id="probe-all">全部检测</button><button class="button primary admin-only" id="crawl-all">全部采集</button></div></div>
