@@ -23,6 +23,7 @@ data/backups/
 data/imports/
 data/artifacts/
 data/nats/
+data/reports/
 data/*.json
 # watch aliases are shared operational data
 !data/watch_aliases.txt
