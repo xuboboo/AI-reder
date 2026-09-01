@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -382,12 +384,63 @@ async def deactivate_duplicate_copies() -> int:
         return len(dup_ids)
 
 
+async def prune_snapshot_files() -> int:
+    """Delete raw collector page snapshots older than snapshot_retention_days.
+
+    data/snapshots/* grows roughly 100MB/day with zero pruning today; DB
+    evidence is unaffected (they are forensic raw-page copies only).
+    """
+    settings = get_settings()
+    cutoff = time.time() - settings.snapshot_retention_days * 86400
+    removed = 0
+    snapshot_dir = settings.snapshot_dir
+    if not snapshot_dir.is_dir():
+        return 0
+    for root, _dirs, files in os.walk(snapshot_dir):
+        for name in files:
+            path = Path(root) / name
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+                    removed += 1
+            except PermissionError:
+                pass  # collector is writing it right now; retry next round
+            except OSError:
+                pass
+    return removed
+
+
+def rotate_logs() -> int:
+    """Safety valve: truncate logs/*.log above log_rotate_max_bytes.
+
+    Best effort: actively written files may refuse truncation (shared-handle
+    limitations); they simply retry on the next maintenance round.
+    """
+    settings = get_settings()
+    rotated = 0
+    log_dir = Path("logs")
+    if not log_dir.is_dir():
+        return 0
+    for path in log_dir.glob("*.log"):
+        try:
+            if path.stat().st_size > settings.log_rotate_max_bytes:
+                with open(path, "a", encoding="utf-8"):
+                    pass
+                path.write_bytes(b"")
+                rotated += 1
+                logger.info("rotated %s (%.1f MB)", path.name, path.stat().st_size / 1024 / 1024)
+        except (OSError, PermissionError):
+            pass
+    return rotated
+
+
 async def main() -> None:
         settings = get_settings()
         await init_db()
         logger.info("maintenance worker started")
         last_link_verify = datetime.min.replace(tzinfo=timezone.utc)
         last_dup_clean = datetime.min.replace(tzinfo=timezone.utc)
+        last_file_clean = datetime.min.replace(tzinfo=timezone.utc)
         async with heartbeat_context("maintenance-worker", lane="control"):
             while True:
                 try:
@@ -410,6 +463,14 @@ async def main() -> None:
                         last_dup_clean = now
                         if dup:
                             logger.info("maintenance deactivated %d duplicate copy(ies)", dup)
+                    # 磁盘巡航：原始快照超保留期删除 + 超大日志安全阀（每 12h 一轮，
+                    # 遍历 5 万+ 快照文件属于轻量目录扫描，频率不宜过高）。
+                    if now - last_file_clean >= timedelta(hours=12):
+                        pruned = await prune_snapshot_files()
+                        rotated = rotate_logs()
+                        last_file_clean = now
+                        if pruned or rotated:
+                            logger.info("maintenance disk sweep snapshots_pruned=%s logs_rotated=%s", pruned, rotated)
                 except Exception:
                     logger.exception("maintenance iteration failed")
                 await asyncio.sleep(settings.maintenance_interval_seconds)

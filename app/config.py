@@ -197,6 +197,11 @@ class Settings(BaseSettings):
     import_file_retention_days: int = 14
     search_retention_days: int = 30
     maintenance_interval_seconds: int = 60
+    # Raw collector page snapshots (data/snapshots/*) grow by ~100MB/day.
+    # Anything older than this gets pruned by the maintenance worker.
+    snapshot_retention_days: int = 30
+    # Rotate (truncate) any logs/*.log above this size as a safety valve.
+    log_rotate_max_bytes: int = 25 * 1024 * 1024
     maintenance_batch_size: int = 1000
     service_heartbeat_stale_seconds: int = 45
     service_heartbeat_retention_days: int = 7
