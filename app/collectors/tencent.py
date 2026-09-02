@@ -122,42 +122,92 @@ class TencentCollector(BaseCollector):
                     break
 
         base.name = title or base.name
-        base.version_claimed = self._match_labeled_value(
-            full_text,
-            [r"版本(?:号)?", r"软件版本"],
-            r"[vV]?\d[\w.+_-]{0,80}",
-            # \w matches CJK, so without this guard the extractor happily
-            # captures marketing copy ("15继承了这一传统", "2026年最新官方正式")
-            # as the version. A real version never contains prose.
-            reject=has_cjk,
-        )
-        base.publisher_claimed = self._match_labeled_value(
-            full_text,
-            [r"开发商", r"软件厂商", r"发布者", r"作者"],
-            r"[^\n|]{2,120}",
-        )
-        base.os_claimed = self._match_labeled_value(
-            full_text,
-            [r"操作系统", r"支持系统", r"运行环境"],
-            r"[^\n|]{2,160}",
-        )
-        date_value = self._match_labeled_value(
-            full_text,
-            [r"更新时间", r"更新日期", r"发布日期"],
-            r"20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}日?",
-        )
-        base.store_date = self._parse_date(date_value)
 
+        # Labeled attributes: pc.qq.com renders each as a cell
+        #   <div class="soft-sys-info"><div class="sys-info-value">VALUE</div>
+        #   <div class="sys-info-desc">LABEL</div></div>
+        # (value BEFORE label). Reading them structurally is required: the
+        # flattened page text is one long line, so an unanchored regex
+        # `[^\n|]{2,160}` before "操作系统" used to swallow the whole header
+        # block ("5.1.7.1 版本 2026-08-27 更新时间 立即下载 软件详情 讯飞同传...").
+        labeled: dict[str, str] = {}
+        for cell in soup.select(".soft-sys-info"):
+            desc = cell.select_one(".sys-info-desc")
+            value = cell.select_one(".sys-info-value")
+            if not desc or not value:
+                continue
+            label = clean_text(desc.get_text(" ", strip=True))
+            text = clean_text(value.get_text(" ", strip=True))
+            if label and text:
+                labeled.setdefault(label, text)
+
+        def dom_value(*labels: str) -> str | None:
+            for label in labels:
+                value = labeled.get(label)
+                if value:
+                    return value
+            return None
+
+        version = dom_value("版本", "软件版本", "版本号")
+        if version is None or has_cjk(version):
+            version = self._match_labeled_value(
+                full_text,
+                [r"版本(?:号)?", r"软件版本"],
+                r"[vV]?\d[\w.+_-]{0,80}",
+                # \w matches CJK, so without this guard the extractor happily
+                # captures marketing copy ("15继承了这一传统", "2026年最新官方正式")
+                # as the version. A real version never contains prose.
+                reject=has_cjk,
+            )
+        if version:
+            base.version_claimed = version
+
+        # No publisher extraction: pc.qq.com pages never render publisher info
+        # (0/40 sampled detail pages contain 开发商/软件厂商/发布者). A regex
+        # hunt for "作者" used to false-positive on "创作者" inside recommended-
+        # software copy and stored 5.5k garbage rows in the catalog.
+
+        os_claimed = dom_value("操作系统", "支持系统", "运行环境")
+        if os_claimed is None or has_cjk(os_claimed):
+            # OS claims are ASCII-ish ("win10/win11"); rejecting CJK keeps the
+            # value-before-label fallback from grabbing page copy.
+            os_claimed = self._match_labeled_value(
+                full_text,
+                [r"操作系统", r"支持系统", r"运行环境"],
+                r"[^\n|]{2,60}",
+                reject=has_cjk,
+            )
+        if os_claimed:
+            base.os_claimed = os_claimed
+
+        date_value = dom_value("更新时间", "更新日期", "发布日期")
+        if date_value is None:
+            date_value = self._match_labeled_value(
+                full_text,
+                [r"更新时间", r"更新日期", r"发布日期"],
+                r"20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}日?",
+            )
+        if date_value:
+            base.store_date = self._parse_date(date_value)
+
+        # Description: the real prose lives in .detail-desc ("软件详情 <text>
+        # ... 点击查看更多"). meta[name=description] is SEO boilerplate ("2026年
+        # 最新官方正式版...高速下载") and once even carried another store's copy.
         description_node = (
-            soup.select_one('meta[name="description"]')
+            soup.select_one(".detail-desc")
             or soup.select_one('[class*="intro"]')
-            or soup.select_one('[class*="desc"]')
+            or soup.select_one('meta[name="description"]')
         )
         if description_node:
             if description_node.name == "meta":
-                base.description = clean_text(description_node.get("content"))
+                description = clean_text(description_node.get("content"))
             else:
-                base.description = clean_text(description_node.get_text(" ", strip=True))
+                description = clean_text(description_node.get_text(" ", strip=True))
+                # Strip the tab label prefix and the truncated "点击查看更多" tail.
+                description = re.sub(r"^(?:软件详情|软件简介|详细介绍|软件介绍)\s*[:：]?", "", description)
+                description = re.sub(r"(?:[.\s…]*点击(?:查看)?更多\s*$)|(?:\s*\.{2,}\s*$)", "", description).strip()
+            if description:
+                base.description = description
 
         for anchor in soup.find_all("a", href=True):
             href = urljoin(detail_url, anchor["href"])
@@ -170,7 +220,7 @@ class TencentCollector(BaseCollector):
                 base.download_reference = href
                 break
 
-        base.raw_metadata.update({"detail_parser": "semantic-v1", "detail_text_length": len(full_text)})
+        base.raw_metadata.update({"detail_parser": "semantic-v2", "detail_text_length": len(full_text)})
         base.evidence_url = detail_url
         return base
 
@@ -202,7 +252,7 @@ class TencentCollector(BaseCollector):
             new_ids.append(numeric)
 
         added = 0
-        for numeric in sorted(set(new_ids))[: max(0, self.settings.tencent_sitemap_detail_budget)]:
+        for numeric in sorted(set(new_ids)):
             item_id = str(numeric)
             detail_url = urls[numeric].replace("http://", "https://", 1)
             candidates[item_id] = CollectedItem(
@@ -363,15 +413,20 @@ class TencentCollector(BaseCollector):
             logger.info("tencent sitemap discovery added=%s total_candidates=%s", sitemap_added, len(candidates))
 
         # Enrichment budget: items already in the catalog carry a name from the
-        # list page (upsert works without detail); only genuinely new ids need
-        # detail pages, and those are capped per run to fit the lease window.
+        # list page (upsert works without detail); genuinely new ids MUST get a
+        # detail page in this very run so a new release is announced the same
+        # cycle (no wait for a later fast-lane). The budget only trims the
+        # known-id poll rotation, never freshness-critical new ids.
         detail_budget = max(200, self.settings.tencent_sitemap_detail_budget)
         unknown_ids = sorted(sid for sid in candidates if sid not in self.known_ids)
-        unknown_detail = set(unknown_ids[:detail_budget])
+        unknown_detail = set(unknown_ids)
+        poll_cap = max(0, detail_budget - len(unknown_detail))
         # Known-id detail poll: the list API reports coarse versions only, so a
         # rotating slice of known listings is re-checked against its detail page
         # every run (candidates chosen by the runner via detail_verified_at).
         poll_detail = {sid for sid in candidates if sid in self.poll_ids}
+        if len(poll_detail) > poll_cap:
+            poll_detail = set(sorted(poll_detail)[:poll_cap])
         enrich_ids = unknown_detail | poll_detail
         logger.info(
             "tencent enrich plan: total=%d known=%d new=%d detail_budget=%d poll=%d",
@@ -480,7 +535,11 @@ class TencentCollector(BaseCollector):
         for label in labels:
             patterns = [
                 rf"(?:{label})\s*[:：]?\s*(?P<value>{value_pattern})",
-                rf"(?P<value>{value_pattern})\s*(?:{label})",
+                # Value-before-label form ("18.1.2.3 版本", "win10/win11 操作系统").
+                # The value must sit right next to the label: an unanchored
+                # `\s*` gap let a greedy value greedily swallow whole header
+                # lines of unrelated page copy.
+                rf"(?P<value>{value_pattern})\s{{0,2}}(?:{label})",
             ]
             for pattern in patterns:
                 for match in re.finditer(pattern, text, re.I):

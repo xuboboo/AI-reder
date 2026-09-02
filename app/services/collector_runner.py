@@ -1302,6 +1302,17 @@ async def _upsert_item(
         if not notify:
             await session.flush()
             return UpsertOutcome("new")
+        # Soft-404 guard: a listing observed only on a coarse list page carries
+        # no detail-page proof. Stray/backfilled IDs (e.g. tencent list API
+        # handing out never-published side IDs) would otherwise flood the
+        # "new software" feed with entries whose detail pages 404. Require a
+        # verified detail fetch before announcing STORE_FIRST_SEEN; the detail
+        # recheck lane grants `detail_verified` and announces on the next pass.
+        if not item.raw_metadata.get("detail_verified"):
+            listing.is_active = True
+            listing.detail_verified_at = None
+            await session.flush()
+            return UpsertOutcome("new")
         event = DiscoveryEvent(
             listing_id=listing.id,
             event_type=EventType.STORE_FIRST_SEEN,
@@ -1410,6 +1421,17 @@ async def _upsert_item(
             # so a 3000-item watch rollout cannot flood the feed.
             if _first_build_reveal(item, listing) and new_value != getattr(listing, field):
                 setattr(listing, field, new_value)
+                continue
+        if field == "detail_url":
+            stored_url = getattr(listing, field)
+            # A URL cleared as verified dead (maintenance nulls store links
+            # that resolve to a 404 shell) must not resurrect on the very next
+            # collection cycle: the list page derives the URL blindly from the
+            # sid, so a None -> URL flip would emit a STORE_METADATA_CHANGED
+            # event per crawl (~10k/day on baoku legacy sids) and keep the UI
+            # link clickable while the page is still dead. Restoration is
+            # recover_dead_detail_links' job once the page genuinely returns.
+            if not stored_url and new_value:
                 continue
         if getattr(listing, field) != new_value:
             changed_fields.append(field)

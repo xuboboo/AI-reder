@@ -120,10 +120,17 @@ class Qihoo360Collector(BaseCollector):
 
         # Enrichment: baoku list pages carry no version; fetch detail pages for
         # genuinely new ids and the runner's poll rotation so versions land in
-        # the same run instead of waiting for the slow detail-poll cycle.
+        # the same run instead of waiting for the slow detail-poll cycle. New
+        # ids are never budget-capped: a new release must be announced in the
+        # same cycle; the budget trims only the known-id rotation.
         budget = max(50, self.settings.qihoo360_detail_budget)
         unknown_ids = sorted(sid for sid in collected if sid not in self.known_ids)
-        enrich_ids = set(unknown_ids[:budget]) | {sid for sid in collected if sid in self.poll_ids}
+        unknown_detail = set(unknown_ids)
+        poll_cap = max(0, budget - len(unknown_detail))
+        poll_detail = {sid for sid in collected if sid in self.poll_ids}
+        if len(poll_detail) > poll_cap:
+            poll_detail = set(sorted(poll_detail)[:poll_cap])
+        enrich_ids = unknown_detail | poll_detail
         logger.info(
             "baoku enrich plan: total=%d known=%d new=%d detail_budget=%d poll=%d",
             len(collected), len(collected) - len(unknown_ids), len(unknown_ids), budget,
