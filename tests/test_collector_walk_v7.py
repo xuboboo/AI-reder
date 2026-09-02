@@ -181,3 +181,34 @@ async def test_collect_iter_matches_batch_collect() -> None:
     streamed = [item async for item in collector.collect_iter()]
     assert {i.store_item_id for i in batch} == {i.store_item_id for i in streamed}
     assert collector.walk_report["completed"] is True
+
+
+async def test_empty_page_before_reported_total_is_truncation_not_completion() -> None:
+    """A 200 carrying an empty list mid-catalog must not pass as the end.
+
+    The API reports total=300 but hands back nothing at offset 100. Treating
+    that as "end of catalog" (as the walk used to) reported completed=True over
+    a two-thirds-missing walk, which lets the runner mark the run SUCCEEDED and
+    close the notification baseline for a tail it never compared.
+    """
+    collector = _WalkCollector(
+        pages={0: _sids(1, 100), 100: [], 200: _sids(201, 100)},
+        total=300,
+    )
+    items = await collector.collect()
+
+    report = collector.walk_report
+    assert report["completed"] is False
+    assert report["interrupted_reason"] == "empty_page_before_total"
+    assert report["interrupted_at_offset"] == 100
+    # Rows collected before the truncation still land in the catalog.
+    assert {item.store_item_id for item in items} == _sid_set(1, 100)
+
+
+async def test_empty_page_with_no_reported_total_still_completes() -> None:
+    """Without a usable total, an empty page is the only end-of-catalog signal."""
+    collector = _WalkCollector(pages={0: _sids(1, 100), 100: []}, total=0)
+    await collector.collect()
+
+    assert collector.walk_report["completed"] is True
+    assert collector.walk_report["interrupted_reason"] is None

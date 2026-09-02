@@ -153,6 +153,18 @@ def _validate_channel_config(channel_type: ChannelType, config: dict[str, Any]) 
     return clean
 
 
+def _safe_csv_cell(value: Any) -> Any:
+    """Neutralize spreadsheet formula injection in exported cells.
+
+    Listing names/publishers/descriptions are scraped from store pages, so a
+    value starting with =, +, - or @ would execute as a formula when the export
+    is opened in Excel/WPS. Mirrors library_api.safe_csv_cell.
+    """
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
 def _mask(value: str | None, keep: int = 5) -> str:
     if not value:
         return ""
@@ -498,13 +510,18 @@ async def list_events(
     # Store events (global discovery log) + monitor-library events (per-workspace),
     # merged into one timeline so the events page can filter and acknowledge both.
     store: list[dict[str, Any]] = []
+    # Both halves are fetched from row 0 up to offset+limit and the OFFSET is
+    # applied once, to the merged timeline. Pushing OFFSET into each half as
+    # well (as this used to) skipped rows: page 2 asked each source for its own
+    # rows 100-200 and then sliced [100:200] off the 200-row merge, so the real
+    # rows 100-200 of the combined feed were never returned.
+    window = offset + limit
     statement = (
         select(DiscoveryEvent)
         .options(selectinload(DiscoveryEvent.listing))
         .join(DiscoveryEvent.listing)
         .order_by(desc(DiscoveryEvent.created_at))
-        .offset(offset)
-        .limit(limit)
+        .limit(window)
     )
     if source:
         statement = statement.where(StoreListing.source == source)
@@ -569,8 +586,7 @@ async def list_events(
             .join(MonitoringCheck, MonitoringCheck.id == MonitorEvent.check_id)
             .where(MonitorEvent.workspace_id == user.workspace_id)
             .order_by(desc(MonitorEvent.created_at))
-            .offset(offset)
-            .limit(limit)
+            .limit(window)
         )
         if event_type:
             monitor_stmt = monitor_stmt.where(MonitorEvent.event_type == event_type)
@@ -684,10 +700,13 @@ async def export_listings(
     writer.writerow(["source", "store_item_id", "name", "publisher_claimed", "version_claimed", "category", "detail_url", "is_active", "first_seen_at", "last_seen_at"])
     for r in rows:
         writer.writerow([
-            r.source, r.store_item_id, r.name, r.publisher_claimed, r.version_claimed,
-            r.category, r.detail_url, r.is_active,
-            r.first_seen_at.isoformat() if r.first_seen_at else "",
-            r.last_seen_at.isoformat() if r.last_seen_at else "",
+            _safe_csv_cell(value)
+            for value in [
+                r.source, r.store_item_id, r.name, r.publisher_claimed, r.version_claimed,
+                r.category, r.detail_url, r.is_active,
+                r.first_seen_at.isoformat() if r.first_seen_at else "",
+                r.last_seen_at.isoformat() if r.last_seen_at else "",
+            ]
         ])
     return Response(
         content=buffer.getvalue(),

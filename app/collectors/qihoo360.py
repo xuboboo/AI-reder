@@ -58,8 +58,12 @@ class Qihoo360Collector(BaseCollector):
             rating = star_node.get("data-width") if star_node else None
             img = li.select_one("img.mainListIcon")
             # src attributes on baoku carry a leading space; strip before
-            # normalizing so scheme detection actually matches.
-            icon = (img.get("src") or "").strip() or None
+            # normalizing so scheme detection actually matches. A row without
+            # the icon element is not fatal: every other optional field here is
+            # None-guarded, and an unguarded .get() on a missing <img> raised
+            # AttributeError out of the whole collect_iter generator, failing
+            # the entire crawl run over one malformed list row.
+            icon = ((img.get("src") if img else None) or "").strip() or None
             # qhimg CDN serves both schemes; pin to https so the strict
             # img-src CSP (self, data:, https:) never blocks the icon.
             if icon and icon.startswith("http://"):
@@ -86,10 +90,19 @@ class Qihoo360Collector(BaseCollector):
         sem = asyncio.Semaphore(self.effective_concurrency(min(3, self.settings.qihoo360_detail_concurrency)))
         collected: dict[str, CollectedItem] = {}
         page_count = 0
+        # Published for the runner (same contract as the tencent collector):
+        # did every category walk run to its natural end, or was the tail cut
+        # short? Without this the runner saw no walk report at all, so a walk
+        # truncated by list-page failures still reported SUCCEEDED and could
+        # close the notification baseline over a partial catalog.
+        failed_pages: list[str] = []
+        interrupted_reason: str | None = None
+        categories_completed = 0
 
         async def fetch_page(url: str) -> httpx.Response | None:
-            nonlocal page_count
+            nonlocal page_count, interrupted_reason
             if page_count >= self.settings.qihoo360_max_list_pages:
+                interrupted_reason = interrupted_reason or "page_cap_reached"
                 return None
             try:
                 async with sem:
@@ -98,6 +111,8 @@ class Qihoo360Collector(BaseCollector):
                 return response
             except Exception as exc:
                 logger.warning("baoku list page failed %s: %s", url, exc)
+                failed_pages.append(url)
+                interrupted_reason = interrupted_reason or "list_page_failed"
                 return None
 
         for cat_id in BAOKU_CATS:
@@ -117,6 +132,20 @@ class Qihoo360Collector(BaseCollector):
                         collected[item.store_item_id] = item
                 page += 1
                 await asyncio.sleep(0.30)
+            else:
+                # EMPTY_STOP consecutive empty pages: this category genuinely
+                # ran out of rows (the loop was not broken out of).
+                categories_completed += 1
+
+        self.walk_report = {
+            "completed": categories_completed == len(BAOKU_CATS) and not failed_pages,
+            "pages": page_count,
+            "items_seen": len(collected),
+            "categories": len(BAOKU_CATS),
+            "categories_completed": categories_completed,
+            "failed_pages": failed_pages[:20],
+            "interrupted_reason": interrupted_reason,
+        }
 
         # Enrichment: baoku list pages carry no version; fetch detail pages for
         # genuinely new ids and the runner's poll rotation so versions land in
@@ -129,7 +158,8 @@ class Qihoo360Collector(BaseCollector):
         poll_cap = max(0, budget - len(unknown_detail))
         poll_detail = {sid for sid in collected if sid in self.poll_ids}
         if len(poll_detail) > poll_cap:
-            poll_detail = set(sorted(poll_detail)[:poll_cap])
+            # Preserve the runner's priority ranking when trimming to budget.
+            poll_detail = set(sorted(poll_detail, key=lambda sid: self.poll_rank.get(sid, 1 << 30))[:poll_cap])
         enrich_ids = unknown_detail | poll_detail
         logger.info(
             "baoku enrich plan: total=%d known=%d new=%d detail_budget=%d poll=%d",

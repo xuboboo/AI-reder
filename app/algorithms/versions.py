@@ -46,14 +46,6 @@ def is_prerelease(value: str | None) -> bool:
         return bool(re.search(r"(?:alpha|beta|preview|pre|rc|dev|nightly|canary)", text, re.I))
 
 
-def _trimmed_release(version: Version) -> tuple[int, ...]:
-    """Trailing zero release segments are padding (8.3 == 8.3.0.0), not a change."""
-    release = version.release
-    while len(release) > 1 and release[-1] == 0:
-        release = release[:-1]
-    return release
-
-
 def _truncation_equivalent(left: tuple[int, ...], right: tuple[int, ...]) -> bool:
     """True when one release is the other written at lower precision.
 
@@ -79,14 +71,22 @@ class ComparableVersion:
     def _key(self) -> tuple[Any, ...]:
         text = clean_version(self.raw) or ""
         try:
-            version = Version(text)
-            # 8.3 vs 8.3.0.0 are the same version: trailing zero release
-            # segments are padding, not a change. Trim them so format
-            # reshuffles (list-page shorthand vs full build number) are never
-            # treated as an update. Explicit component tuple keeps packaging's
-            # full ordering (epoch, release, pre, post, dev, local).
-            release = _trimmed_release(version)
-            return (2, version.epoch, release, version.pre or (), version.post, version.dev, version.local or ())
+            # Delegate ordering to packaging itself. It already treats 8.3 and
+            # 8.3.0.0 as the same version (trailing zero release segments are
+            # padding, so list-page shorthand vs full build number is never an
+            # "update"), and it is the only correct source of truth for the
+            # pre/post/dev/local components.
+            #
+            # A hand-rolled component tuple used to stand here and got three
+            # things wrong: `pre or ()` sorted a pre-release ABOVE its final
+            # release (1.0 < 1.0a1, so an rc looked like an upgrade and the
+            # real release that followed did not), while a bare `post`/`dev`
+            # None and a string `local` are not orderable against an int/tuple
+            # at all — comparing 2.3 with 2.3-1 (packaging normalizes that to
+            # 2.3.post1, exactly how store pages and GitHub tags spell it)
+            # raised TypeError straight out of the upsert, which failed the
+            # whole crawl run and degraded source health.
+            return (2, Version(text))
         except InvalidVersion:
             tokens: list[tuple[int, Any]] = []
             for token in TOKEN_RE.findall(text.casefold()):

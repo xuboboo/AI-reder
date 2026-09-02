@@ -5,6 +5,7 @@ import logging
 import random
 import urllib.robotparser
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -74,7 +75,7 @@ class BaseCollector(ABC):
         settings: Settings | None = None,
         traffic_policy: dict[str, Any] | None = None,
         known_ids: set[str] | None = None,
-        poll_ids: set[str] | None = None,
+        poll_ids: Sequence[str] | set[str] | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.traffic_policy = traffic_policy or {}
@@ -82,8 +83,14 @@ class BaseCollector(ABC):
         # focus incremental discovery (e.g. sitemap backfill) on genuinely new items.
         self.known_ids = known_ids or set()
         # Known ids whose store detail page is due for a re-check this run
-        # (detail-poll rotation driven by the runner).
-        self.poll_ids = poll_ids or set()
+        # (detail-poll rotation driven by the runner). The runner hands them
+        # over in priority order (hot list, then frequently-updating, then
+        # longest-unverified); poll_rank preserves that order so a collector
+        # trimming the batch to its enrichment budget drops the LOWEST-priority
+        # ids instead of an arbitrary (previously: lexical sid) slice.
+        ordered = list(poll_ids or ())
+        self.poll_ids = set(ordered)
+        self.poll_rank = {sid: rank for rank, sid in enumerate(ordered)}
         # Cumulative pure network time (request sent -> response headers),
         # excluding throttle waits, retry backoff sleeps and robots fetches.
         # Probes report this instead of wall-clock so the latency metric

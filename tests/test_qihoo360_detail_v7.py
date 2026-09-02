@@ -42,3 +42,18 @@ def test_prose_version_is_rejected() -> None:
             "<span class=\"type-info\">2026年最新官方正式</span></body></html>")
     with pytest.raises(CollectorError):
         _parse(html)
+
+def test_list_row_without_icon_does_not_crash_the_walk() -> None:
+    """A baoku list row missing img.mainListIcon must parse, not raise.
+
+    Every other optional field in parse_list_page is None-guarded; the icon
+    lookup was not, so one malformed row raised AttributeError out of
+    collect_iter and failed the whole crawl run.
+    """
+    collector = Qihoo360Collector(settings=Settings(qihoo360_request_delay_seconds=0))
+    html = '<html><body><ul><li sid="600003261"><h1 title="WorkBuddy">WorkBuddy</h1></li></ul></body></html>'
+    items, _ = collector.parse_list_page(html, "https://baoku.360.cn/soft/list?catId=0&page=1")
+    assert len(items) == 1
+    assert items[0].store_item_id == "600003261"
+    assert items[0].icon_url is None
+    assert items[0].detail_url == "https://baoku.360.cn/soft/show/appid/600003261"

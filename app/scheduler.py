@@ -179,6 +179,9 @@ async def scheduler_loop() -> None:
     watch_recheck_seconds = max(settings.watch_recheck_minutes, 1) * 60
     next_watch = {"tencent": 0.0, "qihoo360": loop.time() + 1800 if watch_recheck_seconds > 0 else 0.0}
     watch_running = {"tencent": False, "qihoo360": False}
+    # asyncio keeps only a weak reference to a running task: without a strong
+    # one here the watch pass can be garbage-collected mid-run.
+    watch_tasks: set[asyncio.Task] = set()
 
     async def _watch_worker(source: str) -> None:
         try:
@@ -190,6 +193,10 @@ async def scheduler_loop() -> None:
             watch_running[source] = False
 
     logger.info("scheduler started; enabled=%s", [source for source, value in enabled.items() if value])
+    # This is the process the detail-poll budget actually applies to, so the
+    # mismatch warning belongs in its log too (the API logs it at boot as well).
+    for warning in settings.detail_poll_budget_warnings():
+        logger.warning("configuration warning: %s", warning)
     async with heartbeat_context("collector-scheduler", lane="catalog"):
         while True:
             now = loop.time()
@@ -214,7 +221,9 @@ async def scheduler_loop() -> None:
                         continue
                     if now >= next_watch[w_source] and not watch_running[w_source]:
                         watch_running[w_source] = True
-                        asyncio.create_task(_watch_worker(w_source))
+                        task = asyncio.create_task(_watch_worker(w_source))
+                        watch_tasks.add(task)
+                        task.add_done_callback(watch_tasks.discard)
                         next_watch[w_source] = loop.time() + watch_recheck_seconds
             due = [source for source in intervals if enabled[source] and now >= next_run[source]]
             if due:

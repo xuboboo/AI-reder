@@ -41,3 +41,31 @@ def test_adaptive_scheduler_backs_off_and_accelerates_changes():
     failed = adaptive_next_check(item_id="a", base_minutes=360, consecutive_failures=3, changed=False, priority=80, min_minutes=15, max_minutes=43200, now=now)
     assert changed < now + timedelta(minutes=120)
     assert failed > now + timedelta(minutes=1000)
+
+
+def test_version_ordering_handles_post_dev_local_and_prereleases():
+    """PEP440 corner spellings that reach us from store pages and GitHub tags.
+
+    Regression: the comparison key was assembled by hand and (a) ranked a
+    pre-release above its own final release, (b) could not order a post/dev
+    release against a plain one at all (`None` vs `int` -> TypeError, which
+    failed the entire crawl run through _upsert_item), and (c) raised the same
+    way on a local-version segment (`str` vs `tuple`).
+    """
+    # 2.3-1 is PEP440 for 2.3.post1 — a real upgrade, in one direction only.
+    assert version_is_newer("2.3-1", "2.3")
+    assert not version_is_newer("2.3", "2.3-1")
+
+    # A release candidate is OLDER than the release it precedes.
+    assert not version_is_newer("1.0rc1", "1.0")
+    assert version_is_newer("1.0", "1.0rc1")
+    assert version_is_newer("1.0", "1.0a1")
+    assert version_is_newer("1.0", "1.0.dev3")
+
+    # Local segments and epochs must compare instead of raising.
+    assert version_is_newer("1.0+build2", "1.0")
+    assert version_is_newer("1!1.0", "9.9")
+
+    # Trailing-zero padding is still the same release, in both spellings.
+    assert not version_is_newer("8.3.0.0", "8.3")
+    assert not version_is_newer("8.3", "8.3.0.0")

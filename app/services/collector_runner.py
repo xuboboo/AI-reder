@@ -80,6 +80,18 @@ class UpsertOutcome:
     notification_count: int = 0
 
 
+# "Re-check this listing on the very next detail rotation" marker.
+#
+# The rotation orders by `detail_verified_at ASC NULLS FIRST`, so clearing the
+# column to NULL would put the row at the head of the queue — but NULL also
+# means "a detail page was NEVER parsed for this row", which is what
+# _first_build_reveal() uses to adopt a first build silently. Overloading the
+# two made every announced/held bump look like a first reveal and swallowed the
+# next version-change event. A far-past timestamp keeps the queue priority
+# while preserving NULL's single meaning.
+DETAIL_RECHECK_ASAP = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -656,7 +668,9 @@ async def run_collector(source: str) -> CrawlRun:
                 else settings.tencent_detail_poll_budget
             )
             poll_rows = await session.execute(poll_stmt)
-            poll_ids = {row[0] for row in poll_rows}
+            # Ordered: the collector trims this batch to its own enrichment
+            # budget and must drop the lowest-priority tail, not a random slice.
+            poll_ids = [row[0] for row in poll_rows]
             # Permanently excluded items are dropped before upsert so they can
             # never re-enter the catalog after deletion (e.g. verified-delisted
             # software removed in bulk).
@@ -1141,10 +1155,16 @@ def _first_build_reveal(item: CollectedItem, listing: StoreListing) -> bool:
     substantial different build than the stored coarse value (1.8 -> 1.9.0.1).
     That is adoption, not an update: adopt silently, announce on the next
     build-to-build comparison.
+
+    A listing holding a version-bump candidate is never a first reveal: its
+    rotation stamp was reset on purpose so the candidate gets confirmed fast,
+    and adopting the candidate silently here would consume the bump without
+    ever announcing it.
     """
     return bool(
         item.raw_metadata.get("detail_verified")
         and listing.detail_verified_at is None
+        and not listing.pending_version_bump
         and bool(listing.version_claimed)
     )
 
@@ -1337,8 +1357,14 @@ async def _upsert_item(
         # Anti-flap housekeeping: the listing returned to the pre-bump build
         # during the confirmation window -> the rollback completed, drop the
         # held candidate (already invisible on the value/fingerprint level).
+        #
+        # The test must read the OBSERVED version, not the stored one: while a
+        # bump is held the stored value IS the pre-bump build by construction,
+        # so testing it would cancel the candidate on any repeat observation —
+        # including a coarse list payload that says nothing about the build.
         bump_here = listing.pending_version_bump or {}
-        if bump_here and listing.version_claimed == bump_here.get("old"):
+        observed_version = payload["version_claimed"]
+        if bump_here and observed_version and observed_version == bump_here.get("old"):
             listing.pending_version_bump = None
         await session.flush()
         return UpsertOutcome("unchanged")
@@ -1495,15 +1521,20 @@ async def _upsert_item(
         # original pre-bump build as the event's `old_version`.
         listing.pending_version_bump = None
         old_version = bump.get("old") or old_version
-    elif bump and listing.version_claimed == bump.get("old"):
+    elif bump and payload["version_claimed"] and payload["version_claimed"] == bump.get("old"):
         # Publish-then-rollback inside the window (or a clean return to the
-        # pre-bump value on any lane): consume silently.
+        # pre-bump value on any lane): consume silently. Keyed on the OBSERVED
+        # version — a run that did not observe a version at all (baoku list
+        # pages carry none) leaves the stored value untouched and must not be
+        # mistaken for a rollback.
         listing.pending_version_bump = None
         await session.flush()
         return UpsertOutcome("changed")
-    elif bump:
+    elif bump and payload["version_claimed"]:
         # Superseded candidate (rolled to a third value): drop stale state;
         # a newer candidate is re-armed below if this run holds an upgrade.
+        # A run that observed no version at all keeps the candidate on the
+        # shelf instead of discarding evidence it never looked at.
         listing.pending_version_bump = None
     if version_changed and bump.get("candidate") != listing.version_claimed:
         # First sighting: hold on the shelf until the next poll confirms.
@@ -1522,7 +1553,7 @@ async def _upsert_item(
             # The held bump must see its next confirmation round as soon as the
             # detail recheck lane gets a chance (same trick the announced-event
             # path uses for rapid successive builds).
-            listing.detail_verified_at = None
+            listing.detail_verified_at = DETAIL_RECHECK_ASAP
         await session.flush()
         return UpsertOutcome("changed")
     if not notify:
@@ -1552,6 +1583,6 @@ async def _upsert_item(
         # shortly. Reset the rotation stamp so the next poll rounds re-verify
         # it soon and catch rapid successive builds instead of waiting out the
         # full rotation.
-        listing.detail_verified_at = None
+        listing.detail_verified_at = DETAIL_RECHECK_ASAP
     notification_count = await enqueue_event_notifications(session, event, listing, settings)
     return UpsertOutcome("changed", notification_count)

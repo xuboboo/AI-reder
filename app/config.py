@@ -249,7 +249,6 @@ class Settings(BaseSettings):
     review_low_identity_threshold: float = 0.68
     review_low_trust_threshold: float = 0.70
     review_expiry_days: int = 30
-    artifact_dir: Path = Path("./data/artifacts")
     artifact_max_bytes: int = 512 * 1024 * 1024
     artifact_timeout_seconds: float = 120.0
     artifact_allowed_ports: list[int] = Field(default_factory=lambda: [80, 443])
@@ -314,10 +313,50 @@ class Settings(BaseSettings):
             channels.append("webhook")
         return channels
 
+    def detail_poll_effective_cap(self, source: str) -> int:
+        """Detail fetches a collector will actually spend on the known-id poll.
+
+        The runner selects `<source>_detail_poll_budget` rotation candidates,
+        but each collector then trims that batch to its OWN enrichment budget
+        (and spends it on genuinely new ids first). That second number is the
+        real ceiling — the two are easy to drift apart, which is what
+        `detail_poll_budget_warnings()` watches for.
+        """
+        if source == "tencent":
+            return max(200, self.tencent_sitemap_detail_budget)
+        if source == "qihoo360":
+            return max(50, self.qihoo360_detail_budget)
+        return 0
+
+    def detail_poll_budget_warnings(self) -> list[str]:
+        """Flag a detail-poll budget the collector cannot actually spend.
+
+        Raising `<source>_detail_poll_budget` alone does nothing: the collector
+        caps enrichment at its own budget, so the rotation keeps running at the
+        smaller number while the config claims the larger one. Whether that
+        matters depends on the crawl cadence (a per-hour full collect still
+        rotates ~37k listings in a few days at 600/run), but the two knobs
+        silently disagreeing is what made the discrepancy hard to see.
+        """
+        warnings: list[str] = []
+        for source, poll_budget, cap_setting in (
+            ("tencent", self.tencent_detail_poll_budget, "TENCENT_SITEMAP_DETAIL_BUDGET"),
+            ("qihoo360", self.qihoo360_detail_poll_budget, "QIHOO360_DETAIL_BUDGET"),
+        ):
+            cap = self.detail_poll_effective_cap(source)
+            if poll_budget > cap:
+                warnings.append(
+                    f"{source.upper()}_DETAIL_POLL_BUDGET={poll_budget} 超出采集器实际 enrich 上限 {cap}"
+                    f"（由 {cap_setting} 决定，且新增 id 优先占用）：每轮最多只会重查 {cap} 个已知 id。"
+                    f"如需真正提高轮换速度，请同时抬高 {cap_setting} 并观察 source_health"
+                )
+        return warnings
+
     def production_warnings(self) -> list[str]:
         warnings: list[str] = []
         if self.webhook_signing_secret == "" and self.generic_webhook_url:
             warnings.append("WEBHOOK_SIGNING_SECRET should be configured for signed generic webhooks")
+        warnings.extend(self.detail_poll_budget_warnings())
         return warnings
 
     def production_errors(self) -> list[str]:

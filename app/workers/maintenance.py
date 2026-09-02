@@ -375,11 +375,20 @@ async def deactivate_duplicate_copies() -> int:
             )
         ).scalars().all()
         if dup_ids:
-            await session.execute(
-                update(StoreListing)
-                .where(StoreListing.id.in_(dup_ids), StoreListing.is_active.is_(True))
-                .values(is_active=False)
-            )
+            # Chunked: the catalog holds ~57k listings and the duplicate set can
+            # run into five figures, well past the bind-parameter ceiling of
+            # both backends (PostgreSQL 32767, SQLite 32766 / 999 by default) —
+            # one giant IN () made the daily sweep fail outright.
+            chunk_size = 500
+            for start in range(0, len(dup_ids), chunk_size):
+                await session.execute(
+                    update(StoreListing)
+                    .where(
+                        StoreListing.id.in_(dup_ids[start : start + chunk_size]),
+                        StoreListing.is_active.is_(True),
+                    )
+                    .values(is_active=False)
+                )
             await session.commit()
         return len(dup_ids)
 
@@ -423,12 +432,15 @@ def rotate_logs() -> int:
         return 0
     for path in log_dir.glob("*.log"):
         try:
-            if path.stat().st_size > settings.log_rotate_max_bytes:
+            size = path.stat().st_size
+            if size > settings.log_rotate_max_bytes:
                 with open(path, "a", encoding="utf-8"):
                     pass
                 path.write_bytes(b"")
                 rotated += 1
-                logger.info("rotated %s (%.1f MB)", path.name, path.stat().st_size / 1024 / 1024)
+                # Size read BEFORE the truncation: re-stat'ing afterwards
+                # always reported 0.0 MB and hid how much was discarded.
+                logger.info("rotated %s (%.1f MB discarded)", path.name, size / 1024 / 1024)
         except (OSError, PermissionError):
             pass
     return rotated

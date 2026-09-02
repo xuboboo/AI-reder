@@ -389,8 +389,24 @@ class TencentCollector(BaseCollector):
                 candidates[sid] = item
                 list_evidence[sid] = evidence
             offset += len(lst)
-            if not lst or (total is not None and offset >= total):
+            if total is not None and total > 0 and offset >= total:
                 walk_completed = True
+                break
+            if not lst:
+                # An empty page BEFORE the total the API itself reported is the
+                # same silent-truncation hazard as a dead page or a garbage
+                # body: treating it as "end of catalog" closed the notification
+                # baseline over a partial walk. Only an empty page with no
+                # known total can be the genuine end.
+                if total:
+                    walk_interrupted_at = offset
+                    walk_interrupted_reason = "empty_page_before_total"
+                    logger.error(
+                        "tencent luban empty page at offset=%s while total=%s; walk truncated",
+                        offset, total,
+                    )
+                else:
+                    walk_completed = True
                 break
             await asyncio.sleep(0.3)
         if not walk_completed and walk_interrupted_at is None:
@@ -426,7 +442,11 @@ class TencentCollector(BaseCollector):
         # every run (candidates chosen by the runner via detail_verified_at).
         poll_detail = {sid for sid in candidates if sid in self.poll_ids}
         if len(poll_detail) > poll_cap:
-            poll_detail = set(sorted(poll_detail)[:poll_cap])
+            # Keep the runner's priority order (hot list first, then
+            # frequently-updating, then longest-unverified). Trimming by sid
+            # instead threw the ranking away and polled whichever ids happened
+            # to sort first.
+            poll_detail = set(sorted(poll_detail, key=lambda sid: self.poll_rank.get(sid, 1 << 30))[:poll_cap])
         enrich_ids = unknown_detail | poll_detail
         logger.info(
             "tencent enrich plan: total=%d known=%d new=%d detail_budget=%d poll=%d",

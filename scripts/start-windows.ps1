@@ -57,7 +57,11 @@ foreach ($name in $services.Keys) {
   if ($name -eq "api") {
     # Loopback only: public traffic must go through the Caddy reverse proxy
     # (TLS termination); the app itself is never exposed directly.
-    $proc = Start-Process -FilePath $python -ArgumentList "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000" -WorkingDirectory $root -RedirectStandardOutput (Join-Path $logsDir "api.out.log") -RedirectStandardError (Join-Path $logsDir "api.err.log") -PassThru -WindowStyle Hidden
+    # Only the local Cloudflare quick-tunnel (start-tunnel.ps1) fronts the app,
+    # so trusting 127.0.0.1 lets uvicorn read the real client IP from
+    # X-Forwarded-For. Without --proxy-headers every tunneled request shows as
+    # 127.0.0.1 and the login throttle collapses into one global counter.
+    $proc = Start-Process -FilePath $python -ArgumentList "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=127.0.0.1" -WorkingDirectory $root -RedirectStandardOutput (Join-Path $logsDir "api.out.log") -RedirectStandardError (Join-Path $logsDir "api.err.log") -PassThru -WindowStyle Hidden
   } else {
     # Stagger launches: 13 services writing to one SQLite file in the same
     # second turns every BEGIN IMMEDIATE into a 12-writer queue.
