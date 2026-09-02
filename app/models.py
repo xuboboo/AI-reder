@@ -280,6 +280,11 @@ class StoreListing(Base):
     license_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
     store_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     detail_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Version-bump confirmation window: {"candidate": "2.1.1.9", "old": "2.1.1.8",
+    # "first_seen_at": iso}. A single observation of a higher version may be a
+    # store-side publish-then-rollback; the update is only announced after a
+    # second poll still sees the candidate (anti-flap).
+    pending_version_bump: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     download_reference: Mapped[str | None] = mapped_column(Text, nullable=True)
     icon_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     os_claimed: Mapped[str | None] = mapped_column(String(500), nullable=True)

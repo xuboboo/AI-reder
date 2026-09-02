@@ -90,10 +90,10 @@ class Settings(BaseSettings):
     tencent_sitemap_detail_budget: int = 600
     # Known-id detail poll per run: the luban list API only reports coarse
     # versions, so every known listing is re-checked against its detail page on
-    # rotation (oldest detail_verified_at first). 1200/run over ~36k listings
-    # completes one full pass every ~30 runs (~30h at the hourly interval);
-    # this is what detects build-level updates (6.5.5.22 -> 6.5.5.30).
-    tencent_detail_poll_budget: int = 1200
+    # rotation (oldest detail_verified_at first). 6000/run completes one full
+    # pass over ~37k listings in ~2.6 days (was 1200 -> ~12 days, which made
+    # build-level updates on long-tail software effectively invisible).
+    tencent_detail_poll_budget: int = 6000
     # Lightweight fast-lane for the hot list: every N minutes re-fetch the
     # top hot software detail pages (bypassing the ~4h full-round cadence) so
     # build-level updates on popular software surface within ~1h.

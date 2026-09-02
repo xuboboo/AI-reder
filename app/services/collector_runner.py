@@ -1334,6 +1334,12 @@ async def _upsert_item(
     if listing.content_fingerprint == fingerprint:
         if item.raw_metadata.get("detail_verified"):
             listing.detail_verified_at = now
+        # Anti-flap housekeeping: the listing returned to the pre-bump build
+        # during the confirmation window -> the rollback completed, drop the
+        # held candidate (already invisible on the value/fingerprint level).
+        bump_here = listing.pending_version_bump or {}
+        if bump_here and listing.version_claimed == bump_here.get("old"):
+            listing.pending_version_bump = None
         await session.flush()
         return UpsertOutcome("unchanged")
 
@@ -1473,6 +1479,52 @@ async def _upsert_item(
             session, listing.id, old_version, listing.version_claimed
         )
     )
+    # ------------------------------------------------------------------
+    # Version-bump confirmation window (anti-flap).
+    #
+    # A single observation of a higher version may be a store-side
+    # publish-then-rollback (Tencent published 微信输入法 2.1.1.9 overnight
+    # and reverted to 2.1.1.8 hours later; a fake "2.1.1.8 -> 2.1.1.9" event
+    # hit the feed). The candidate is held in `pending_version_bump` and
+    # announced only on a SECOND sighting; a rollback inside the window is
+    # consumed silently so the feed stays truthful.
+    # ------------------------------------------------------------------
+    bump = listing.pending_version_bump or {}
+    if version_changed and bump.get("candidate") == listing.version_claimed:
+        # Second sighting of the same candidate: announced now, with the
+        # original pre-bump build as the event's `old_version`.
+        listing.pending_version_bump = None
+        old_version = bump.get("old") or old_version
+    elif bump and listing.version_claimed == bump.get("old"):
+        # Publish-then-rollback inside the window (or a clean return to the
+        # pre-bump value on any lane): consume silently.
+        listing.pending_version_bump = None
+        await session.flush()
+        return UpsertOutcome("changed")
+    elif bump:
+        # Superseded candidate (rolled to a third value): drop stale state;
+        # a newer candidate is re-armed below if this run holds an upgrade.
+        listing.pending_version_bump = None
+    if version_changed and bump.get("candidate") != listing.version_claimed:
+        # First sighting: hold on the shelf until the next poll confirms.
+        # Roll the stored version/fingerprint BACK to the trusted build so a
+        # mid-window rollback looks like "no change" (clean) and a genuine
+        # second sighting flows through the change path again (confirm).
+        listing.pending_version_bump = {
+            "candidate": listing.version_claimed,
+            "old": old_version,
+            "first_seen_at": now.isoformat(),
+        }
+        if old_version is not None:
+            listing.version_claimed = old_version
+            fingerprint = stable_fingerprint({**payload, "version_claimed": old_version})
+            listing.content_fingerprint = fingerprint
+            # The held bump must see its next confirmation round as soon as the
+            # detail recheck lane gets a chance (same trick the announced-event
+            # path uses for rapid successive builds).
+            listing.detail_verified_at = None
+        await session.flush()
+        return UpsertOutcome("changed")
     if not notify:
         await session.flush()
         return UpsertOutcome("changed")
