@@ -91,6 +91,17 @@ class UpsertOutcome:
 # while preserving NULL's single meaning.
 DETAIL_RECHECK_ASAP = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
+# Deferred STORE_FIRST_SEEN only applies to listings that entered the catalog
+# AFTER the source's baseline walk completed (source_states.baseline_completed_at).
+# The catalog was (re)built en masse from coarse list pages (tencent ~37.6k
+# rows, most with detail_verified_at IS NULL): every one of those rows has a
+# recent first_seen_at, so a pure time window cannot separate "catalog
+# backfill" from "genuinely new product" — the first verification sweep would
+# otherwise re-discover tens of thousands of already-known products.
+# baseline_completed_at marks the end of the initial full walk, and rows seen
+# inside that walk are by definition not news.
+DEFERRED_FIRST_SEEN_AFTER_BASELINE = True
+
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -1244,6 +1255,67 @@ async def _confirm_detail_version(
         return None
 
 
+async def _deferred_first_seen(
+    session: AsyncSession,
+    listing: StoreListing,
+    snapshot: EvidenceSnapshot | None,
+) -> int:
+    """Announce STORE_FIRST_SEEN exactly once for a row that was first observed
+    on a coarse list page (soft-404 gate: created silently, no detail proof)
+    and has since become detail-verified.
+
+    The announce-on-create path ran at row creation and can never run again,
+    so the deferral promised by the creation gate ("the detail recheck lane
+    grants detail_verified and announces on the next pass") has to be honored
+    on the pass that observes the verified detail. Before this existed the
+    announcement was lost forever: qihoo360's coarse-only catalog grew to 19k
+    rows with zero STORE_FIRST_SEEN ever emitted (321 rows added 8/29, 319
+    already detail-verified).
+
+    Returns (created, notification_count): created is True when the event was
+    newly emitted (callers surface status "new"); 0 notifications means no
+    channels matched, which must still count as a created event.
+    """
+    if listing.raw_metadata.get("first_seen_announced"):
+        return False, 0
+    baseline = await session.scalar(
+        select(SourceState.baseline_completed_at).where(SourceState.source == listing.source)
+    )
+    if (
+        baseline is None
+        or listing.first_seen_at is None
+        or ensure_utc(listing.first_seen_at) <= ensure_utc(baseline)
+    ):
+        # Known product: first seen inside (or before) the initial catalog
+        # walk — it is not newly-discovered software, and without a baseline
+        # no row can be established as such. Mark it so the deferred path
+        # never re-considers it.
+        listing.raw_metadata = {**listing.raw_metadata, "first_seen_announced": True}
+        return False, 0
+    already_announced = await session.scalar(
+        select(DiscoveryEvent.id)
+        .where(
+            DiscoveryEvent.listing_id == listing.id,
+            DiscoveryEvent.event_type == EventType.STORE_FIRST_SEEN,
+        )
+        .limit(1)
+    )
+    if already_announced:
+        listing.raw_metadata = {**listing.raw_metadata, "first_seen_announced": True}
+        return False, 0
+    listing.raw_metadata = {**listing.raw_metadata, "first_seen_announced": True}
+    first_seen = DiscoveryEvent(
+        listing_id=listing.id,
+        event_type=EventType.STORE_FIRST_SEEN,
+        old_version=None,
+        new_version=listing.version_claimed,
+        changed_fields=list(TRACKED_FIELDS),
+        evidence_snapshot_id=snapshot.id if snapshot else None,
+    )
+    session.add(first_seen)
+    return True, await enqueue_event_notifications(session, first_seen, listing, settings)
+
+
 async def _upsert_item(
     session: AsyncSession,
     item: CollectedItem,
@@ -1354,6 +1426,10 @@ async def _upsert_item(
     if listing.content_fingerprint == fingerprint:
         if item.raw_metadata.get("detail_verified"):
             listing.detail_verified_at = now
+            announced, announced_notifications = await _deferred_first_seen(session, listing, snapshot)
+            if announced:
+                await session.flush()
+                return UpsertOutcome("new", announced_notifications)
         # Anti-flap housekeeping: the listing returned to the pre-bump build
         # during the confirmation window -> the rollback completed, drop the
         # held candidate (already invisible on the value/fingerprint level).
@@ -1479,6 +1555,11 @@ async def _upsert_item(
     listing.normalized_name = payload["normalized_name"]
     listing.raw_metadata = payload["raw_metadata"]
     listing.content_fingerprint = fingerprint
+    if item.raw_metadata.get("detail_verified"):
+        announced, announced_notifications = await _deferred_first_seen(session, listing, snapshot)
+        if announced:
+            await session.flush()
+            return UpsertOutcome("new", announced_notifications)
     if not changed_fields:
         return UpsertOutcome("unchanged")
 

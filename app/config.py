@@ -87,13 +87,19 @@ class Settings(BaseSettings):
     tencent_sitemap_url: str = ""
     # Detail pages fetched per run for sitemap-only candidates; catalog backfill
     # completes over several runs, then steady-state cost drops to new items only.
-    tencent_sitemap_detail_budget: int = 600
+    # Also the per-run detail-poll cap. 2400 = one full rotation of the ~37.6k
+    # catalog in ~1 day at hourly cadence (~22-40/120 rpm); keep the runner
+    # budget (tencent_detail_poll_budget) in sync and watch source_health for
+    # 429/403 cooldowns before doubling again.
+    tencent_sitemap_detail_budget: int = 2400
     # Known-id detail poll per run: the luban list API only reports coarse
     # versions, so every known listing is re-checked against its detail page on
-    # rotation (oldest detail_verified_at first). 6000/run completes one full
-    # pass over ~37k listings in ~2.6 days (was 1200 -> ~12 days, which made
-    # build-level updates on long-tail software effectively invisible).
-    tencent_detail_poll_budget: int = 6000
+    # rotation (oldest detail_verified_at first). Aligned with the collector's
+    # actual enrich cap (tencent_sitemap_detail_budget): a larger value here
+    # only over-selects candidates the collector trims away anyway. Raise the
+    # two together and watch source_health for 429/403 cooldowns before
+    # doubling again.
+    tencent_detail_poll_budget: int = 2400
     # Lightweight fast-lane for the hot list: every N minutes re-fetch the
     # top hot software detail pages (bypassing the ~4h full-round cadence) so
     # build-level updates on popular software surface within ~1h.
@@ -115,8 +121,8 @@ class Settings(BaseSettings):
     ])
     qihoo360_max_list_pages: int = 2000
     qihoo360_detail_concurrency: int = 4
-    qihoo360_detail_budget: int = 400
-    qihoo360_detail_poll_budget: int = 2400
+    qihoo360_detail_budget: int = 1600
+    qihoo360_detail_poll_budget: int = 1600
     qihoo360_request_delay_seconds: float = 1.0
 
     # Watch list: operator-curated software getting fast build-level checks.
