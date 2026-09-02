@@ -361,7 +361,14 @@ async def dashboard_stats(
     session: AsyncSession = Depends(get_session),
 ) -> DashboardStats:
     now = utcnow()
-    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    # "Today" is the server's local calendar day (China Standard Time, UTC+8),
+    # not the UTC day: the app stores timestamps in UTC, so events written
+    # between 16:00Z–24:00Z of the previous UTC day (00:00–08:00 local) are
+    # already "today" for the user. Counting them as yesterday made 今日新软件
+    # and 今日版本更新 show 0 every morning. PostgreSQL session tz is the same
+    # local zone, so func.date() for the trend chart also yields local dates.
+    local_now = datetime.now().astimezone()
+    today = local_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
     seven_days = today - timedelta(days=6)
     fourteen_days = today - timedelta(days=13)
 
@@ -432,8 +439,9 @@ async def dashboard_stats(
         )
     ).all()
     trend_map: dict[str, dict[str, Any]] = {}
+    local_today = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
     for day_offset in range(14):
-        day = (fourteen_days + timedelta(days=day_offset)).date().isoformat()
+        day = (local_today + timedelta(days=day_offset - 13)).date().isoformat()
         trend_map[day] = {"date": day, "new": 0, "updates": 0, "other": 0}
     for day_value, event_type, count in rows:
         day = str(day_value)
