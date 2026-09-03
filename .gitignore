@@ -30,3 +30,5 @@ data/*.json
 data/*.lock
 data/hot_luban_top.txt
 data/hot_software.txt
+# locally downloaded nats binary next to diagnostic probes
+tools/nats-server/

@@ -1,6 +1,8 @@
 # db_backup.ps1 - PostgreSQL backup to E:\backup\radar
 # Usage: powershell -File scripts\db_backup.ps1  (manual run)
-# Auto-run: integrated into maintenance worker as a daily task (see app/workers/maintenance.py)
+# Production: point the Windows scheduled task "RadarDB_DailyBackup" at this
+# script. The maintenance worker does NOT invoke it - it only checks the newest
+# radar_*.dump archive daily and alerts (backup_stale) when it goes stale.
 param(
     [string]$Destination = "E:\backup\radar",
     [int]$KeepCount = 14
