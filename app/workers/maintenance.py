@@ -13,7 +13,8 @@ from sqlalchemy import delete, func, or_, select, update
 from app.collectors.qihoo360 import APPID_RE
 from app.config import get_settings
 from app.db import SessionLocal, init_db
-from app.models import ArtifactVerification, CrawlRun, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
+from app.models import ArtifactVerification, CrawlRun, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, NotificationOutbox, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
+from app.services.collector_runner import _lease_owner_alive
 from app.services.heartbeat import heartbeat_context
 from app.services.runtime_monitoring import ensure_utc
 
@@ -23,6 +24,104 @@ logger = logging.getLogger(__name__)
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+BACKUP_DIR = Path(os.getenv("RADAR_BACKUP_DIR", "E:\\backup\\radar"))
+BACKUP_STALE_HOURS = 36
+
+
+async def check_backup_freshness() -> int:
+    """Alert when the newest nightly pg_dump archive is missing or stale.
+
+    The E:\\ backup job runs independently of this service (Windows scheduled
+    task). Freshness is judged by the newest radar_*.dump file, so a missing
+    task, crashed run, or changed password all surface here. Cooldown via
+    channel_key prevents one noisy alert per minute.
+    """
+    settings = get_settings()
+    now = utcnow()
+    files = sorted(BACKUP_DIR.glob("radar_*.dump"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if files:
+        latest_mtime = files[0].stat().st_mtime
+        age_hours = (now.timestamp() - latest_mtime) / 3600.0
+        if age_hours <= BACKUP_STALE_HOURS:
+            return 0
+        latest = files[0].name
+    else:
+        age_hours = None
+        latest = "无备份"
+    payload = {
+        "event_type": "backup_stale",
+        "name": "数据库备份",
+        "detected_at": now.isoformat(),
+        "message": (
+            f"数据库备份已超过 {BACKUP_STALE_HOURS} 小时未更新（最新: {latest}"
+            + (f"，年龄: {age_hours:.1f} 小时" if age_hours is not None else "，无法读取年龄")
+            + f"）。请检查 E:\\backup\\radar 与计划任务 RadarDB_DailyBackup"
+        ),
+        "dashboard_url": (settings.dashboard_base_url or "").rstrip("/") + "/#settings",
+    }
+    created = 0
+    for channel_type in settings.enabled_notification_channels():
+        key = f"backup:stale:env:{channel_type}"
+        existing = await session_scalar_or_none(key)
+        if existing:
+            continue
+        async with SessionLocal() as session:
+            session.add(
+                NotificationOutbox(
+                    event_id=None,
+                    workspace_id=None,
+                    channel_id=None,
+                    channel_key=key,
+                    channel=channel_type,
+                    payload_json=payload,
+                )
+            )
+            await session.commit()
+            created += 1
+    # 系统内配置的飞书/Telegram/ntfy/Webhook 渠道同样收到该告警。
+    from app.models import NotificationChannel
+    async with SessionLocal() as session:
+        db_channels = list(
+            (await session.scalars(
+                select(NotificationChannel).where(NotificationChannel.is_enabled.is_(True))
+            )).all()
+        )
+        for channel in db_channels:
+            key = f"backup:stale:db:{channel.id}"
+            existing = await session.scalar(
+                select(NotificationOutbox.id).where(
+                    NotificationOutbox.channel_key == key,
+                    NotificationOutbox.status.in_(["pending", "retry", "sending"]),
+                )
+            )
+            if existing:
+                continue
+            session.add(
+                NotificationOutbox(
+                    event_id=None,
+                    workspace_id=channel.workspace_id,
+                    channel_id=channel.id,
+                    channel_key=key,
+                    channel=channel.channel_type.value,
+                    payload_json=payload,
+                )
+            )
+            created += 1
+        await session.commit()
+    return created
+
+
+async def session_scalar_or_none(key: str):
+    async with SessionLocal() as session:
+        row = await session.scalar(
+            select(NotificationOutbox.id).where(
+                NotificationOutbox.channel_key == key,
+                NotificationOutbox.status.in_(["pending", "retry", "sending"]),
+            )
+        )
+        return row is not None
 
 
 async def recover_stale_tasks() -> int:
@@ -82,6 +181,7 @@ async def recover_source_leases() -> int:
     # The lease covers a full crawl (list + detail poll + upsert can take
     # 1.5-2h), so a live crawl must never be reclaimed mid-run.
     orphan_before = now - timedelta(minutes=settings.collector_lease_minutes + 10)
+    reclaimed_sources: set[str] = set()
     recovered = 0
     async with SessionLocal() as session:
         states = list((await session.scalars(select(SourceState))).all())
@@ -90,9 +190,34 @@ async def recover_source_leases() -> int:
             if lease_expires and lease_expires < now:
                 state.lease_owner = None
                 state.lease_expires_at = None
+                reclaimed_sources.add(state.source)
+                recovered += 1
+            elif (
+                lease_expires
+                and state.lease_owner
+                and not _lease_owner_alive(state.lease_owner)
+            ):
+                # The owner process is verifiably dead (hard kill / restart):
+                # reclaim now instead of stalling the scheduled run chain until
+                # the natural expiry (2026-09-03 incident: a 02:17 orphan lease
+                # blocked every full run until 04:47). Remote-host and
+                # unreadable owners keep waiting for expiry.
+                state.lease_owner = None
+                state.lease_expires_at = None
+                reclaimed_sources.add(state.source)
                 recovered += 1
         runs = list((await session.scalars(select(CrawlRun).where(CrawlRun.status == CrawlStatus.RUNNING))).all())
         for run in runs:
+            # A source whose lease was reclaimed above has no live owner and
+            # its outstanding RUNNING rows are orphans by definition (a live
+            # crawl holds a live owner). Run-based age remains as a backstop
+            # for ambiguous cases.
+            if run.source in reclaimed_sources:
+                run.status = CrawlStatus.FAILED
+                run.finished_at = now
+                run.message = "orphaned run reclaimed by maintenance worker"
+                recovered += 1
+                continue
             started = ensure_utc(run.started_at) if run.started_at else None
             if started and started < orphan_before:
                 run.status = CrawlStatus.FAILED
@@ -453,6 +578,7 @@ async def main() -> None:
         last_link_verify = datetime.min.replace(tzinfo=timezone.utc)
         last_dup_clean = datetime.min.replace(tzinfo=timezone.utc)
         last_file_clean = datetime.min.replace(tzinfo=timezone.utc)
+        last_backup_check = datetime.min.replace(tzinfo=timezone.utc)
         async with heartbeat_context("maintenance-worker", lane="control"):
             while True:
                 try:
@@ -475,6 +601,12 @@ async def main() -> None:
                         last_dup_clean = now
                         if dup:
                             logger.info("maintenance deactivated %d duplicate copy(ies)", dup)
+                    # 每日核对夜间 pg_dump 备份的新鲜度（独立于 scheduled task 运行）。
+                    if now - last_backup_check >= timedelta(hours=24):
+                        alerts = await check_backup_freshness()
+                        last_backup_check = now
+                        if alerts:
+                            logger.warning("maintenance backup freshness alert dispatched to %d channel(s)", alerts)
                     # 磁盘巡航：原始快照超保留期删除 + 超大日志安全阀（每 12h 一轮，
                     # 遍历 5 万+ 快照文件属于轻量目录扫描，频率不宜过高）。
                     if now - last_file_clean >= timedelta(hours=12):
