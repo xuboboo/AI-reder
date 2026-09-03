@@ -1422,6 +1422,13 @@ async def _upsert_item(
         snapshot.listing_id = listing.id
 
     listing.last_seen_at = now
+    # Soft-404 guard for ghost rows: a listing previously deactivated via a
+    # verified 404 must not resurrect on list-page evidence alone. It stays
+    # dormant until a real detail fetch (detail_verified) confirms the page is
+    # live again, at which point the normal upsert path below reactivates it.
+    if not listing.is_active and not item.raw_metadata.get("detail_verified"):
+        await session.flush()
+        return UpsertOutcome("unchanged")
     listing.is_active = True
     if listing.content_fingerprint == fingerprint:
         if item.raw_metadata.get("detail_verified"):
