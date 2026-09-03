@@ -1284,12 +1284,14 @@ async def _deferred_first_seen(
     if (
         baseline is None
         or listing.first_seen_at is None
-        or ensure_utc(listing.first_seen_at) <= ensure_utc(baseline)
+        or ensure_utc(listing.first_seen_at) <= ensure_utc(baseline) + timedelta(hours=48)
     ):
-        # Known product: first seen inside (or before) the initial catalog
-        # walk — it is not newly-discovered software, and without a baseline
-        # no row can be established as such. Mark it so the deferred path
-        # never re-considers it.
+        # Known product: first seen inside (or within the 48h window after) the
+        # initial catalog walk - the bulk import can span several hours past the
+        # recorded baseline (list pages for the tail of the walk land later),
+        # so rows first seen <= baseline + 48h are initialization tail, NOT
+        # newly-discovered software. Mark it so the deferred path never
+        # re-considers it. Without a baseline no row can be established as new.
         listing.raw_metadata = {**listing.raw_metadata, "first_seen_announced": True}
         return False, 0
     already_announced = await session.scalar(
