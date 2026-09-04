@@ -1699,6 +1699,13 @@ async def _upsert_item(
         if any(field in seen_fields for field in changed_fields):
             await session.flush()
             return UpsertOutcome("changed")
+    # First-time version loading: list pages (baoku/luban) carry no version, so
+    # the first detail fetch that adopts a build (old is None) is inventory
+    # fill, not a metadata change. Announcing it floods the "信息变化" feed — a
+    # whole catalog backfill would otherwise emit one row per product.
+    if old_version is None and changed_fields == ["version_claimed"]:
+        await session.flush()
+        return UpsertOutcome("changed")
     event = DiscoveryEvent(
         listing_id=listing.id,
         event_type=EventType.STORE_VERSION_CHANGED if version_changed else EventType.STORE_METADATA_CHANGED,
