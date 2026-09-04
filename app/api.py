@@ -21,6 +21,7 @@ from sqlalchemy.orm import selectinload
 from app.collectors import COLLECTOR_TYPES
 from app.config import Settings, get_settings
 from app.db import get_session
+from app.services.notifications import SOURCE_NAMES as CATALOG_SOURCE_NAMES
 from app.models import (
     ApiKey,
     AuditLog,
@@ -753,6 +754,35 @@ async def list_source_states(
         await ensure_source_state(session, source)
     await session.commit()
     return list((await session.scalars(select(SourceState).order_by(SourceState.source))).all())
+
+
+SOURCE_SHORT_NAMES = {"tencent": "腾讯", "qihoo360": "360", "lenovo": "联想"}
+
+
+@router.get("/sources")
+async def list_catalog_sources(user: User = Depends(get_current_user)) -> dict[str, list[dict[str, str]]]:
+    """Catalog source registry for the dashboard filter dropdowns.
+
+    `store` lists the live store collectors (dynamic: adding a collector to
+    COLLECTOR_TYPES automatically surfaces it here); `extended` adds the
+    non-store sources the notification-rule picker offers.
+    """
+    del user
+    store = [
+        {
+            "key": source,
+            "name": CATALOG_SOURCE_NAMES.get(source, source),
+            "short": SOURCE_SHORT_NAMES.get(source, source),
+        }
+        for source in COLLECTOR_TYPES
+    ]
+    return {
+        "store": store,
+        "extended": [
+            *store,
+            {"key": "custom_library", "name": "自定义监控库", "short": "库"},
+        ],
+    }
 
 
 @router.get("/source-health/{source}/samples", response_model=list[SourceHealthSampleOut])

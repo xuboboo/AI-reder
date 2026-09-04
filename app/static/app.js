@@ -1,5 +1,5 @@
-const SOURCE_NAMES = {tencent: '腾讯软件中心', qihoo360: '360 软件开放平台', custom_library:'自定义监控库', catalog:'软件目录', github_release:'GitHub Releases', winget:'WinGet', official_json:'官方 JSON', official_appcast:'官方 Appcast'};
-const SOURCE_SHORT = {tencent: '腾讯', qihoo360: '360'};
+const SOURCE_NAMES = {tencent: '腾讯软件中心', qihoo360: '360 软件开放平台', lenovo: '联想应用商店', custom_library:'自定义监控库', catalog:'软件目录', github_release:'GitHub Releases', winget:'WinGet', official_json:'官方 JSON', official_appcast:'官方 Appcast'};
+const SOURCE_SHORT = {tencent: '腾讯', qihoo360: '360', lenovo: '联想'};
 const EVENT_NAMES = {store_first_seen: '新软件', store_version_changed: '版本更新', store_metadata_changed: '信息变化', store_disappeared: '疑似下架', library_version_changed:'监控库更新', library_check_failed:'监控失败', library_check_recovered:'监控恢复', source_degraded:'来源降级', source_cooldown:'来源冷却', source_half_open:'恢复探测', source_blocked:'来源阻断', source_recovered:'来源恢复', source_disabled:'来源停用', source_maintenance:'来源维护', review_pending:'等待复核', heat_auth_expired:'登录态失效'};
 const EVENT_CLASS = {store_first_seen: 'new', store_version_changed: 'update', store_metadata_changed: 'meta', store_disappeared: 'dead', library_version_changed:'update', library_check_failed:'dead', library_check_recovered:'new', source_degraded:'meta', source_cooldown:'meta', source_half_open:'meta', source_blocked:'dead', source_recovered:'new', source_disabled:'dead', source_maintenance:'meta', heat_auth_expired:'dead'};
 const ROLE_NAMES = {owner: '所有者', admin: '管理员', viewer: '只读'};
@@ -1269,6 +1269,25 @@ async function submitUser(event){if(isCancelDialogSubmit(event))return;event.pre
 async function submitApiKey(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const body={name:fd.get('name'),expires_in_days:fd.get('expires_in_days')?Number(fd.get('expires_in_days')):null};try{const data=await api('/api-keys',{method:'POST',body:JSON.stringify(body)});$('#api-key-modal').close();$('#secret-value').textContent=data.key;$('#secret-modal').showModal();loadTeam();}catch(e){toast('创建失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
 async function submitPassword(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);if(fd.get('new_password')!==fd.get('confirm_password')){toast('密码不一致','两次输入的新密码必须一致','error');return;}const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);try{await api('/auth/change-password',{method:'POST',body:JSON.stringify({current_password:fd.get('current_password'),new_password:fd.get('new_password')})});$('#password-modal').close();form.reset();toast('密码已更新','下次登录请使用新密码','success');}catch(e){toast('修改失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
 
+async function refreshCatalogSources(){
+  if(state.readySources!==true){
+    state.readySources=true;
+    try{
+      const data=await api('/sources');
+      const store=data.store||[];
+      for(const id of ['events-source','catalog-source','source-health-filter']){
+        const sel=$(`#${id}`); if(!sel) continue;
+        const prev=sel.value;
+        sel.innerHTML='<option value="">全部来源</option>'+store.map(s=>`<option value="${s.key}">${escapeHtml(s.name)}</option>`).join('');
+        if(prev) sel.value=prev;
+        if(id==='source-health-filter'&&state.selectedHealthSource) sel.value=state.selectedHealthSource;
+      }
+      const grid=$('#rule-sources-grid');
+      if(grid){ grid.innerHTML=(data.extended||[]).map(s=>`<label><input type="checkbox" name="sources" value="${s.key}"> ${escapeHtml(s.short||s.name)}</label>`).join(''); }
+    }catch(error){ console.warn('catalog sources refresh failed',error); }
+  }
+}
+
 async function init(){
   document.documentElement.dataset.theme=localStorage.getItem('radar-theme')||'light';
   wireEvents();
@@ -1276,7 +1295,7 @@ async function init(){
     const page = (location.hash || '#overview').slice(1) || 'overview';
     if (page && page !== state.page) setPage(page, false);
   });
-  try{await loadMe();applyRoleVisibility();const params=new URLSearchParams(location.search);const page=params.get('page')||location.hash.slice(1)||'overview';setPage(page,false);const reviewId=params.get('review');if(page==='quality'&&reviewId){await loadQuality();await openReview(reviewId);}}catch(error){console.error(error);}
+  try{await loadMe();applyRoleVisibility();await refreshCatalogSources();const params=new URLSearchParams(location.search);const page=params.get('page')||location.hash.slice(1)||'overview';setPage(page,false);const reviewId=params.get('review');if(page==='quality'&&reviewId){await loadQuality();await openReview(reviewId);}}catch(error){console.error(error);}
   setInterval(()=>{if(document.visibilityState==='visible'&&['overview','events','notifications','sources'].includes(state.page))loadPage(state.page).catch(()=>{});},60000);
 }
 
