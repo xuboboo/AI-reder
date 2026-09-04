@@ -1646,6 +1646,7 @@ async def system_config(
         "sources": {
             "tencent": {"enabled": settings.tencent_enabled, "interval_minutes": settings.tencent_interval_minutes},
             "qihoo360": {"enabled": settings.qihoo360_enabled, "interval_minutes": settings.qihoo360_interval_minutes},
+            "lenovo": {"enabled": settings.lenovo_enabled, "interval_minutes": settings.lenovo_interval_minutes},
         },
         "environment_channels": settings.enabled_notification_channels(),
         "notifications_enabled": settings.notifications_enabled,

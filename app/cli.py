@@ -237,7 +237,7 @@ async def _main() -> None:
             ]
             matches, unmatched = match_names(names, listings)
 
-            by_source: dict[str, int] = {"tencent": 0, "qihoo360": 0}
+            by_source: dict[str, int] = {"tencent": 0, "qihoo360": 0, "lenovo": 0}
             matched_entries: dict[str, list[dict]] = {}
             for m in matches:
                 for h in m.hits:
@@ -254,7 +254,7 @@ async def _main() -> None:
                 f"总行数: {len(names)}",
                 f"去重后唯一名字: {len(matches) + len(unmatched)}",
                 f"匹配成功: {len(matches)} 个名字",
-                f"  腾讯命中: {by_source.get('tencent', 0)} 条 / 360命中: {by_source.get('qihoo360', 0)} 条",
+                f"  腾讯命中: {by_source.get('tencent', 0)} 条 / 360命中: {by_source.get('qihoo360', 0)} 条 / 联想: {by_source.get('lenovo', 0)} 条",
                 f"未匹配: {len(unmatched)} 个名字",
                 "",
                 "【匹配明细】",

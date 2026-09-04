@@ -125,6 +125,25 @@ class Settings(BaseSettings):
     qihoo360_detail_poll_budget: int = 1600
     qihoo360_request_delay_seconds: float = 1.0
 
+    # Lenovo App Store (lestore.lenovo.com). The SPA talks to a private JSON
+    # API whose POST bodies are AES-128-CBC encrypted (key == iv, Pkcs7) and
+    # wrapped as {"data": "<base64>"}; see app/collectors/lenovo.py. All
+    # requests go through the shared httpx client with the common error
+    # classification, so 429/403/5xx cooling and robots policy apply as-is.
+    lenovo_enabled: bool = True
+    lenovo_interval_minutes: int = 120
+    lenovo_api_base: str = "https://lestore.lenovo.com"
+    # 16-byte AES key for the store's encrypted POST envelope. Overridable so a
+    # store-side key rotation can be applied via .env without code changes.
+    lenovo_api_aes_key: str = "65023EC4BA7420BB"
+    lenovo_page_size: int = 35
+    lenovo_max_categories: int = 64
+    lenovo_max_catalog_pages: int = 2000
+    lenovo_detail_concurrency: int = 4
+    lenovo_detail_budget: int = 1200
+    lenovo_detail_poll_budget: int = 1200
+    lenovo_request_delay_seconds: float = 1.0
+
     # Watch list: operator-curated software getting fast build-level checks.
     # 0 disables the channel entirely; the recheck runs every
     # watch_recheck_minutes per source, staggered by the scheduler.
@@ -332,6 +351,8 @@ class Settings(BaseSettings):
             return max(200, self.tencent_sitemap_detail_budget)
         if source == "qihoo360":
             return max(50, self.qihoo360_detail_budget)
+        if source == "lenovo":
+            return max(50, self.lenovo_detail_budget)
         return 0
 
     def detail_poll_budget_warnings(self) -> list[str]:
@@ -348,6 +369,7 @@ class Settings(BaseSettings):
         for source, poll_budget, cap_setting in (
             ("tencent", self.tencent_detail_poll_budget, "TENCENT_SITEMAP_DETAIL_BUDGET"),
             ("qihoo360", self.qihoo360_detail_poll_budget, "QIHOO360_DETAIL_BUDGET"),
+            ("lenovo", self.lenovo_detail_poll_budget, "LENOVO_DETAIL_BUDGET"),
         ):
             cap = self.detail_poll_effective_cap(source)
             if poll_budget > cap:

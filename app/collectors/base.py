@@ -208,6 +208,12 @@ class BaseCollector(ABC):
         return any(marker in text for marker in markers)
 
     async def fetch(self, url: str) -> httpx.Response:
+        return await self._request("GET", url)
+
+    async def fetch_post(self, url: str, json_body: object | None = None) -> httpx.Response:
+        return await self._request("POST", url, json_body=json_body)
+
+    async def _request(self, method: str, url: str, *, json_body: object | None = None) -> httpx.Response:
         if not await self._allowed_by_robots(url):
             raise SourceHTTPError(
                 f"robots.txt disallows fetching {url}",
@@ -219,7 +225,7 @@ class BaseCollector(ABC):
             await self._throttle()
             try:
                 request_started = asyncio.get_running_loop().time()
-                response = await self.client.get(url)
+                response = await self.client.request(method, url, json=json_body)
                 self.network_time_seconds += asyncio.get_running_loop().time() - request_started
                 status = response.status_code
                 retry_after_raw = response.headers.get("retry-after")

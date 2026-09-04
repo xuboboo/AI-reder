@@ -675,8 +675,11 @@ async def run_collector(source: str) -> CrawlRun:
                 StoreListing.detail_verified_at.asc().nullsfirst(),
                 StoreListing.last_seen_at.desc(),
             ).limit(
-                settings.qihoo360_detail_poll_budget if source == "qihoo360"
-                else settings.tencent_detail_poll_budget
+                {
+                    "tencent": settings.tencent_detail_poll_budget,
+                    "qihoo360": settings.qihoo360_detail_poll_budget,
+                    "lenovo": settings.lenovo_detail_poll_budget,
+                }.get(source, 200)
             )
             poll_rows = await session.execute(poll_stmt)
             # Ordered: the collector trims this batch to its own enrichment
@@ -1347,10 +1350,12 @@ async def _upsert_item(
 
     snapshot: EvidenceSnapshot | None = None
     if item.evidence_body is not None:
+        content_type = (item.evidence_content_type or "").lower()
+        suffix = ".txt" if content_type.startswith("text/plain") else ".json" if "json" in content_type else ".html"
         stored = store_snapshot(
             item.source,
             item.evidence_body,
-            suffix=".txt" if (item.evidence_content_type or "").startswith("text/plain") else ".html",
+            suffix=suffix,
         )
         snapshot = await session.scalar(select(EvidenceSnapshot).where(EvidenceSnapshot.sha256 == stored.sha256))
         if snapshot is None:

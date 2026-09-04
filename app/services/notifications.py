@@ -29,7 +29,7 @@ from app.models import (
 from app.security import decrypt_secret
 
 logger = logging.getLogger(__name__)
-SOURCE_NAMES = {"tencent": "腾讯软件中心", "qihoo360": "360 软件开放平台"}
+SOURCE_NAMES = {"tencent": "腾讯软件中心", "qihoo360": "360 软件开放平台", "lenovo": "联想应用商店"}
 EVENT_NAMES = {
     EventType.STORE_FIRST_SEEN.value: "发现新软件",
     EventType.STORE_VERSION_CHANGED.value: "软件版本更新",

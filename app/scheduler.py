@@ -165,10 +165,12 @@ async def scheduler_loop() -> None:
     intervals = {
         "tencent": max(settings.tencent_interval_minutes, 1) * 60,
         "qihoo360": max(settings.qihoo360_interval_minutes, 1) * 60,
+        "lenovo": max(settings.lenovo_interval_minutes, 1) * 60,
     }
     enabled = {
         "tencent": settings.tencent_enabled,
         "qihoo360": settings.qihoo360_enabled,
+        "lenovo": settings.lenovo_enabled,
     }
     next_run = {source: 0.0 for source in intervals}
     hot_recheck_seconds = max(settings.tencent_hot_recheck_minutes, 10) * 60

@@ -32,7 +32,7 @@ from app.models import (
 )
 
 logger = logging.getLogger(__name__)
-SOURCE_NAMES = {"tencent": "腾讯软件中心", "qihoo360": "360 软件开放平台"}
+SOURCE_NAMES = {"tencent": "腾讯软件中心", "qihoo360": "360 软件开放平台", "lenovo": "联想应用商店"}
 
 
 @dataclass(slots=True)
@@ -95,6 +95,9 @@ def default_source_policy(settings: Settings, source: str) -> dict[str, Any]:
     elif source == "qihoo360":
         delay = max(float(settings.qihoo360_request_delay_seconds), 0.1)
         concurrency = max(int(settings.qihoo360_detail_concurrency), 1)
+    elif source == "lenovo":
+        delay = max(float(settings.lenovo_request_delay_seconds), 0.1)
+        concurrency = max(int(settings.lenovo_detail_concurrency), 1)
     else:
         delay = 60.0
         concurrency = 1
@@ -636,6 +639,13 @@ async def _probe_once(source: str, traffic_policy: dict[str, Any], settings: Set
             status = response.status_code
         elif source == "qihoo360":
             response = await collector.fetch(settings.qihoo360_list_urls[0])
+            items, _ = collector.parse_list_page(response.text, str(response.url))
+            status = response.status_code
+        elif source == "lenovo":
+            # The store's list page is a JSON API; the probe reuses the
+            # homepage bucket, which needs no POST envelope (GET is accepted).
+            probe_url = f"{collector._api_root()}/api/webstorecontents/page/contents"
+            response = await collector.fetch(probe_url)
             items, _ = collector.parse_list_page(response.text, str(response.url))
             status = response.status_code
         else:
