@@ -1412,6 +1412,23 @@ async def _upsert_item(
             listing.detail_verified_at = None
             await session.flush()
             return UpsertOutcome("new")
+        # Initialization-tail guard (mirrors _deferred_first_seen): a row first
+        # observed within 48h of the source baseline is bulk-init content, NOT a
+        # newly-discovered product — even when it enters the catalog already
+        # detail-verified (a first walk/catalog import can legitimately surface
+        # store-backed ids nobody saw before). Without this an import or a fresh
+        # walk before the window closes floods the feed with first-seen events.
+        baseline = await session.scalar(
+            select(SourceState.baseline_completed_at).where(SourceState.source == listing.source)
+        )
+        if (
+            baseline is not None
+            and ensure_utc(listing.first_seen_at) is not None
+            and ensure_utc(listing.first_seen_at) <= ensure_utc(baseline) + timedelta(hours=48)
+        ):
+            listing.raw_metadata = {**listing.raw_metadata, "first_seen_announced": True}
+            await session.flush()
+            return UpsertOutcome("new")
         event = DiscoveryEvent(
             listing_id=listing.id,
             event_type=EventType.STORE_FIRST_SEEN,
