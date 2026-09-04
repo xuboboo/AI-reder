@@ -296,6 +296,13 @@ class Qihoo360Collector(BaseCollector):
         if not title_text or "404" in title_text[:12] or len(html) < 3000:
             raise CollectorError(f"soft-404 or empty baoku detail page: {detail_url}")
 
+        # Product name: the detail page carries .soft-name (fallback h1/title);
+        # backfill/audit rows arrive with an empty base.name, so adopt it here.
+        soft_node = soup.select_one(".soft-name") or soup.select_one("h1.soft-name")
+        detail_name = clean_text(soft_node.get_text(" ", strip=True)) if soft_node else None
+        if detail_name:
+            base.name = detail_name
+
         labeled = {}
         for type_name in soup.select("span.type-name"):
             label = type_name.get_text(strip=True)
