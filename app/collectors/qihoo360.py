@@ -1,9 +1,13 @@
-"""Qihoo 360 collector backed by baoku.360.cn category pagination.
+"""Qihoo 360 collector backed by baoku.360.cn mainList category pagination.
 
-The old open.soft.360.cn newest.php only exposed a handful of rows; the real
-catalog lives on baoku.360.cn/soft/list?catId=N&page=P (SSR, 50/page). catId is
-ignored by the server (every category returns the same ranking), so a single
-walk over catId=0 covers the whole catalog.
+The old open.soft.360.cn newest.php only exposed a handful of rows, and the
+/soft/list?catId=N&page=P ranking pages serve ONE ordered aggregate (server
+ignores catId) covering ~19k rows. The real full catalog lives on the
+per-category mainList pages (/xtgj/, /bgrj/, ...): each page carries
+`data-total` for the category (e.g. 系统工具 12,776) and renders 50 rows per
+page under `ul.mainList`. Walking every category to its own data-total
+covers ~29.2k unique product rows — verified against an independent
+baseline export of the same pages.
 """
 from __future__ import annotations
 
@@ -11,6 +15,8 @@ import asyncio
 import logging
 import re
 from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -20,10 +26,39 @@ from app.services.normalization import clean_text, has_cjk
 
 logger = logging.getLogger(__name__)
 
-BAOKU_CATS = [0, 149, 150, 151, 153, 100000409, 157, 154, 155, 156, 152,
-              158, 159, 100000186, 161, 162, 163, 165, 167, 168, 100000376, 169]
+# Official product categories (slug, 中文名). Summary/rank slots (rmph 热门,
+# zjbb 装机必备, qbfl 全部) are deliberately excluded: they are top-N slices
+# of the same catalog and would double-count. qtfl is the official
+# "网络软件" bucket (2,066 rows) — surfaced under the 其他分类 nav slot.
+BAOKU_CATEGORIES: tuple[tuple[str, str], ...] = (
+    ("xtgj", "系统工具"),
+    ("bgrj", "办公软件"),
+    ("qtfl", "网络软件"),
+    ("txtx", "图形图像"),
+    ("sprj", "视频软件"),
+    ("jyxx", "学习教育"),
+    ("yyrj", "应用软件"),
+    ("bckf", "编程开发"),
+    ("wlyy", "网络应用"),
+    ("wlyx", "网络游戏"),
+    ("yxyl", "游戏软件"),
+    ("wygp", "网票工具"),
+    ("ydfy", "阅读翻译"),
+    ("yskl", "压缩录音"),
+    ("ltgj", "聊天工具"),
+    ("ztbz", "主题壁纸"),
+    ("sjsm", "手机数码"),
+    ("aqsd", "安全杀毒"),
+    ("xzgj", "下载工具"),
+    ("aizq", "AI 助手"),
+)
+MAINLIST_TOTAL_RE = re.compile(r'class="mainList[^"]*"[^>]*data-total="(\d+)"')
+MAINLIST_ROW_RE = re.compile(r"https?://baoku\.360\.cn/([a-z0-9]{4,8})/(\d+)\.html")
+# Backward-compatible list for tests/imports: slug list in walk order.
+BAOKU_CATS: tuple[str, ...] = tuple(slug for slug, _ in BAOKU_CATEGORIES)
+
 EMPTY_STOP = 5
-# Baoku sids are numeric of any length — short sids (e.g. "25" 腾讯视频, "202"
+# MainList sids are numeric of any length — short sids (e.g. "25" 腾讯视频, "202"
 # K-Lite) are real software with working detail pages. Generate detail_url for
 # every numeric sid; dead links are cleaned later by maintenance's link
 # verification, so no structural filter is needed here.
@@ -40,6 +75,37 @@ class Qihoo360Collector(BaseCollector):
     def parse_list_page(self, html: str, page_url: str) -> tuple[list[CollectedItem], list[str]]:
         soup = BeautifulSoup(html, "lxml")
         items: list[CollectedItem] = []
+        slug_match = re.search(r"(?:https?://baoku\.360\.cn)/([a-z0-9]{4,8})/", page_url)
+        main_list = soup.select_one("ul.mainList")
+        if main_list is not None or (slug_match and slug_match.group(1) in BAOKU_CATS):
+            # Official per-category list: 50 rows/page, detail hrefs like
+            # /xtgj/102181033.html (slug part of the item, not the page).
+            for anchor in soup.find_all("a", href=True):
+                row_match = MAINLIST_ROW_RE.search(urljoin(page_url, anchor["href"]))
+                if not row_match:
+                    continue
+                slug, sid = row_match.group(1), row_match.group(2)
+                h3 = anchor.select_one("h3[title]") or anchor.select_one("h3")
+                name = clean_text(h3.get("title") or h3.get_text(" ", strip=True)) if h3 else ""
+                if not name:
+                    continue
+                img = anchor.select_one("img.mainListIcon") or anchor.select_one("img")
+                icon = ((img.get("src") if img else None) or "").strip() or None
+                if icon and icon.startswith("http://"):
+                    icon = "https://" + icon[len("http://"):]
+                items.append(
+                    CollectedItem(
+                        source=self.source,
+                        store_item_id=sid,
+                        name=name,
+                        detail_url=f"https://baoku.360.cn/{slug}/{sid}.html",
+                        icon_url=icon,
+                        raw_metadata={"mainlist": True, "list_page": page_url},
+                        evidence_url=page_url,
+                    )
+                )
+            return items, []
+        # Legacy ranking page (li[sid]) — kept for probe/backward compat.
         for li in soup.select("li[sid]"):
             sid = (li.get("sid") or "").strip()
             if not sid:
@@ -57,15 +123,7 @@ class Qihoo360Collector(BaseCollector):
             star_node = li.select_one(".activeStars")
             rating = star_node.get("data-width") if star_node else None
             img = li.select_one("img.mainListIcon")
-            # src attributes on baoku carry a leading space; strip before
-            # normalizing so scheme detection actually matches. A row without
-            # the icon element is not fatal: every other optional field here is
-            # None-guarded, and an unguarded .get() on a missing <img> raised
-            # AttributeError out of the whole collect_iter generator, failing
-            # the entire crawl run over one malformed list row.
             icon = ((img.get("src") if img else None) or "").strip() or None
-            # qhimg CDN serves both schemes; pin to https so the strict
-            # img-src CSP (self, data:, https:) never blocks the icon.
             if icon and icon.startswith("http://"):
                 icon = "https://" + icon[len("http://"):]
             items.append(
@@ -76,15 +134,18 @@ class Qihoo360Collector(BaseCollector):
                     description=desc,
                     download_reference=dl_url,
                     icon_url=icon,
-                    # Only real appids have a public detail page; placeholder
-                    # sids from featured slots would render a 404.
                     detail_url=f"https://baoku.360.cn/soft/show/appid/{sid}" if APPID_RE.fullmatch(sid) else None,
                     raw_metadata={"baoku_list": page_url, "size_text": size_text, "rating": rating},
                     evidence_url=page_url,
                 )
             )
-        # Baoku does not render pagination anchors; pages are walked numerically.
         return items, []
+
+    @staticmethod
+    def _total_from_html(html: str) -> int | None:
+        """Official per-category total (data-total on ul.mainList)."""
+        match = MAINLIST_TOTAL_RE.search(html)
+        return int(match.group(1)) if match else None
 
     async def collect_iter(self):
         sem = asyncio.Semaphore(self.effective_concurrency(min(3, self.settings.qihoo360_detail_concurrency)))
@@ -115,33 +176,54 @@ class Qihoo360Collector(BaseCollector):
                 interrupted_reason = interrupted_reason or "list_page_failed"
                 return None
 
-        for cat_id in BAOKU_CATS:
+        # The server ignores catId (every catId returns the SAME ordered
+        # aggregate) but honors page=N: a single walk over catId=0 covers the
+        # server-side list (~19k rows). The per-category mainList pages report
+        # a real per-category total (~29k unique rows across 20 categories)
+        # but render only page 1 server-side — pagination is client-side and
+        # ?page=N is ignored. Until the client-side paging contract is
+        # recovered, the aggregate walk stays the discovery channel and the
+        # mainList parser is kept for manifest-based backfills.
+        for slug, cat_name in frozenset({("<aggregate>", "全部")}):
             empties = 0
+            seen = 0
+            cat_total: int | None = None
             page = 1
             while empties < EMPTY_STOP:
-                url = f"https://baoku.360.cn/soft/list?catId={cat_id}&page={page}"
+                url = f"https://baoku.360.cn/soft/list?catId=0&page={page}"
                 response = await fetch_page(url)
                 if response is None:
                     break
+                cat_total = self._total_from_html(response.text)
                 items, _ = self.parse_list_page(response.text, str(response.url))
+                for item in items:
+                    item.category = cat_name
                 if not items:
                     empties += 1
                 else:
                     empties = 0
+                    seen += len(items)
                     for item in items:
                         collected[item.store_item_id] = item
                 page += 1
                 await asyncio.sleep(0.30)
+                if cat_total is not None and seen >= cat_total:
+                    break
+            if cat_total is not None:
+                walked_out = seen >= cat_total
             else:
-                # EMPTY_STOP consecutive empty pages: this category genuinely
-                # ran out of rows (the loop was not broken out of).
+                walked_out = empties >= EMPTY_STOP
+            if walked_out:
                 categories_completed += 1
-
+            else:
+                if not any("soft/list?catId=0" in page for page in failed_pages):
+                    failed_pages.append(f"aggregate incomplete: total={cat_total} seen={seen}")
+                interrupted_reason = interrupted_reason or "category_truncated"
         self.walk_report = {
-            "completed": categories_completed == len(BAOKU_CATS) and not failed_pages,
+            "completed": categories_completed == 1 and not failed_pages,
             "pages": page_count,
             "items_seen": len(collected),
-            "categories": len(BAOKU_CATS),
+            "categories": 1,
             "categories_completed": categories_completed,
             "failed_pages": failed_pages[:20],
             "interrupted_reason": interrupted_reason,

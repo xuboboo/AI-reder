@@ -117,7 +117,7 @@ class Settings(BaseSettings):
     qihoo360_enabled: bool = True
     qihoo360_interval_minutes: int = 60
     qihoo360_list_urls: list[str] = Field(default_factory=lambda: [
-        "https://baoku.360.cn/soft/list?catId=0",
+        "https://baoku.360.cn/xtgj/",
     ])
     qihoo360_max_list_pages: int = 2000
     qihoo360_detail_concurrency: int = 4
