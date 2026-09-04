@@ -1678,6 +1678,27 @@ async def _upsert_item(
     # this confirmed build completes (22.41 -> 22.51 followed by
     # 22.51.0.0 -> 22.52.0.0 becomes one 22.41 -> 22.52.0.0 event).
     old_version = await _collapse_superseded_chain(session, listing, old_version)
+    # Metadata anti-flap: list-page and detail-page sources supply different
+    # spellings of the same field (luban coarse version vs build version, list
+    # vs detail descriptions) and toggle between them every round. A field that
+    # already produced a STORE_METADATA_CHANGED within the window would
+    # otherwise flood the "信息变化" feed with alternating A/B rows. Suppress
+    # the repeat (the column is still updated silently below).
+    if not version_changed and changed_fields:
+        recent = await session.execute(
+            select(DiscoveryEvent.changed_fields)
+            .where(
+                DiscoveryEvent.listing_id == listing.id,
+                DiscoveryEvent.event_type == EventType.STORE_METADATA_CHANGED,
+                DiscoveryEvent.created_at >= now - timedelta(hours=48),
+            )
+        )
+        seen_fields: set[str] = set()
+        for fields_row in recent.scalars():
+            seen_fields.update(fields_row or [])
+        if any(field in seen_fields for field in changed_fields):
+            await session.flush()
+            return UpsertOutcome("changed")
     event = DiscoveryEvent(
         listing_id=listing.id,
         event_type=EventType.STORE_VERSION_CHANGED if version_changed else EventType.STORE_METADATA_CHANGED,
