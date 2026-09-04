@@ -205,8 +205,8 @@ async def scheduler_loop() -> None:
             # Fast-lane: re-check hot lists between full rounds so popular
             # software build-level updates surface within ~1h, not ~4h. Both
             # sources share one cadence but keep independent candidate sets.
-            if (enabled["tencent"] or enabled["qihoo360"]) and now >= next_hot_recheck:
-                for hot_source in ("tencent", "qihoo360"):
+            if (enabled["tencent"] or enabled["qihoo360"] or enabled["lenovo"]) and now >= next_hot_recheck:
+                for hot_source in ("tencent", "qihoo360", "lenovo"):
                     if not enabled.get(hot_source):
                         continue
                     try:

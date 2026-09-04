@@ -213,6 +213,23 @@ class BaseCollector(ABC):
     async def fetch_post(self, url: str, json_body: object | None = None) -> httpx.Response:
         return await self._request("POST", url, json_body=json_body)
 
+    async def fetch_detail_for_recheck(self, listing: Any) -> tuple[httpx.Response, CollectedItem]:
+        """Default detail-recheck flow for HTML-page sources (tencent, 360).
+
+        Subclasses that expose details behind an API (lenovo) override this so
+        the hot/watch recheck lanes share one contract. Returns the raw response
+        and a probe ICollectedItem with parse_detail_page-applied fields.
+        """
+        probe = CollectedItem(
+            source=self.source,
+            store_item_id=listing.store_item_id,
+            name=listing.name or "",
+            version_claimed=listing.version_claimed,
+        )
+        response = await self.fetch(listing.detail_url)
+        parsed = self.parse_detail_page(response.text, str(response.url), probe)
+        return response, parsed
+
     async def _request(self, method: str, url: str, *, json_body: object | None = None) -> httpx.Response:
         if not await self._allowed_by_robots(url):
             raise SourceHTTPError(

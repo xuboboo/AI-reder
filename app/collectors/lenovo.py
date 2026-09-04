@@ -159,6 +159,20 @@ class LenovoCollector(BaseCollector):
     async def _api(self, path: str, body: dict) -> httpx.Response:
         return await self.fetch_post(self._api_url(path), self._wrapped(body))
 
+    async def fetch_detail_for_recheck(self, listing: Any) -> tuple[httpx.Response, CollectedItem]:
+        """Lenovo details come from the encrypted POST API, not a fetchable HTML
+        page, so the hot/watch recheck lanes must hit the API instead of the
+        human-readable SPA /detail/{sid} URL. Same contract as the base method."""
+        probe = CollectedItem(
+            source=self.source,
+            store_item_id=listing.store_item_id,
+            name=listing.name or "",
+            version_claimed=listing.version_claimed,
+        )
+        response = await self._api(API_DETAIL, {"softId": listing.store_item_id})
+        parsed = self.parse_detail(self._payload(response), str(response.url), probe)
+        return response, parsed
+
     @staticmethod
     def _payload(response: httpx.Response | dict) -> dict:
         """Normalize an httpx response (or a scripted dict in tests) to the

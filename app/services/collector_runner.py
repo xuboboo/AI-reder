@@ -229,8 +229,13 @@ async def _get_or_create_source_state(session: AsyncSession, source: str) -> Sou
     return await ensure_source_state(session, source, settings)
 
 
-async def _hot_candidates_360(session: AsyncSession, limit: int) -> list[str]:
-    """Qihoo360 hot-candidate sids: frequently-updated + longest-unverified."""
+async def _hot_candidates(session: AsyncSession, source: str, limit: int) -> list[str]:
+    """Frequently-updated + longest-unverified candidates for a source.
+
+    Used by the hot recheck lane for qihoo360 and lenovo: rows that have
+    produced the most STORE_VERSION_CHANGED events, then those verified least
+    recently, within the source's live catalog with a fetchable detail page.
+    """
     update_counts = (
         select(DiscoveryEvent.listing_id, func.count().label("cnt"))
         .where(DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED)
@@ -241,7 +246,7 @@ async def _hot_candidates_360(session: AsyncSession, limit: int) -> list[str]:
         await session.execute(
             select(StoreListing.store_item_id)
             .where(
-                StoreListing.source == "qihoo360",
+                StoreListing.source == source,
                 StoreListing.is_active.is_(True),
                 StoreListing.detail_url.is_not(None),
                 StoreListing.detail_url != "",
@@ -281,6 +286,11 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
             stats["skipped"] = -1
             return stats
         sids = []  # resolves inside the session below
+    elif source == "lenovo":
+        if not settings.lenovo_enabled:
+            stats["skipped"] = -1
+            return stats
+        sids = []  # resolves inside the session below
     else:
         stats["skipped"] = -3
         return stats
@@ -290,9 +300,9 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
             state = await _get_or_create_source_state(session, source)
             baseline_ready = state.baseline_completed_at is not None
             target_ids = list(sids)
-            if source == "qihoo360":
-                target_ids = await _hot_candidates_360(
-                    session, max(10, settings.tencent_hot_auto_top)
+            if source in {"qihoo360", "lenovo"}:
+                target_ids = await _hot_candidates(
+                    session, source, max(10, settings.tencent_hot_auto_top)
                 )
             if not target_ids:
                 stats["skipped"] = -2
@@ -338,14 +348,7 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
                     evidence_url=listing.detail_url,
                 )
                 try:
-                    response = await collector.fetch(listing.detail_url)
-                    # Parse into a throwaway probe: parse_detail_page rewrites
-                    # every base field, so only the version may be lifted out.
-                    probe = CollectedItem(
-                        source=source, store_item_id=sid,
-                        name=listing.name or "", version_claimed=listing.version_claimed,
-                    )
-                    parsed = collector.parse_detail_page(response.text, str(response.url), probe)
+                    response, parsed = await collector.fetch_detail_for_recheck(listing)
                     if not parsed.version_claimed:
                         stats["skipped"] += 1
                         continue
@@ -445,7 +448,7 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
                 # naive watch-dedup left them unchecked by both lanes. Only
                 # stand aside for hot candidates verified within the last
                 # ~1.5h — everything else falls to the watch lane.
-                hot_all = set(await _hot_candidates_360(session, max(10, settings.tencent_hot_auto_top)))
+                hot_all = set(await _hot_candidates(session, "qihoo360", max(10, settings.tencent_hot_auto_top)))
                 if hot_all:
                     hot_rows = (
                         await session.execute(
@@ -518,12 +521,7 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
                     evidence_url=listing.detail_url,
                 )
                 try:
-                    probe = CollectedItem(
-                        source=source, store_item_id=sid,
-                        name=listing.name or "", version_claimed=listing.version_claimed,
-                    )
-                    detail_response = await collector.fetch(listing.detail_url)
-                    parsed = collector.parse_detail_page(detail_response.text, str(detail_response.url), probe)
+                    _resp, parsed = await collector.fetch_detail_for_recheck(listing)
                     if not parsed.version_claimed:
                         stats["skipped"] += 1
                         continue
