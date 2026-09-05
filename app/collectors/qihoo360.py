@@ -104,7 +104,12 @@ class Qihoo360Collector(BaseCollector):
                         evidence_url=page_url,
                     )
                 )
-            return items, []
+            if items:
+                return items, []
+            # Legacy ranking markup also carries ul.mainList in its class list
+            # (mainList indexNormalList); with zero row anchors parsed, fall
+            # through to the li[sid] ranking parser instead of returning an
+            # empty page.
         # Legacy ranking page (li[sid]) — kept for probe/backward compat.
         for li in soup.select("li[sid]"):
             sid = (li.get("sid") or "").strip()

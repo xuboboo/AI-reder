@@ -39,3 +39,23 @@ def test_mainlist_rows_never_share_name_with_page_chrome() -> None:
     # Chrome labels (下载/首页/详情) must never be treated as software names.
     assert "下载" not in names
     assert "首页" not in names and "返回" not in names
+
+
+def test_mainlist_zero_rows_falls_back_to_legacy_markup() -> None:
+    """Regression: legacy ranking pages also carry the ul.mainList class
+    (mainList indexNormalList) but render rows as li[sid], not anchor cards.
+    If a future 360 layout reverts to that markup, the mainlist branch would
+    parse zero rows and fail the whole crawl run — it must fall through to the
+    li[sid] parser instead of returning an empty page."""
+    html = (
+        '<html><body><ul class="mainList indexNormalList">'
+        '<li sid="600003261"><h1 title="WorkBuddy">WorkBuddy</h1></li>'
+        '<li sid="2000008442"><h1 title="安全卫士">安全卫士</h1></li>'
+        "</ul></body></html>"
+    )
+    items, _ = _collector().parse_list_page(
+        html, "https://baoku.360.cn/xtgj/?page=1"
+    )
+    assert len(items) == 2
+    assert {i.store_item_id for i in items} == {"600003261", "2000008442"}
+    assert items[0].detail_url == "https://baoku.360.cn/soft/show/appid/600003261"
