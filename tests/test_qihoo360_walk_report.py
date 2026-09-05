@@ -51,7 +51,7 @@ class _WalkCollector(Qihoo360Collector):
         self.list_calls: list[str] = []
 
     async def fetch(self, url: str):
-        if "/soft/show/" in url:
+        if "soft/list" not in url:
             raise CollectorError(f"offline detail fetch: {url}")
         self.list_calls.append(url)
         page = int(url.split("page=")[1])
@@ -63,7 +63,7 @@ class _TruncatedCollector(Qihoo360Collector):
     """Aggregate page claims a total but serves no rows at all (page 1 empty)."""
 
     async def fetch(self, url: str):
-        if "/soft/show/" in url:
+        if "soft/list" not in url:
             raise CollectorError(f"offline detail fetch: {url}")
         slug = url.split("baoku.360.cn/")[1].split("/")[0]
         html = (

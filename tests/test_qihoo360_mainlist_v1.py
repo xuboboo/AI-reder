@@ -58,4 +58,4 @@ def test_mainlist_zero_rows_falls_back_to_legacy_markup() -> None:
     )
     assert len(items) == 2
     assert {i.store_item_id for i in items} == {"600003261", "2000008442"}
-    assert items[0].detail_url == "https://baoku.360.cn/soft/show/appid/600003261"
+    assert items[0].detail_url == "https://baoku.360.cn/xtgj/600003261.html"

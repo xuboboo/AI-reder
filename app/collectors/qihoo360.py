@@ -131,6 +131,9 @@ class Qihoo360Collector(BaseCollector):
             icon = ((img.get("src") if img else None) or "").strip() or None
             if icon and icon.startswith("http://"):
                 icon = "https://" + icon[len("http://"):]
+            # mainList detail pages (/xtgj/{sid}.html, any category slug works)
+            # replaced the retired /soft/show/appid/ route; a stale soft/show
+            # link 302s to 404.html on most products.
             items.append(
                 CollectedItem(
                     source=self.source,
@@ -139,7 +142,7 @@ class Qihoo360Collector(BaseCollector):
                     description=desc,
                     download_reference=dl_url,
                     icon_url=icon,
-                    detail_url=f"https://baoku.360.cn/soft/show/appid/{sid}" if APPID_RE.fullmatch(sid) else None,
+                    detail_url=f"https://baoku.360.cn/xtgj/{sid}.html" if APPID_RE.fullmatch(sid) else None,
                     raw_metadata={"baoku_list": page_url, "size_text": size_text, "rating": rating},
                     evidence_url=page_url,
                 )

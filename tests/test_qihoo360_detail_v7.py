@@ -56,4 +56,4 @@ def test_list_row_without_icon_does_not_crash_the_walk() -> None:
     assert len(items) == 1
     assert items[0].store_item_id == "600003261"
     assert items[0].icon_url is None
-    assert items[0].detail_url == "https://baoku.360.cn/soft/show/appid/600003261"
+    assert items[0].detail_url == "https://baoku.360.cn/xtgj/600003261.html"
