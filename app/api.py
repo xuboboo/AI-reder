@@ -386,7 +386,9 @@ async def dashboard_stats(
     fourteen_days = today - timedelta(days=13)
 
     total_software = int(await session.scalar(select(func.count()).select_from(SoftwareEntity)) or 0)
-    total_listings = int(await session.scalar(select(func.count()).select_from(StoreListing)) or 0)
+    total_listings = int(
+        await session.scalar(select(func.count()).select_from(StoreListing).where(StoreListing.is_active.is_(True))) or 0
+    )
     new_today = int(
         await session.scalar(
             select(func.count()).select_from(DiscoveryEvent).where(
@@ -469,7 +471,10 @@ async def dashboard_stats(
 
     source_rows = (
         await session.execute(
-            select(StoreListing.source, func.count(StoreListing.id)).group_by(StoreListing.source).order_by(desc(func.count(StoreListing.id)))
+            select(StoreListing.source, func.count(StoreListing.id))
+            .where(StoreListing.is_active.is_(True))
+            .group_by(StoreListing.source)
+            .order_by(desc(func.count(StoreListing.id)))
         )
     ).all()
     category_rows = (
@@ -521,6 +526,10 @@ async def list_events(
         select(DiscoveryEvent)
         .options(selectinload(DiscoveryEvent.listing))
         .join(DiscoveryEvent.listing)
+        # Duplicate-copy and verified-dead rows are deactivated on purpose;
+        # their stale events only resurface as "detail page invalid" noise in
+        # the feed. The canonical active row keeps the real signal.
+        .where(StoreListing.is_active.is_(True))
         .order_by(desc(DiscoveryEvent.created_at))
         .limit(window)
     )

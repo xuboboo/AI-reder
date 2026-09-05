@@ -446,7 +446,10 @@ async def recover_dead_detail_links() -> int:
 
     async def check(rid: str, sid: str) -> None:
         async with sem:
-            url = f"https://baoku.360.cn/soft/show/appid/{sid}"
+            # /xtgj/{sid}.html is the live mainList detail route; the legacy
+            # /soft/show/appid/ form was retired upstream and 302s to 404.html
+            # for most products, which would never "recover" anything.
+            url = f"https://baoku.360.cn/xtgj/{sid}.html"
             try:
                 response = await client.get(url)
                 final = str(response.url)

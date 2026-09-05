@@ -18,6 +18,7 @@ from app.models import (
     NotificationChannel,
     NotificationOutbox,
     SourceState,
+    StoreListing,
     Workspace,
 )
 
@@ -266,3 +267,91 @@ async def test_backup_alert_covers_enabled_db_channels_only(backup_patches, monk
         assert row.workspace_id == enabled_ws
         assert row.channel_id == enabled_channel
         assert row.channel == "ntfy"
+
+
+class _FakeResponse:
+    def __init__(self, status_code: int, final_url: str) -> None:
+        self.status_code = status_code
+        self.url = final_url
+
+
+class _FakeProbeClient:
+    """Records every probed URL; replies per-sid from the mapping."""
+
+    probed: list[str]
+
+    def __init__(self, replies: dict[str, _FakeResponse], **_: object) -> None:
+        self._replies = replies
+        self.probed = []
+
+    async def get(self, url: str) -> _FakeResponse:
+        self.probed.append(url)
+        sid = url.rstrip(".html").rsplit("/", 1)[-1]
+        return self._replies.get(sid, _FakeResponse(200, "https://baoku.360.cn/404.html"))
+
+    async def aclose(self) -> None:
+        return None
+
+
+def _recover_patches(db_factory, monkeypatch, replies: dict[str, _FakeResponse]) -> list[str]:
+    client = _FakeProbeClient(replies)
+    monkeypatch.setattr(maintenance.httpx, "AsyncClient", lambda **_: client)
+    monkeypatch.setattr(maintenance, "SessionLocal", db_factory)
+    monkeypatch.setattr(
+        maintenance,
+        "get_settings",
+        lambda: Settings(_env_file=None),
+    )
+    return client.probed
+
+
+async def _insert_qihoo_listing(db_factory, sid: str, detail_url: str | None) -> None:
+    async with db_factory() as session:
+        session.add(
+            StoreListing(
+                source="qihoo360",
+                store_item_id=sid,
+                name=f"演示软件 {sid}",
+                normalized_name=f"演示软件 {sid}",
+                content_fingerprint=f"fp-{sid}",
+                detail_url=detail_url,
+                last_seen_at=NOW,
+            )
+        )
+        await session.commit()
+
+
+async def _fetch_detail_url(db_factory, sid: str) -> str | None:
+    async with db_factory() as session:
+        row = (await session.scalars(select(StoreListing).where(StoreListing.store_item_id == sid))).one()
+        return row.detail_url
+
+
+@pytest.mark.asyncio
+async def test_recover_dead_detail_links_uses_live_xtgj_route(db_factory, monkeypatch) -> None:
+    """recover_dead_detail_links must probe the live /xtgj route, not the
+    retired /soft/show/appid route, and restore the xtgj URL on 200."""
+    await _insert_qihoo_listing(db_factory, "2000000168", None)
+    probed = _recover_patches(
+        db_factory,
+        monkeypatch,
+        {"2000000168": _FakeResponse(200, "https://baoku.360.cn/xtgj/2000000168.html")},
+    )
+    restored = await maintenance.recover_dead_detail_links()
+    assert restored == 1
+    assert probed == ["https://baoku.360.cn/xtgj/2000000168.html"]
+    assert await _fetch_detail_url(db_factory, "2000000168") == "https://baoku.360.cn/xtgj/2000000168.html"
+
+
+@pytest.mark.asyncio
+async def test_recover_dead_detail_links_skips_404_redirect(db_factory, monkeypatch) -> None:
+    """A page that lands on 404.html (delisted product) stays cleared."""
+    await _insert_qihoo_listing(db_factory, "104939", None)
+    _recover_patches(
+        db_factory,
+        monkeypatch,
+        {"104939": _FakeResponse(200, "https://baoku.360.cn/404.html")},
+    )
+    restored = await maintenance.recover_dead_detail_links()
+    assert restored == 0
+    assert await _fetch_detail_url(db_factory, "104939") is None
