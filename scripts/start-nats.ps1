@@ -1,43 +1,49 @@
-# start-nats.ps1 - 检查并启动本地 NATS Server（消息总线）
+# start-nats.ps1 - Ensure the local NATS Server (message bus) is running.
+# ASCII-only on purpose: Windows PowerShell 5.1 reads BOM-less .ps1 files as
+# ANSI, which corrupts non-ASCII text and can break parsing.
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $root = Get-Location
 
 $natsExe = Join-Path $root "tools\nats-server\nats-server.exe"
 if (-not (Test-Path $natsExe)) {
-    throw "未找到 nats-server: $natsExe，请先运行安装步骤下载 NATS Server"
+    throw "nats-server not found: $natsExe - run scripts/setup-windows.ps1 first"
 }
 
 $template = Join-Path $root "deploy\nats.conf"
 if (-not (Test-Path $template)) {
-    throw "未找到 NATS 配置模板: $template（deploy/nats.conf 应随仓库提供）"
+    throw "NATS config template not found: $template (deploy/nats.conf ships with the repo)"
 }
 
 function Get-DotEnvValue([string]$key, [string]$fallback = "") {
-    # 从 .env 读取 KEY=VALUE（首个匹配行，去掉两侧引号）
-    $line = Select-String -Path (Join-Path $root ".env") -Pattern ("^" + [regex]::Escape($key) + "\s*=\s*(.*)$") |
+    # Read KEY=VALUE from .env (first matching line, trimmed of quotes).
+    $envPath = Join-Path $root ".env"
+    $line = Select-String -Path $envPath -Pattern ("^" + [regex]::Escape($key) + "\s*=\s*(.*)$") |
         Select-Object -First 1
     if (-not $line) { return $fallback }
     return $line.Matches[0].Groups[1].Value.Trim().Trim('"').Trim("'")
 }
 
-# 凭据来自 .env；NATS 服务端配置通过 $VAR 展开注入，缺一即启动失败（fail-fast）。
+# Credentials come from .env and are injected through the $VAR expansion in
+# deploy/nats.conf. The server refuses to start when one is missing.
 $env:NATS_PASSWORD = Get-DotEnvValue "NATS_PASSWORD"
 $env:NATS_WORKER_PASSWORD = Get-DotEnvValue "NATS_WORKER_PASSWORD" $env:NATS_PASSWORD
-$env:NATS_LISTEN_ADDRESS = Get-DotEnvValue "NATS_BIND_ADDRESS" "127.0.0.1"
-$env:NATS_HTTP_ADDRESS = Get-DotEnvValue "NATS_MONITOR_BIND_ADDRESS" "127.0.0.1"
+# NATS config variables greedily absorb trailing colons, so pass full
+# "host:port" pairs instead of bare addresses.
+$env:NATS_LISTEN_ADDRESS = "{0}:{1}" -f (Get-DotEnvValue "NATS_BIND_ADDRESS" "127.0.0.1"), (Get-DotEnvValue "NATS_CLIENT_PORT" "4222")
+$env:NATS_HTTP_ADDRESS = "{0}:{1}" -f (Get-DotEnvValue "NATS_MONITOR_BIND_ADDRESS" "127.0.0.1"), (Get-DotEnvValue "NATS_MONITOR_PORT" "8222")
 if (-not $env:NATS_PASSWORD) {
-    throw ".env 缺少 NATS_PASSWORD —— 本地 NATS 已启用双账号鉴权（radar_system/radar_worker），请在 .env 中配置"
+    throw ".env is missing NATS_PASSWORD - local NATS now requires the dual-account auth (radar_system/radar_worker), set it in .env"
 }
 
-# 已监听则直接复用（TCP 连接探测，比 netstat 文本匹配可靠）
+# Already listening? Reuse (TCP probe, more reliable than netstat text match).
 $probe = Test-NetConnection -ComputerName 127.0.0.1 -Port 4222 -InformationLevel Quiet -WarningAction SilentlyContinue
 if ($probe) {
-    Write-Output "NATS 已在运行"
+    Write-Output "NATS already running"
     exit 0
 }
 
-# 生成本地配置（覆盖 JetStream 数据目录到项目内，避免写入 \data）
+# Render the local config: keep JetStream data inside the project directory.
 $conf = Get-Content $template -Raw
 $conf = $conf -replace "store_dir: /data", "store_dir: data/nats/js"
 Set-Content (Join-Path $root "logs\nats-local.conf") $conf -Encoding ascii
@@ -51,8 +57,8 @@ Start-Process -FilePath $natsExe `
 for ($i = 0; $i -lt 20; $i++) {
     Start-Sleep -Seconds 1
     if (Test-NetConnection -ComputerName 127.0.0.1 -Port 4222 -InformationLevel Quiet -WarningAction SilentlyContinue) {
-        Write-Output "NATS 已启动"
+        Write-Output "NATS started"
         exit 0
     }
 }
-throw "NATS 启动失败，请查看 logs\nats.err.log"
+throw "NATS failed to start - check logs/nats.err.log"
