@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import logging
@@ -140,6 +141,25 @@ def iter_tabular_rows(path: Path) -> Iterator[dict[str, Any]]:
                 yield {field: values[index] if index < len(values) else None for index, field in mapping.items()}
         return
     raise ValueError("仅支持 .xlsx、.xlsm 和 .csv 文件")
+
+
+def _drain_tabular_rows(path: Path, cap: int) -> tuple[list[tuple[int, dict[str, Any]]], bool]:
+    """Blocking parse of the first 'cap' data rows; run from a thread.
+
+    openpyxl parsing is pure blocking I/O+CPU: draining on the event loop
+    (import caps: 25MB / 200k rows) would stall the import worker's loop,
+    including its task-lease heartbeat, until the lease expired and the task
+    got reclaimed and re-dispatched. Returns the (row_number, row) pairs and
+    whether the file has more rows beyond the cap.
+    """
+    rows: list[tuple[int, dict[str, Any]]] = []
+    overflow = False
+    for row_number, raw in enumerate(iter_tabular_rows(path), start=2):
+        if len(rows) >= cap:
+            overflow = True
+            break
+        rows.append((row_number, raw))
+    return rows, overflow
 
 
 def build_import_template() -> bytes:
@@ -339,12 +359,11 @@ async def process_import_task(session: AsyncSession, task: TaskRecord, settings:
         chunk = []
 
     try:
-        for row_number, raw in enumerate(iter_tabular_rows(path), start=2):
+        # Parse off the event loop (see _drain_tabular_rows): the async loop
+        # stays free for the lease heartbeat while openpyxl/CSV crunches.
+        rows, overflow = await asyncio.to_thread(_drain_tabular_rows, path, settings.import_max_rows)
+        for row_number, raw in rows:
             total += 1
-            if total > settings.import_max_rows:
-                error_count += 1
-                errors.append({"row": row_number, "error": f"超过最大行数 {settings.import_max_rows}"})
-                break
             try:
                 parsed = _parse_import_row(raw, default_interval=default_interval, settings=settings)
                 chunk.append((row_number, parsed))
@@ -356,6 +375,9 @@ async def process_import_task(session: AsyncSession, task: TaskRecord, settings:
                     errors.append({"row": row_number, "name": str(raw.get("name") or "")[:200], "error": str(exc)[:1000]})
             if len(chunk) >= settings.import_batch_commit_size:
                 await flush_chunk()
+        if overflow:
+            error_count += 1
+            errors.append({"row": (rows[-1][0] + 1) if rows else 2, "error": f"超过最大行数 {settings.import_max_rows}"})
         await flush_chunk()
         batch.total_rows = min(total, settings.import_max_rows)
         batch.valid_rows = valid

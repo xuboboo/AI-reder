@@ -1,6 +1,6 @@
 # PC Software Radar 6.0 · 自托管 SaaS 级终极 MVP
 
-PC Software Radar 是一套面向 Windows/PC 软件的**新软件发现、版本更新监控、证据溯源与通知平台**。它既能持续扫描腾讯软件中心、360 最新收录和 Microsoft Store 候选，也能导入你自己的 Excel/CSV 软件清单，按计划或手工检查每款软件的最新版本。
+PC Software Radar 是一套面向 Windows/PC 软件的**新软件发现、版本更新监控、证据溯源与通知平台**。它既能持续扫描腾讯软件中心和 360 最新收录、通过 Windows 节点 WinGet 查询版本，也能导入你自己的 Excel/CSV 软件清单，按计划或手工检查每款软件的最新版本。
 
 本项目专注监控与通知，不包含支付、计费、套餐或订单逻辑。
 
@@ -21,7 +21,7 @@ PC Software Radar 是一套面向 Windows/PC 软件的**新软件发现、版本
 输入软件名称即可创建异步搜索任务。系统会优先查本地目录和已知来源，再根据配置尝试：
 
 - 明确指定的 GitHub Releases；
-- WinGet 或 Microsoft Store；
+- WinGet（Windows 专用节点）；
 - Sparkle/WinSparkle Appcast；
 - 官方 JSON 更新接口；
 - 可配置 HTML 版本提取；
@@ -43,7 +43,7 @@ PC Software Radar 是一套面向 Windows/PC 软件的**新软件发现、版本
 
 - 腾讯软件中心。
 - 360 软件开放平台最新收录。
-- Microsoft Store，使用 Windows 节点上的 WinGet `msstore` 来源。
+- WinGet 版本查询，通过 Windows 专用节点执行。
 - 第一次成功采集只建立来源基线，不发送历史通知。
 - 后续检测新的商店 ID、版本变化和元数据变化。
 - 保存原始 HTML/命令输出、抓取时间和 SHA-256 快照。
@@ -150,7 +150,7 @@ Task Dispatcher ───────► NATS JetStream
        ┌─────────────────────┼────────────────────────┐
        ▼                     ▼                        ▼
 Import Worker          Resolver/Search Worker    Windows Worker
-Excel / CSV            HTTP/GitHub/Appcast       WinGet/MS Store
+Excel / CSV            HTTP/GitHub/Appcast       WinGet
        │                     │                        │
        └──────────────► evidence fusion ◄────────────┘
                              │
@@ -198,15 +198,16 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-至少替换：
+至少替换（CHANGE_ME 占位值会被启动自检直接拒绝）：
 
 ```dotenv
 APP_SECRET_KEY=第一段随机值
 FIELD_ENCRYPTION_KEY=第二段随机值
 POSTGRES_PASSWORD=第三段随机值
-NATS_PASSWORD=另一段随机值
-NATS_URL=nats://radar:与NATS_PASSWORD一致@127.0.0.1:4222
-NATS_MONITOR_URL=http://127.0.0.1:8222
+NATS_PASSWORD=第四段随机值
+NATS_WORKER_PASSWORD=第五段随机值（必须与第四段不同）
+NATS_URL=nats://radar_system:与NATS_PASSWORD一致@nats:4222
+NATS_WORKER_URL=nats://radar_worker:与NATS_WORKER_PASSWORD一致@nats:4222
 BOOTSTRAP_ADMIN_EMAIL=你的邮箱
 BOOTSTRAP_ADMIN_PASSWORD=高强度密码
 TRUSTED_HOSTS=["你的域名","127.0.0.1","localhost"]
@@ -279,7 +280,7 @@ docker compose logs -f api task-dispatcher resolver-worker artifact-worker notif
 | 软件名称 | 必填 |
 | 发布者 | 提高身份匹配准确率 |
 | 官网 | 软件官方主页 |
-| 来源类型 | `auto/github/winget/msstore/appcast/json/html/manual/catalog` |
+| 来源类型 | `auto/github/winget/appcast/json/html/manual/catalog` |
 | 来源标识 | GitHub `owner/repo`、包 ID、Feed URL 等 |
 | 当前版本 | 已知基线版本，可留空 |
 | 监控间隔分钟 | 15～43200，默认 360 |
@@ -300,14 +301,13 @@ docker compose logs -f api task-dispatcher resolver-worker artifact-worker notif
 | `auto` | 可留空 | 自动使用本地目录和可用解析器；名称搜索可发现 GitHub 候选 |
 | `github` | `microsoft/vscode` | 明确指定仓库的最新 Release |
 | `winget` | `Microsoft.VisualStudioCode` | Windows Worker 精确查询 WinGet |
-| `msstore` | Store Product ID | Windows Worker 查询 Microsoft Store |
 | `appcast` | `https://example.com/appcast.xml` | Sparkle/WinSparkle Feed |
 | `json` | `https://example.com/update.json` | 配合 `version_path` |
 | `html` | 页面 URL | 配合来源配置中的选择器/模式 |
 | `catalog` | 可留空 | 使用已经采集的软件目录 |
 | `manual` | 可留空 | 只保存人工版本，不自动联网 |
 
-WinGet/MS Store 任务只会发往 Windows 专用主题，Linux Worker 不会误领。
+WinGet 任务只会发往 Windows 专用主题，Linux Worker 不会误领。
 
 ## 6. Windows WinGet 节点
 
@@ -324,8 +324,8 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 ```dotenv
 DATABASE_URL=postgresql+asyncpg://radar:密码@私网数据库地址:5432/radar
-NATS_URL=nats://radar:密码@私网NATS地址:4222
-MSSTORE_ENABLED=true
+NATS_URL=nats://radar_system:密码@私网NATS地址:4222
+NATS_WORKER_URL=nats://radar_worker:worker密码@私网NATS地址:4222
 TENCENT_ENABLED=false
 QIHOO360_ENABLED=false
 ```
@@ -438,7 +438,7 @@ GET  /api/v1/quality/artifacts
 
 - “商店首次发现”不等于软件在全球首次发布。
 - GitHub 名称搜索结果是候选，不等于官方仓库。
-- Microsoft Store 的关键词分片搜索提高覆盖率，但不是 Store 的数学完备全量导出。
+- WinGet 查询依赖本机 winget 命令行可用性与版本清单更新节奏。
 - 制品验证只做哈希、签名和静态元数据，不执行安装包，也不等同于恶意软件沙箱或绝对安全认证。
 - 腾讯和 360 是 HTML 数据源，页面结构变化可能需要更新解析器。
 

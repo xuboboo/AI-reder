@@ -2,7 +2,7 @@
 
 ## 1. 目标
 
-来源健康模块用于保护腾讯、360、Microsoft Store/WinGet 等采集来源，同时保证单一来源异常不会拖垮整套雷达。
+来源健康模块用于保护腾讯、360、联想、WinGet 等采集来源，同时保证单一来源异常不会拖垮整套雷达。
 
 它提供：
 
@@ -106,7 +106,7 @@ POST /api/v1/source-health/{source}/mode/{mode}
 PATCH /api/v1/source-health/{source}/policy
 ```
 
-`source` 当前支持 `tencent`、`qihoo360` 和 `msstore`。
+`source` 当前支持 `tencent`、`qihoo360` 和 `lenovo`。
 
 ## 7. Prometheus 指标
 

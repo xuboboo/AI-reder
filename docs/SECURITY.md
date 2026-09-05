@@ -17,7 +17,7 @@
 - CSV 导出公式注入缓解。
 - HTTP 请求超时、最大响应大小和有限重试。
 - 用户配置版本正则受长度限制 + 正则引擎超时（防 ReDoS）。
-- NATS 用户密码认证 + subject 权限白名单 + **dispatcher/worker 双角色隔离**（Worker 无法发布任务）。
+- NATS 用户密码认证 + subject 权限白名单 + **dispatcher/worker 双角色隔离**（Worker 无法发布任务，也无法订阅事件；权限模板：`deploy/nats.conf`）。
 - 采集租约、任务租约均校验持有者（防并发覆盖）。
 - 外链 URL 前端协议白名单（拒绝 javascript:/data: 等）。
 

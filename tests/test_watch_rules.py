@@ -38,10 +38,10 @@ def test_rule_matches_keyword_source_category_and_event():
 def test_rule_rejects_wrong_source():
     rule = WatchRule(
         workspace_id="w1",
-        name="only microsoft",
+        name="only winget",
         is_enabled=True,
         event_types=[],
-        sources=["msstore"],
+        sources=["winget"],
         keywords=[],
         categories=[],
         channel_ids=[],

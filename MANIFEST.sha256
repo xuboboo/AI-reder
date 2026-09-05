@@ -25,7 +25,6 @@ ae9a59cff0a5cacb1231b24c89f2fd1b2d546e17286bc6aa1f108bf436a5c6de  ./app/api.py
 540412163e452b7db68d17c3e49c5abd9806dd3fce4554d6bab0d27ed88038ce  ./app/cli.py
 4ba4b4631b05cce1d2f2334bdc5ebc92d93d7bfc0b466f3c5fc0f17e57b7be17  ./app/collectors/__init__.py
 a3573d16aab65e2453ed2b49fbb4c9d4211a456aa72a656fc9bf0047eb1ea5c8  ./app/collectors/base.py
-9ea6201dc1a4d5ed922553c2678aeee584c83480ca094cb997af0fa526fba564  ./app/collectors/msstore.py
 288451deb222d774253c0e09c3dafd69695075fa747c30e91eb1bd596ca406d4  ./app/collectors/qihoo360.py
 394bed44e0f72dc528251a9f13e79dd678f632084238f8c4562d27f65d345ef3  ./app/collectors/tencent.py
 12328a699bb1751d0925de40ab2a18994a0a2b39d77e9041f84de09c792253c1  ./app/config.py

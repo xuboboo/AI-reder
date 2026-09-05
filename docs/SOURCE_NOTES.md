@@ -2,7 +2,7 @@
 
 检查日期：2026-08-06。
 
-## WinGet / Microsoft Store
+## WinGet
 
 官方文档：
 
@@ -10,7 +10,7 @@
 - https://learn.microsoft.com/en-us/windows/package-manager/winget/show
 - https://learn.microsoft.com/en-us/windows/package-manager/winget/source
 
-项目通过官方 WinGet 客户端查询 `winget` 和 `msstore` 来源。WinGet 支持按名称、ID 和来源筛选；单次 `--count` 上限为 1000。关键词分片能扩大 Microsoft Store 候选覆盖，但不能证明完整枚举整个 Store。
+项目通过官方 WinGet 客户端查询 `winget` 来源。WinGet 支持按名称、ID 和来源筛选；单次 `--count` 上限为 1000。
 
 ## GitHub
 

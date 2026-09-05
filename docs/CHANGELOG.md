@@ -53,7 +53,7 @@
 
 ### 版本溯源
 
-- GitHub Release、GitHub 候选发现、WinGet、MS Store、Appcast、JSON、HTML、目录和手工解析器。
+- GitHub Release、GitHub 候选发现、WinGet、Appcast、JSON、HTML、目录和手工解析器。
 - 版本归一化、身份评分、证据融合和自适应调度。
 - 全部观察、评分和诊断时间线。
 

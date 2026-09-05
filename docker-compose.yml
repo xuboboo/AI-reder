@@ -8,13 +8,11 @@ x-app-common: &app-common
     - .env
   environment:
     DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-radar}:${POSTGRES_PASSWORD:-change-me-now}@db:5432/${POSTGRES_DB:-radar}
-    NATS_URL: nats://${NATS_USER:-radar}:${NATS_PASSWORD:-change-me-nats}@nats:4222
-    # .env's NATS_WORKER_URL points at 127.0.0.1 (host loopback): inside a
-    # container that would make every worker connect to itself and crash-loop.
-    # The NATS server currently exposes a single account, so point the worker
-    # URL at the service host with the same credentials until the dual-account
-    # (radar_system/radar_worker) setup lands.
-    NATS_WORKER_URL: nats://${NATS_USER:-radar}:${NATS_PASSWORD:-change-me-nats}@nats:4222
+    NATS_URL: nats://${NATS_USER:-radar_system}:${NATS_PASSWORD:-change-me-nats}@nats:4222
+    # Worker role (component isolation, deploy/nats.conf): may consume
+    # radar.task.> and drive its consumers but can never publish task or
+    # event payloads. NATS_WORKER_URL must use the radar_worker account.
+    NATS_WORKER_URL: nats://radar_worker:${NATS_WORKER_PASSWORD:-change-me-nats-worker}@nats:4222
     NATS_MONITOR_URL: http://nats:8222
     SNAPSHOT_DIR: /app/data/snapshots
     IMPORT_DIR: /app/data/imports
@@ -53,8 +51,19 @@ services:
   nats:
     image: nats:2.11-alpine
     restart: unless-stopped
-    command: ["--jetstream", "--store_dir", "/data", "--http_port", "8222", "--max_payload", "8MB", "--user", "${NATS_USER:-radar}", "--pass", "${NATS_PASSWORD:-change-me-nats}"]
+    # Dual-account isolation lives in the config (deploy/nats.conf):
+    # radar_system may publish everything; radar_worker may only consume
+    # radar.task.> and drive its JetStream consumers/acks. Credentials are
+    # injected as environment variables the config expands ($NATS_PASSWORD /
+    # $NATS_WORKER_PASSWORD); an undefined variable refuses the boot.
+    command: ["-c", "/etc/nats/nats.conf"]
+    environment:
+      NATS_PASSWORD: ${NATS_PASSWORD:-change-me-nats}
+      NATS_WORKER_PASSWORD: ${NATS_WORKER_PASSWORD:-change-me-nats-worker}
+      NATS_LISTEN_ADDRESS: 0.0.0.0
+      NATS_HTTP_ADDRESS: 0.0.0.0
     volumes:
+      - ./deploy/nats.conf:/etc/nats/nats.conf:ro
       - nats_data:/data
     ports:
       - "${NATS_BIND_ADDRESS:-127.0.0.1}:${NATS_CLIENT_PORT:-4222}:4222"
@@ -165,7 +174,6 @@ services:
       SNAPSHOT_DIR: /app/data/snapshots
       IMPORT_DIR: /app/data/imports
       ARTIFACT_DIR: /app/data/artifacts
-      MSSTORE_ENABLED: "false"
     depends_on:
       api:
         condition: service_healthy

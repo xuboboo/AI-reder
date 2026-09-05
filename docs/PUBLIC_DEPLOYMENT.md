@@ -114,7 +114,7 @@ Windows 防火墙只放行 80/443（Caddy）。
 
 - 首次登录后立即修改管理员密码（改密会注销所有已登录会话，属预期行为）
 - 如配置了 API Key / Webhook 签名密钥，定期轮换
-- NATS 凭据在 `data/nats/nats.conf`（双角色：`radar_system` 发布任务、`radar_worker` 消费任务）与 `.env` 中成对修改
+- NATS 凭据在 `.env` 中成对修改（`NATS_PASSWORD` + `NATS_WORKER_PASSWORD`，两个密码必须不同）；双角色权限模板见 `deploy/nats.conf`（`radar_system` 发布任务、`radar_worker` 仅消费任务且无法发布），Docker 与 Windows 本地栈共用该模板
 
 ## 5. 运维
 
@@ -125,7 +125,7 @@ Windows 防火墙只放行 80/443（Caddy）。
 
 ## 6. 已知边界（单租户可接受，公网注意）
 
-- NATS 凭据单份共享（已做双角色 subject 隔离，但同一角色内组件互不区分）
+- NATS 凭据按角色区分（`deploy/nats.conf` 双账号：worker 无法发布任务/事件；同一 worker 角色内各组件互不区分，共享一个 worker 账号）
 - 登录页无密码找回流程（忘记密码需运维重置数据库）
 - 360/腾讯采集遵守来源冷却与 robots 规则，频率受控
 - DNS rebinding 极小时间窗（面向公网注册环境可叠加出站代理）

@@ -54,7 +54,7 @@
 ```text
 官方 JSON / Appcast
 明确 GitHub Release
-WinGet / Microsoft Store
+WinGet
 已验证目录
 GitHub 名称发现候选
 普通目录

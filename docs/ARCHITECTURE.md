@@ -57,14 +57,14 @@ radar.task.search.windows
 - Bulk Worker：分批编排全库检查。
 - Resolver Worker：HTTP/GitHub/Appcast/JSON/HTML/目录解析。
 - Search Worker：名称搜索和证据融合。
-- Windows Worker：WinGet/MS Store 解析和搜索。
+- Windows Worker：WinGet 解析和搜索。
 - Notifier：Outbox 通知发送。
 - Maintenance Worker：恢复过期租约、清理历史任务和导入文件。
 
 ### Schedulers
 
 - Monitor Scheduler：领取到期自定义软件，并创建检查任务。
-- Collector Scheduler：执行腾讯、360、Microsoft Store 目录发现。
+- Collector Scheduler：执行腾讯、360 目录发现。
 
 ## 3. 任务状态机
 

@@ -44,7 +44,7 @@ SQLite 同步结构烟测：               25 张表创建成功
 
 - Excel/CSV 导入和公式注入防护；
 - 版本归一化、身份匹配、证据融合和自适应调度；
-- 腾讯、360、WinGet/MS Store 解析样本；
+- 腾讯、360、WinGet 解析样本；
 - GitHub、Appcast、JSON、HTML 解析；
 - 飞书、Telegram、ntfy 和 Webhook 通知；
 - 通知规则、幂等、重试与死信；
@@ -147,7 +147,7 @@ New tables:     update_review_cases, artifact_verifications
 - `docker compose up` 多容器真实启动；
 - PostgreSQL、NATS JetStream 和 Prometheus 真实联调；
 - Windows Authenticode 真实安装包验证；
-- 腾讯、360、Microsoft Store 实时抓取；
+- 腾讯、360、WinGet 实时抓取；
 - 飞书、Telegram、ntfy 和外部 Webhook 真实投递；
 - 真实 429/403、网络分区和 Worker 宕机故障注入；
 - 百万条任务压力测试。
