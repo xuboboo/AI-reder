@@ -400,13 +400,38 @@ class Settings(BaseSettings):
         warnings.extend(self.detail_poll_budget_warnings())
         return warnings
 
+    @staticmethod
+    def _is_placeholder_secret(value: str) -> bool:
+        """True for the public template placeholders shipped in .env.example.
+
+        Those values are long enough to pass a bare length check and differ
+        from the code defaults, so a copy-paste deploy would otherwise boot
+        with a publicly known JWT/Fernet signing key or owner password.
+        """
+        v = value.strip().upper()
+        return v.startswith(("CHANGE_ME", "CHANGE-ME", "CHANGEME"))
+
+    def bootstrap_secret_errors(self) -> list[str]:
+        """Fatal secret problems that must block a boot in ANY environment."""
+        errors: list[str] = []
+        if (
+            self.app_secret_key == "change-this-before-production"
+            or len(self.app_secret_key) < 32
+            or self._is_placeholder_secret(self.app_secret_key)
+        ):
+            errors.append("APP_SECRET_KEY 必须是至少 32 位的随机值（不能是模板占位符）")
+        if self.field_encryption_key and (
+            len(self.field_encryption_key) < 32
+            or self._is_placeholder_secret(self.field_encryption_key)
+        ):
+            errors.append("FIELD_ENCRYPTION_KEY 必须是至少 32 位的随机值（不能是模板占位符）")
+        if self.bootstrap_admin_password == "ChangeMe123!" or self._is_placeholder_secret(self.bootstrap_admin_password):
+            errors.append("BOOTSTRAP_ADMIN_PASSWORD 仍是默认值或模板占位符")
+        return errors
+
     def production_errors(self) -> list[str]:
         """Fatal configuration problems that must block a production boot."""
-        errors: list[str] = []
-        if self.app_secret_key == "change-this-before-production" or len(self.app_secret_key) < 32:
-            errors.append("APP_SECRET_KEY 必须是至少 32 位的随机值")
-        if self.bootstrap_admin_password == "ChangeMe123!":
-            errors.append("BOOTSTRAP_ADMIN_PASSWORD 仍是默认值")
+        errors: list[str] = list(self.bootstrap_secret_errors())
         if not self.cookie_secure:
             errors.append("COOKIE_SECURE 必须为 true（生产环境走 HTTPS）")
         if self.trusted_hosts == ["*"]:

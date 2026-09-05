@@ -9,6 +9,12 @@ x-app-common: &app-common
   environment:
     DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-radar}:${POSTGRES_PASSWORD:-change-me-now}@db:5432/${POSTGRES_DB:-radar}
     NATS_URL: nats://${NATS_USER:-radar}:${NATS_PASSWORD:-change-me-nats}@nats:4222
+    # .env's NATS_WORKER_URL points at 127.0.0.1 (host loopback): inside a
+    # container that would make every worker connect to itself and crash-loop.
+    # The NATS server currently exposes a single account, so point the worker
+    # URL at the service host with the same credentials until the dual-account
+    # (radar_system/radar_worker) setup lands.
+    NATS_WORKER_URL: nats://${NATS_USER:-radar}:${NATS_PASSWORD:-change-me-nats}@nats:4222
     NATS_MONITOR_URL: http://nats:8222
     SNAPSHOT_DIR: /app/data/snapshots
     IMPORT_DIR: /app/data/imports

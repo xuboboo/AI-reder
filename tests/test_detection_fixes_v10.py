@@ -22,7 +22,7 @@ from app.collectors.base import CollectedItem
 from app.models import Base, DiscoveryEvent, EventType, SoftwareLibraryItem, StoreListing, TaskRecord, TaskStatus, Workspace
 from app.resolvers.html import version_from_match
 from app.resolvers.winget import _parse_tokens_row
-from app.services.collector_runner import _date_format_flip, _precision_reduced, _upsert_item
+from app.services.collector_runner import _date_format_flip, _dateish_ym, _precision_reduced, _upsert_item
 
 
 # ---------------------------------------------------------------------------
@@ -66,6 +66,22 @@ def test_date_flip_allows_forward_date_bump() -> None:
     # Same-format day-precision re-rendering and backwards moves stay blocked.
     assert _date_format_flip("2019-04", "2019.04.02")
     assert _date_format_flip("2012.03", "2012.01")
+
+
+def test_dateish_ym_handles_non_zero_padded_fields() -> None:
+    # Non-zero-padded dashed fields must be split on the separator: slicing
+    # the concatenated digits reads "2015-3-2" as (2015, 32) and poisons the
+    # forward/backward ordering.
+    assert _dateish_ym("2015-3-2") == (2015, 3)
+    assert _dateish_ym("2015-3-12") == (2015, 3)
+    assert _dateish_ym("2012-02-14") == (2012, 2)
+    assert _dateish_ym("2012.01") == (2012, 1)
+    assert _dateish_ym("20150302") == (2015, 3)
+    # Out-of-range months are not date-shaped at all.
+    assert _dateish_ym("2015-32") is None
+    # A real forward month bump survives the guard; backwards stays blocked.
+    assert not _date_format_flip("2015-3-2", "2015-05-01")
+    assert _date_format_flip("2015-05-01", "2015-3-2")
 
 
 # ---------------------------------------------------------------------------

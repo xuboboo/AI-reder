@@ -1041,11 +1041,20 @@ def _dateish_ym(value: str | None) -> tuple[int, int] | None:
     text = (value or "").strip()
     if not _DATEISH_RE.fullmatch(text):
         return None
-    digits = re.sub(r"\D", "", text)
+    # Split on the separators: digit-slicing breaks on non-zero-padded fields
+    # ("2015-3-2" concatenates to "201532", reading month 32 and poisoning
+    # the forward/backward ordering). Compact 8-digit spellings keep the
+    # fixed-width slices.
+    parts = re.split(r"[-.]", text)
+    if len(parts) == 1:  # compact 20150302
+        parts = [text[:4], text[4:6]]
     try:
-        return int(digits[:4]), int(digits[4:6])
-    except ValueError:
+        year, month = int(parts[0]), int(parts[1])
+    except (ValueError, IndexError):
         return None
+    if not 1 <= month <= 12:
+        return None
+    return year, month
 
 
 def _dateish_style(value: str | None) -> str:

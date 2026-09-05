@@ -63,12 +63,13 @@ def asset_version(name: str) -> str:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     # The JWT/Fernet signing key is the root of trust: never boot with the
-    # public default or a short key in ANY environment. Without this, a
-    # mislabelled dev .env silently exposes a forgeable session secret.
-    if settings.app_secret_key == "change-this-before-production" or len(settings.app_secret_key) < 32:
-        raise RuntimeError("APP_SECRET_KEY 必须是至少 32 位的随机值（当前缺失，拒绝启动）")
-    if settings.field_encryption_key and len(settings.field_encryption_key) < 32:
-        raise RuntimeError("FIELD_ENCRYPTION_KEY 必须是至少 32 位的随机值（拒绝启动）")
+    # public default, a short key, or a template placeholder in ANY
+    # environment (.env.example ships CHANGE_ME_* values that are long
+    # enough to pass a bare length check). Without this, a mislabelled dev
+    # .env silently exposes a forgeable session secret.
+    guard_errors = settings.bootstrap_secret_errors()
+    if guard_errors:
+        raise RuntimeError("启动自检失败，拒绝启动: " + "; ".join(guard_errors))
     await init_db()
     await bootstrap_default_workspace()
     if settings.environment.lower() == "production":
