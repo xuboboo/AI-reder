@@ -47,6 +47,44 @@ def _latest_snapshot() -> Path | None:
     return files[-1] if files else None
 
 
+def _flip_category(pg, slug: str, name: str, total: int, catalog: dict) -> int:
+    """Flip one category to its data-total via the JS pagination, accumulating
+    sids into `catalog`. Retries up to two full passes if the walk stalls.
+    Returns the number of rows collected this pass."""
+    collected = 0
+    guard = 0
+    last_keys: set[str] = set()
+    stalls = 0
+    while guard < total + 120:
+        sids = pg.eval_on_selector_all(
+            "ul.mainList a",
+            "els => els.map(a => (a.getAttribute('href')||'').match(/\\/([a-z0-9]{4,8})\\/(\\d+)\\.html/)?.[2]).filter(Boolean)",
+        )
+        keys = set(sids)
+        if keys and keys == last_keys:
+            stalls += 1
+            if stalls >= 3:  # stuck on a page (blocked / end reached)
+                break
+        else:
+            stalls = 0
+        last_keys = keys
+        for sid in sids:
+            catalog.setdefault(sid, {"slug": slug, "category": name})
+        collected += len(sids)
+        if total and collected >= total:
+            break
+        try:
+            nxt = pg.locator(".pagination .next").first
+            if nxt.count() == 0 or not nxt.is_visible():
+                break
+            nxt.click(timeout=4000)
+        except Exception:
+            break
+        pg.wait_for_timeout(900)
+        guard += 1
+    return collected
+
+
 def capture(categories: list[tuple[str, str]] | None = None) -> Path:
     from playwright.sync_api import sync_playwright
 
@@ -60,30 +98,16 @@ def capture(categories: list[tuple[str, str]] | None = None) -> Path:
         ctx = b.new_context(user_agent=UA, locale="zh-CN")
         pg = ctx.new_page()
         for slug, name in categories:
-            pg.goto(f"https://baoku.360.cn/{slug}/", timeout=45000)
-            pg.wait_for_timeout(1500)
-            total = int(pg.locator("ul.mainList").get_attribute("data-total") or 0)
             seen = 0
-            guard = 0
-            while guard < total + 120:  # hard bound per category
-                sids = pg.eval_on_selector_all(
-                    "ul.mainList a",
-                    "els => els.map(a => (a.getAttribute('href')||'').match(/\\/([a-z0-9]{4,8})\\/(\\d+)\\.html/)?.[2]).filter(Boolean)",
-                )
-                for sid in sids:
-                    catalog.setdefault(sid, {"name": "", "category": name})
-                seen += len(sids)
-                if seen >= total:
+            total = 0
+            for attempt in range(3):  # whole-category retry
+                pg.goto(f"https://baoku.360.cn/{slug}/", timeout=45000)
+                pg.wait_for_timeout(1500)
+                total = int(pg.locator("ul.mainList").get_attribute("data-total") or 0)
+                seen = _flip_category(pg, slug, name, total, catalog)
+                if total == 0 or seen >= total:
                     break
-                try:
-                    nxt = pg.locator(".pagination .next").first
-                    if nxt.count() == 0 or not nxt.is_visible():
-                        break
-                    nxt.click(timeout=4000)
-                except Exception:
-                    break
-                pg.wait_for_timeout(900)
-                guard += 1
+                print(f"  retry {slug}: collected={seen} total={total}", flush=True)
             category_stats[slug] = {"name": name, "data_total": total, "collected": seen}
             print(f"[{slug}] total={total} collected={seen}", flush=True)
         b.close()
@@ -102,6 +126,9 @@ def capture(categories: list[tuple[str, str]] | None = None) -> Path:
 
 def compare(snapshot_path: Path | None = None) -> int:
     import asyncio
+    import logging
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     from app.config import get_settings
     from app.db import SessionLocal
@@ -117,22 +144,72 @@ def compare(snapshot_path: Path | None = None) -> int:
     print(f"snapshot {snapshot_path.name}: {len(snapshot_sids)} sids")
 
     async def _run() -> None:
+        from app.collectors.base import CollectedItem
+        from app.collectors.qihoo360 import Qihoo360Collector
+        from app.config import get_settings
+        from app.services.collector_runner import _upsert_item
+
+        settings = get_settings()
         async with SessionLocal() as session:
             rows = await session.execute(
-                select(StoreListing.store_item_id).where(
-                    StoreListing.source == "qihoo360",
-                )
+                select(StoreListing.store_item_id).where(StoreListing.source == "qihoo360")
             )
             known = set(rows.scalars().all())
             ex_rows = await session.execute(
                 select(SourceExclusion.store_item_id).where(SourceExclusion.source == "qihoo360")
             )
             excluded = set(ex_rows.scalars().all())
-        new = snapshot_sids - known - excluded
-        gone = known - snapshot_sids - excluded
+        new = sorted(snapshot_sids - known)
+        # Stale exclusions: a sid permanently excluded (dead/placeholder/"榜单
+        # 独有") that the OFFICIAL snapshot now lists again is a live product —
+        # un-exclude it so it can be (re)discovered. Keeps exclusions honest
+        # against the official catalog instead of drifting into a black hole.
+        stale_ex = excluded & snapshot_sids
+        if stale_ex:
+            ex_ids = list(stale_ex)
+            async with SessionLocal() as session:
+                await session.execute(
+                    __import__("sqlalchemy").delete(SourceExclusion).where(
+                        SourceExclusion.source == "qihoo360",
+                        SourceExclusion.store_item_id.in_(ex_ids),
+                    )
+                )
+                await session.commit()
+            print("un-excluded (official member returned):", len(stale_ex))
+        gone = known - snapshot_sids
         print("catalog known:", len(known), "| excluded:", len(excluded))
-        print("NEW candidates (in official, not in catalog/excluded):", len(new), sorted(new)[:10])
-        print("GONE (in catalog, absent from official):", len(gone), sorted(gone)[:10])
+        print("NEW candidates:", len(new), "| GONE:", len(gone), "| sample gone:", sorted(gone)[:8])
+
+        # Verify + ingest the NEW candidates through the normal upsert so all
+        # precision gates apply (soft-404, 48h window, entity dedup, one-shot).
+        logger = __import__("logging").getLogger("q360_audit")
+        async with Qihoo360Collector(settings=settings) as collector:
+            async with SessionLocal() as session:
+                for sid in new:
+                    slug = (data["sids"].get(sid) or {}).get("slug", "xtgj")
+                    page = f"https://baoku.360.cn/{slug}/{sid}.html"
+                    item = CollectedItem(
+                        source="qihoo360", store_item_id=sid, name="",
+                        detail_url=page, evidence_url=page,
+                        raw_metadata={"manifest_import": False, "audit_discovered": True},
+                    )
+                    try:
+                        response = await collector.fetch(page)
+                        item = collector.parse_detail_page(response.text, str(response.url), item)
+                        if not item.name:
+                            continue
+                        item.detail_url = page
+                        item.evidence_body = response.content
+                        item.evidence_status = response.status_code
+                        item.evidence_content_type = response.headers.get("content-type")
+                        item.evidence_headers = dict(response.headers)
+                        item.raw_metadata["detail_verified"] = True
+                        outcome = await _upsert_item(session, item, notify=True, collector=collector)
+                        await session.commit()
+                        logger.info("new-slot %s %s -> %s", sid, item.name[:20], outcome.status)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("new-slot %s failed: %s", sid, exc)
+                        await session.rollback()
 
     asyncio.run(_run())
     return 0
