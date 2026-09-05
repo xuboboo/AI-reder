@@ -178,6 +178,14 @@ class Settings(BaseSettings):
 
     notifications_enabled: bool = True
     notify_new_software: bool = True
+    # New-software announcement flood cap: at most this many STORE_FIRST_SEEN
+    # events per rolling window. When the cap is reached the listing keeps its
+    # catalog row but the announcement goes on hold (retried on a later pass)
+    # instead of flooding the feed - a source id-scheme change or a mass
+    # known-id mismatch would otherwise mint thousands of "new software"
+    # announcements in one crawl. 0 disables the cap.
+    first_seen_announce_window_cap: int = 500
+    first_seen_announce_window_minutes: int = 360
     notify_version_changed: bool = True
     notify_metadata_changed: bool = False
     notify_monitor_failures: bool = True
@@ -259,6 +267,11 @@ class Settings(BaseSettings):
     custom_source_allowed_ports: list[int] = Field(default_factory=lambda: [80, 443])
     github_token: str = ""
     github_discovery_enabled: bool = True
+    # GitHub name-discovery for SCHEDULED monitor checks (search tasks always
+    # probe discovery when enabled). Off by default: discovery issues N+1
+    # API calls per check and its candidates carry candidate-only trust, so
+    # keep it opt-in for recurring monitoring.
+    monitor_allow_github_discovery: bool = False
     github_discovery_max_candidates: int = 5
     search_max_pending_per_workspace: int = 100
     import_max_pending_per_workspace: int = 10

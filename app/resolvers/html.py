@@ -23,6 +23,17 @@ def _same_origin(a: str, b: str) -> bool:
     return pa.hostname.lower() == pb.hostname.lower()
 
 
+def version_from_match(match: "regex.Match") -> str:
+    """Version text from a user regex match: capture group 1 when present,
+    otherwise the version-shaped token carved out of the whole-match text
+    (a no-capture-group pattern matches the whole phrase like
+    "Version: 1.2.3 build 4"; storing that prose as the version is wrong)."""
+    if match.lastindex:
+        return match.group(1)
+    shaped = regex.search(r"[0-9]+(?:[._-][0-9A-Za-z]+){0,8}", match.group(0), timeout=1.0)
+    return shaped.group(0) if shaped else match.group(0)
+
+
 class HtmlResolver:
     name = "html"
 
@@ -52,7 +63,7 @@ class HtmlResolver:
         match = regex.search(pattern, text, timeout=1.0)
         if not match:
             raise RuntimeError("无法从 HTML 中提取版本；请配置 css_selector 或 version_regex")
-        version = match.group(1) if match.lastindex else match.group(0)
+        version = version_from_match(match)
         return [
             CandidateObservation(
                 source_type="html",

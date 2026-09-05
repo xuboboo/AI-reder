@@ -224,48 +224,6 @@ class TencentCollector(BaseCollector):
         base.evidence_url = detail_url
         return base
 
-    async def _discover_from_sitemap(self, candidates: dict[str, CollectedItem]) -> int:
-        """Add detail-page candidates from the official sitemap for ids the
-        category pages (JS-rendered past page 1) never expose. Skips ids already
-        discovered this run and ids already present in the catalog, then applies
-        the per-run detail budget. Returns the number of candidates added."""
-        sitemap_url = (self.settings.tencent_sitemap_url or "").strip()
-        if not sitemap_url:
-            return 0
-        try:
-            response = await self.fetch(sitemap_url)
-        except CollectorError as exc:
-            logger.warning("tencent sitemap fetch failed: %s", exc)
-            return 0
-
-        new_ids: list[int] = []
-        urls: dict[int, str] = {}
-        for loc in SITEMAP_LOC_RE.findall(response.text):
-            match = DETAIL_RE.search(urlparse(loc).path)
-            if not match:
-                continue
-            item_id = match.group(1)
-            if item_id in candidates or item_id in self.known_ids:
-                continue
-            numeric = int(item_id)
-            urls.setdefault(numeric, loc)
-            new_ids.append(numeric)
-
-        added = 0
-        for numeric in sorted(set(new_ids)):
-            item_id = str(numeric)
-            detail_url = urls[numeric].replace("http://", "https://", 1)
-            candidates[item_id] = CollectedItem(
-                source=self.source,
-                store_item_id=item_id,
-                name="",
-                detail_url=detail_url,
-                evidence_url=detail_url,
-                raw_metadata={"discovered_via": "sitemap"},
-            )
-            added += 1
-        return added
-
     async def collect(self) -> list[CollectedItem]:
         """Backward-compatible batch entry: drain collect_iter()."""
         return [item async for item in self.collect_iter()]
@@ -280,7 +238,9 @@ class TencentCollector(BaseCollector):
         # Primary channel: luban.m.qq.com getSoftList API. This is what the
         # site's "load more" uses; it covers the full catalog (36k+) with
         # name/version/size/desc in one request per 100 items, far beyond the
-        # ~562 page cap of /category/cN-NN.html. Sitemap supplements the rest.
+        # ~562 page cap of /category/cN-NN.html. The sitemap channel is retired
+        # (it reintroduced de-listed historical ids); full-catalog backfills use
+        # the standalone scripts in scripts/.
         candidates: dict[str, CollectedItem] = {}
         list_evidence: dict[str, tuple[bytes, int, str | None, dict[str, str]]] = {}
         page_count = 0
@@ -423,10 +383,6 @@ class TencentCollector(BaseCollector):
             "gaps": walk_gaps,
             "stall_seconds": round(stall_seconds, 1),
         }
-
-        sitemap_added = 0  # sitemap disabled: it reintroduces de-listed historical ids
-        if sitemap_added:
-            logger.info("tencent sitemap discovery added=%s total_candidates=%s", sitemap_added, len(candidates))
 
         # Enrichment budget: items already in the catalog carry a name from the
         # list page (upsert works without detail); genuinely new ids MUST get a

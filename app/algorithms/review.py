@@ -88,6 +88,14 @@ def assess_update(current_version: str | None, proposed_version: str, fusion: Fu
     if len(credible_versions) >= 2:
         _add(reasons, "credible_conflict", min(35, 22 + 5 * len(credible_versions)), "多个较可信来源给出了不同版本", versions=sorted(credible_versions))
 
+    # The fusion selected a version OLDER than another credible single-source
+    # observation (stale-authority suppression). The selection itself is
+    # intentional, but the review case must record that a newer release was
+    # seen and not silently dropped.
+    suppressed_newer = (fusion.explanation or {}).get("suppressed_newer_version")
+    if suppressed_newer:
+        _add(reasons, "newer_credible_suppressed", 12, "存在被权威来源压制的更新可信版本，建议人工确认", suppressed_version=suppressed_newer)
+
     old_major, new_major = _semantic_jump(current_version, proposed_version)
     if old_major is not None and new_major is not None:
         delta = new_major - old_major

@@ -2,8 +2,9 @@
 
 A slice of the catalog carries its update DATE in the version slot, and the
 list vs detail pages render it in different forms. Those flips were 22% of
-all version-change events ever emitted (26/120). Both-sides-datey changes
-are now downgraded to metadata changes.
+all version-change events ever emitted (26/120). Cross-format date changes
+and compact-pair changes are downgraded to metadata changes; same-format
+FORWARD dashed/dotted bumps (v10) announce as real date-versioned releases.
 """
 from __future__ import annotations
 
@@ -31,12 +32,16 @@ def test_legitimate_version_updates_pass() -> None:
     assert not _date_format_flip("7.0.0.764", "7.0.6.771")
     assert not _date_format_flip("4.34", "4.34.0.8979")
     assert not _date_format_flip("1.0", "2")          # handled by precision guard
-    assert _date_format_flip("2015.3", "2016.1")      # both dates -> metadata change
+    # v10: a same-format FORWARD date-versioned release is real and announces
+    # (cross-format flips and backwards moves stay downgraded).
+    assert not _date_format_flip("2015.3", "2016.1")
+    assert not _date_format_flip("2012-01-01", "2012-03-01")
 
 
 def test_backward_date_flips_also_blocked() -> None:
-    # direction does not matter: date-stamped entries have no version semantics
+    # cross-format re-renderings and backwards moves keep no version semantics
     assert _date_format_flip("2012.01", "2012-02-14")
+    assert _date_format_flip("2012-01-14", "2012.01")
 
 
 def test_slot_switches_between_number_and_date_blocked() -> None:

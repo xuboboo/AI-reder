@@ -67,8 +67,10 @@ async def _first_seen_count(session, listing) -> int:
 
 async def _seed_baseline(session, source: str) -> None:
     """Catalog baseline: the initial full walk completed BEFORE this test's
-    rows appear (rows inside that walk are known products, not new software)."""
-    session.add(SourceState(source=source, baseline_completed_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc) - __import__("datetime").timedelta(days=1)))
+    rows appear (rows inside that walk are known products, not new software).
+    10 days clears the 48h init-tail window (ece8639): a 1-day-old baseline
+    made every test row look like bulk-import tail and silenced announcements."""
+    session.add(SourceState(source=source, baseline_completed_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc) - __import__("datetime").timedelta(days=10)))
     await session.flush()
 
 
@@ -148,3 +150,114 @@ async def test_new_row_with_detail_verified_announces_on_create(session) -> None
 
     await _upsert_item(session, _verified("2.0.0.1"), notify=True)
     assert await _first_seen_count(session, listing) == 1
+
+
+async def test_control_keys_survive_metadata_overwrite(session) -> None:
+    """P4 regression: every changed-field pass replaces raw_metadata with the
+    collector payload; the runner-owned first_seen_announced flag must be
+    carried over, not silently wiped (the DB event check is only the
+    backstop - a wiped flag forces a baseline re-query on every rotation)."""
+    await _seed_baseline(session, "qihoo360")
+    await _upsert_item(session, _coarse("1.0.0.1"), notify=False)
+    listing = await session.scalar(select(StoreListing).where(StoreListing.source == "qihoo360"))
+    await _upsert_item(session, _verified("1.0.0.1"), notify=True)
+    assert await _first_seen_count(session, listing) == 1
+    assert listing.raw_metadata.get("first_seen_announced") is True
+
+    # A changed pass (description added) takes the full-overwrite branch.
+    changed = _verified("1.0.0.1")
+    changed.description = "新描述"
+    await _upsert_item(session, changed, notify=True)
+    listing = await session.scalar(select(StoreListing).where(StoreListing.source == "qihoo360"))
+    assert listing.raw_metadata.get("first_seen_announced") is True
+    assert listing.raw_metadata.get("first_seen_baseline") is not None
+    assert await _first_seen_count(session, listing) == 1
+
+
+async def test_baseline_reset_does_not_swallow_pending_first_seen(session) -> None:
+    """P3 regression: the row was created AFTER the standing baseline
+    (anchor pinned at creation) but had no detail proof yet. When ops resets
+    the baseline in the meantime, the deferred pass must announce against
+    the CREATION anchor, not the fresh (later) baseline - otherwise the
+    genuinely new row is retroactively reclassified as initialization tail
+    and silenced forever."""
+    from datetime import datetime, timedelta, timezone
+
+    await _seed_baseline(session, "qihoo360")
+    await _upsert_item(session, _coarse("9.1.0.0"), notify=True)
+    listing = await session.scalar(select(StoreListing).where(StoreListing.source == "qihoo360"))
+    assert listing is not None
+    assert await _first_seen_count(session, listing) == 0
+
+    # Operator resets the baseline and a new walk closes it "now".
+    state = await session.scalar(select(SourceState).where(SourceState.source == "qihoo360"))
+    state.baseline_completed_at = datetime.now(timezone.utc)
+    await session.flush()
+
+    await _upsert_item(session, _verified("9.1.0.0"), notify=True)
+    listing = await session.scalar(select(StoreListing).where(StoreListing.source == "qihoo360"))
+    assert await _first_seen_count(session, listing) == 1
+    assert listing.raw_metadata.get("first_seen_announced") is True
+
+
+async def test_flood_cap_holds_announcement_and_retries(session, monkeypatch) -> None:
+    """P2 regression: when the rolling-window STORE_FIRST_SEEN budget is
+    exhausted the new row still enters the catalog, but the announcement goes
+    on hold (NOT silenced): a later pass - even without fresh detail proof -
+    retries and announces once the budget frees up."""
+    from app.services import collector_runner
+
+    await _seed_baseline(session, "qihoo360")
+    monkeypatch.setattr(collector_runner.settings, "first_seen_announce_window_cap", 1)
+    monkeypatch.setattr(collector_runner.settings, "first_seen_announce_window_minutes", 360)
+
+    first = _verified("3.0.0.1")
+    first.store_item_id = "7000000001"
+    outcome = await _upsert_item(session, first, notify=True)
+    assert outcome.status == "new"
+
+    second = _verified("3.0.0.2")
+    second.store_item_id = "7000000002"
+    outcome = await _upsert_item(session, second, notify=True)
+    assert outcome.status == "new"
+    held = await session.scalar(
+        select(StoreListing).where(StoreListing.store_item_id == "7000000002")
+    )
+    assert held is not None
+    assert held.raw_metadata.get("first_seen_hold") is True
+    assert held.raw_metadata.get("first_seen_announced") is not True
+    total = int(
+        (
+            await session.execute(
+                select(func.count()).select_from(DiscoveryEvent).where(
+                    DiscoveryEvent.event_type == EventType.STORE_FIRST_SEEN
+                )
+            )
+        ).scalar()
+        or 0
+    )
+    assert total == 1
+
+    # Budget frees (window raises above the burst): the held row announces on
+    # a plain coarse pass - no detail re-verification required.
+    monkeypatch.setattr(collector_runner.settings, "first_seen_announce_window_cap", 5)
+    retry = _coarse("3.0.0.2")
+    retry.store_item_id = "7000000002"
+    outcome = await _upsert_item(session, retry, notify=True)
+    assert outcome.status == "new"
+    held = await session.scalar(
+        select(StoreListing).where(StoreListing.store_item_id == "7000000002")
+    )
+    assert held.raw_metadata.get("first_seen_announced") is True
+    assert "first_seen_hold" not in held.raw_metadata
+    total = int(
+        (
+            await session.execute(
+                select(func.count()).select_from(DiscoveryEvent).where(
+                    DiscoveryEvent.event_type == EventType.STORE_FIRST_SEEN
+                )
+            )
+        ).scalar()
+        or 0
+    )
+    assert total == 2

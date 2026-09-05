@@ -99,12 +99,15 @@ async def main() -> int:
                     item = collector.parse_detail_page(response.text, str(response.url), item)
                     # Icon recovery: manifest-imported rows carry no icon; the
                     # detail page exposes it at img.soft-icon (protocol-relative).
-                    icon_match = re.search(r'class="soft-icon"[^>]*src="([^"]+)"', response.text)
-                    if icon_match:
-                        icon = icon_match.group(1)
+                    from bs4 import BeautifulSoup
+
+                    icon_node = BeautifulSoup(response.text, "lxml").select_one("img.soft-icon")
+                    if icon_node:
+                        icon = (icon_node.get("src") or "").strip()
                         if icon.startswith("//"):
                             icon = "https:" + icon
-                        item.icon_url = icon
+                        if icon:
+                            item.icon_url = icon
                     item.evidence_body = response.content
                     item.evidence_status = response.status_code
                     item.evidence_content_type = response.headers.get("content-type")

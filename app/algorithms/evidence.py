@@ -6,9 +6,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from packaging.version import InvalidVersion, Version
+
 from app.algorithms.versions import ComparableVersion, is_prerelease, normalize_version
 
-ALGORITHM_VERSION = "evidence-fusion-v1.1"
+ALGORITHM_VERSION = "evidence-fusion-v1.2"
 SOURCE_TRUST = {
     "official_json": 0.98,
     "official_appcast": 0.97,
@@ -66,6 +68,37 @@ def _freshness_score(observation: CandidateObservation, now: datetime) -> float:
     return max(0.35, math.exp(-age_days / 730))
 
 
+def _sort_time(observation: CandidateObservation) -> datetime:
+    """Tie-break key, tz-normalized: a naive published_at (appcast pubDate
+    with -0000, ISO strings without offset) next to an aware one would raise
+    TypeError inside max()/sorted() and fail the whole resolution."""
+    when = observation.published_at or observation.fetched_at
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when
+
+
+def _override_plausible(best_scored: ScoredObservation, newest_rows: list[ScoredObservation]) -> bool:
+    """Magnitude sanity for the consensus override: two name-search echo
+    families (catalog + store_search) can agree on the same junk version
+    (9026.5.18). Only a newest version whose leading release segment stays
+    within a sane multiple of the best-scored one may override a stale
+    authoritative source; wild jumps stay suppressed and surface through the
+    risk review's `newer_credible_suppressed` signal instead. Non-numeric
+    pairs have no magnitude to compare and rely on trust/identity alone."""
+    try:
+        best_major = Version(best_scored.normalized_version).release[0]
+    except (InvalidVersion, IndexError):
+        return True
+    for row in newest_rows:
+        try:
+            if Version(row.normalized_version).release[0] <= best_major * 3 + 5:
+                return True
+        except (InvalidVersion, IndexError):
+            continue
+    return False
+
+
 def fuse_observations(observations: list[CandidateObservation], *, stable_only: bool = True) -> FusionResult:
     now = datetime.now(timezone.utc)
     valid = [o for o in observations if normalize_version(o.version)]
@@ -104,19 +137,32 @@ def fuse_observations(observations: list[CandidateObservation], *, stable_only: 
         if row.final_score >= 0.55 and row.observation.identity_score >= 0.48
     ] or scored
     distinct_versions = {row.normalized_version for row in credible}
-    if len(distinct_versions) > 1:
-        # Conflicting credible versions: trust the best-scored evidence instead
-        # of the numerically largest — bogus catalog versions (e.g. 9026.05.18)
-        # are usually the largest and would otherwise always win the "newest"
-        # selection.
-        selected = max(
-            credible,
-            key=lambda row: (row.final_score, row.observation.published_at or row.observation.fetched_at),
-        )
-    else:
-        newest_version = max((ComparableVersion(row.normalized_version) for row in credible), default=None)
-        newest_rows = [row for row in credible if ComparableVersion(row.normalized_version) == newest_version]
-        selected = max(newest_rows, key=lambda row: (row.final_score, row.observation.published_at or row.observation.fetched_at))
+    best_scored = max(
+        credible,
+        key=lambda row: (row.final_score, _sort_time(row.observation)),
+    )
+    newest_version = max((ComparableVersion(row.normalized_version) for row in credible), default=None)
+    newest_rows = [row for row in credible if ComparableVersion(row.normalized_version) == newest_version]
+    newest_source_types = {row.observation.source_type for row in newest_rows}
+    # Stale-authority override: when credible sources CONFLICT, trusting the
+    # best-scored evidence keeps bogus catalog versions (e.g. 9026.05.18)
+    # from winning — but if the numerically newest credible version is agreed
+    # on by >=2 independent source types, that consensus describes a real
+    # release and must not be silently suppressed by a single stale
+    # authoritative feed. With only one agreeing source type the newer
+    # version stays suppressed (single-source spikes are exactly what the
+    # best-scored rule defends against) and is surfaced as
+    # `suppressed_newer_version` for the risk review.
+    selected = best_scored
+    suppressed_newer: str | None = None
+    if len(distinct_versions) > 1 and newest_version is not None and newest_version > ComparableVersion(best_scored.normalized_version):
+        if len(newest_source_types) >= 2 and _override_plausible(best_scored, newest_rows):
+            selected = max(
+                newest_rows,
+                key=lambda row: (row.final_score, _sort_time(row.observation)),
+            )
+        else:
+            suppressed_newer = newest_version.raw
     confidence = min(1.0, selected.final_score + 0.04 * max(counts[selected.normalized_version] - 1, 0))
     return FusionResult(
         selected,
@@ -128,5 +174,6 @@ def fuse_observations(observations: list[CandidateObservation], *, stable_only: 
             "evidence_count": len(scored),
             "agreement_count": counts[selected.normalized_version],
             "selection_reasons": selected.reasons,
+            "suppressed_newer_version": suppressed_newer,
         },
     )

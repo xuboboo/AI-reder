@@ -47,8 +47,11 @@ async def resolve_latest_version(session: AsyncSession, settings: Settings, item
             try:
                 observations.extend(await resolver.resolve(context))
             except Exception as exc:
+                # Keep walking the remaining resolvers even for explicit-source
+                # items: a transient failure of the configured feed must not
+                # blind the check entirely when another supporting resolver can
+                # still contribute evidence. Fusion's credibility floor and
+                # identity scoring filter out noise from fallback sources.
                 logger.warning("resolver failed resolver=%s item=%s error=%s", resolver.name, item.id, exc)
                 diagnostics.append({"resolver": resolver.name, "error": str(exc)[:1000]})
-                if item.source_type.value != "auto":
-                    break
     return fuse_observations(observations, stable_only=item.version_channel == "stable"), diagnostics

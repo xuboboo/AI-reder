@@ -90,6 +90,9 @@ class UpsertOutcome:
 # next version-change event. A far-past timestamp keeps the queue priority
 # while preserving NULL's single meaning.
 DETAIL_RECHECK_ASAP = datetime(1970, 1, 1, tzinfo=timezone.utc)
+# How long an unconfirmed version-bump candidate stays on the shelf before it
+# expires (see the confirmation window in _upsert_item).
+VERSION_BUMP_WINDOW = timedelta(days=14)
 
 # Deferred STORE_FIRST_SEEN only applies to listings that entered the catalog
 # AFTER the source's baseline walk completed (source_states.baseline_completed_at).
@@ -101,6 +104,13 @@ DETAIL_RECHECK_ASAP = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # baseline_completed_at marks the end of the initial full walk, and rows seen
 # inside that walk are by definition not news.
 DEFERRED_FIRST_SEEN_AFTER_BASELINE = True
+
+# Keys in StoreListing.raw_metadata owned by the runner, not by the collectors.
+# Every crawl ships a fresh raw_metadata dict, so the upsert merge (see
+# _upsert_item) must carry these over or the first-seen bookkeeping (announce
+# idempotency flag, hold state, creation-time baseline anchor) is silently
+# lost and re-derived on every rotation.
+FIRST_SEEN_CONTROL_KEYS = ("first_seen_announced", "first_seen_hold", "first_seen_baseline")
 
 
 def utcnow() -> datetime:
@@ -1026,19 +1036,52 @@ def _is_dateish(value: str | None) -> bool:
     return bool(_DATEISH_RE.fullmatch((value or "").strip()))
 
 
+def _dateish_ym(value: str | None) -> tuple[int, int] | None:
+    """(year, month) for date-shaped spellings: 2012-02-14, 2012.01, 20150302."""
+    text = (value or "").strip()
+    if not _DATEISH_RE.fullmatch(text):
+        return None
+    digits = re.sub(r"\D", "", text)
+    try:
+        return int(digits[:4]), int(digits[4:6])
+    except ValueError:
+        return None
+
+
+def _dateish_style(value: str | None) -> str:
+    text = (value or "").strip()
+    if "-" in text:
+        return "dash"
+    if "." in text:
+        return "dot"
+    return "compact"
+
+
 def _date_format_flip(old: str | None, new: str | None) -> bool:
-    """True when EITHER spelling is a date.
+    """True when the pair describes the same update DATE in different renderings.
 
     A slice of the catalog (legacy utilities, 电脑算命专家-style entries)
     carries no semantic version at all — the store shows its update DATE in
     the version slot, and list vs detail pages render it in different forms
     (2012-02-14 vs 2012.01). Slot switches between a real number and a date
     (2.0 -> 2014.11, 1987-08-01 -> 1.0) belong to the same family: together
-    the flips were 48% of all version-change events ever emitted. Date-
-    stamped entries are downgraded to metadata changes; their real
-    freshness lives in store_date anyway.
+    the flips were 48% of all version-change events ever emitted.
+
+    Cross-format date pairs (dash <-> dot <-> compact) are re-renderings of
+    the stored date, never releases — always downgraded. Compact 8-digit
+    pairs are legacy incident territory (20090729 -> 20120214) and stay
+    downgraded in both directions. A dashed/dotted same-format FORWARD month
+    change (2012.01 -> 2012.03) is a real date-versioned release and is
+    announced; same-format backwards moves stay downgraded.
     """
-    return _is_dateish(old) or _is_dateish(new)
+    old_ym = _dateish_ym(old)
+    new_ym = _dateish_ym(new)
+    if old_ym is None or new_ym is None:
+        return old_ym is not None or new_ym is not None
+    style = _dateish_style(old)
+    if style != _dateish_style(new) or style == "compact":
+        return True
+    return new_ym <= old_ym
 
 
 def _prose_version_flip(old: str | None, new: str | None) -> bool:
@@ -1152,11 +1195,25 @@ def _precision_reduced(old: str | None, new: str | None) -> bool:
 
     Toy catalog entries (mini-games, year-styled templates) flap between
     display forms like 1.0 -> 2 or 1.0 -> 2003; announcing that as a version
-    update erodes trust. Real updates in this catalog never lose precision
-    (7.0.0.764 -> 7.0.6.771), so precision loss downgrades the event to a
-    metadata change instead.
+    update erodes trust. Precision loss downgrades the event to a metadata
+    change — EXCEPT when the shorter spelling is a genuinely higher release
+    under the same major (7.0.6.771 -> 7.1): that is a real in-major upgrade
+    the store simply spells with fewer segments, and swallowing it would
+    hide the update. Cross-major precision loss (1.0 -> 2, 1.8 -> 3) stays
+    blocked; the toy flaps all crossed the major boundary.
     """
-    return _version_segments(new) < _version_segments(old)
+    if not old or not new:
+        return False
+    try:
+        old_rel = Version(old).release
+        new_rel = Version(new).release
+    except InvalidVersion:
+        return _version_segments(new) < _version_segments(old)
+    if len(new_rel) >= len(old_rel):
+        return False
+    if old_rel[0] == new_rel[0] and version_is_newer(new, old):
+        return False
+    return True
 
 
 def _first_build_reveal(item: CollectedItem, listing: StoreListing) -> bool:
@@ -1256,11 +1313,32 @@ async def _confirm_detail_version(
         return None
 
 
+async def _first_seen_announce_allowed(session: AsyncSession) -> bool:
+    """Flood cap: True when the rolling-window budget for STORE_FIRST_SEEN
+    announcements still has room. A source switching id schemes (every sid
+    unknown at once) would otherwise mint thousands of "new software" events
+    and notifications in a single crawl; suppressed rows take the hold path
+    in _deferred_first_seen and announce once the burst subsides."""
+    cap = settings.first_seen_announce_window_cap
+    if cap <= 0:
+        return True
+    window = timedelta(minutes=max(1, settings.first_seen_announce_window_minutes))
+    count = await session.scalar(
+        select(func.count())
+        .select_from(DiscoveryEvent)
+        .where(
+            DiscoveryEvent.event_type == EventType.STORE_FIRST_SEEN,
+            DiscoveryEvent.created_at >= utcnow() - window,
+        )
+    )
+    return (count or 0) < cap
+
+
 async def _deferred_first_seen(
     session: AsyncSession,
     listing: StoreListing,
     snapshot: EvidenceSnapshot | None,
-) -> int:
+) -> tuple[bool, int]:
     """Announce STORE_FIRST_SEEN exactly once for a row that was first observed
     on a coarse list page (soft-404 gate: created silently, no detail proof)
     and has since become detail-verified.
@@ -1277,23 +1355,38 @@ async def _deferred_first_seen(
     newly emitted (callers surface status "new"); 0 notifications means no
     channels matched, which must still count as a created event.
     """
-    if listing.raw_metadata.get("first_seen_announced"):
+    meta = dict(listing.raw_metadata or {})
+    if meta.get("first_seen_announced"):
         return False, 0
     baseline = await session.scalar(
         select(SourceState.baseline_completed_at).where(SourceState.source == listing.source)
     )
+    # Initialization-tail anchor: compare first_seen_at against the baseline
+    # that stood when the row entered the catalog (pinned at creation), NOT
+    # the current one. An operator baseline reset moves
+    # baseline_completed_at forward; anchoring at creation keeps genuinely
+    # new rows announceable across a reset, while rows born inside the
+    # original walk (anchor None = pre-baseline init) stay suppressed.
+    anchor = meta.get("first_seen_baseline")
+    effective = baseline
+    if anchor:
+        try:
+            effective = datetime.fromisoformat(str(anchor))
+        except ValueError:
+            effective = baseline
     if (
         baseline is None
         or listing.first_seen_at is None
-        or ensure_utc(listing.first_seen_at) <= ensure_utc(baseline) + timedelta(hours=48)
+        or ensure_utc(listing.first_seen_at) <= ensure_utc(effective) + timedelta(hours=48)
     ):
         # Known product: first seen inside (or within the 48h window after) the
-        # initial catalog walk - the bulk import can span several hours past the
-        # recorded baseline (list pages for the tail of the walk land later),
-        # so rows first seen <= baseline + 48h are initialization tail, NOT
-        # newly-discovered software. Mark it so the deferred path never
-        # re-considers it. Without a baseline no row can be established as new.
-        listing.raw_metadata = {**listing.raw_metadata, "first_seen_announced": True}
+        # catalog walk that introduced it - the bulk import can span several
+        # hours past the recorded baseline (list pages for the tail of the walk
+        # land later), so rows first seen <= anchor + 48h are initialization
+        # tail, NOT newly-discovered software. Mark it so the deferred path
+        # never re-considers it. Without a baseline no row can be established
+        # as new.
+        listing.raw_metadata = {**meta, "first_seen_announced": True}
         return False, 0
     already_announced = await session.scalar(
         select(DiscoveryEvent.id)
@@ -1304,9 +1397,23 @@ async def _deferred_first_seen(
         .limit(1)
     )
     if already_announced:
-        listing.raw_metadata = {**listing.raw_metadata, "first_seen_announced": True}
+        meta["first_seen_announced"] = True
+        meta.pop("first_seen_hold", None)
+        listing.raw_metadata = meta
         return False, 0
-    listing.raw_metadata = {**listing.raw_metadata, "first_seen_announced": True}
+    if not await _first_seen_announce_allowed(session):
+        # Burst in flight: stay on hold (no announce flag) so any later pass
+        # retries. Hold rows are re-offered even without fresh detail proof,
+        # see the _upsert_item call-site conditions.
+        listing.raw_metadata = {**meta, "first_seen_hold": True}
+        logger.warning(
+            "first-seen announcement flood-capped, holding %s:%s",
+            listing.source, listing.store_item_id,
+        )
+        return False, 0
+    meta["first_seen_announced"] = True
+    meta.pop("first_seen_hold", None)
+    listing.raw_metadata = meta
     first_seen = DiscoveryEvent(
         listing_id=listing.id,
         event_type=EventType.STORE_FIRST_SEEN,
@@ -1382,6 +1489,9 @@ async def _upsert_item(
             name=payload["name"],
             publisher=payload["publisher_claimed"],
         )
+        baseline = await session.scalar(
+            select(SourceState.baseline_completed_at).where(SourceState.source == item.source)
+        )
         listing = StoreListing(
             **payload,
             software_id=software.id,
@@ -1390,6 +1500,14 @@ async def _upsert_item(
             last_seen_at=now,
             is_active=True,
         )
+        # Pin the baseline standing at creation time: the init-tail guards
+        # (here and in _deferred_first_seen) compare against THIS value, so a
+        # later operator baseline reset cannot retroactively reclassify a
+        # genuinely new row as initialization tail.
+        listing.raw_metadata = {
+            **listing.raw_metadata,
+            "first_seen_baseline": ensure_utc(baseline).isoformat() if baseline else None,
+        }
         if item.raw_metadata.get("detail_verified"):
             listing.detail_verified_at = now
         session.add(listing)
@@ -1416,15 +1534,23 @@ async def _upsert_item(
         # detail-verified (a first walk/catalog import can legitimately surface
         # store-backed ids nobody saw before). Without this an import or a fresh
         # walk before the window closes floods the feed with first-seen events.
-        baseline = await session.scalar(
-            select(SourceState.baseline_completed_at).where(SourceState.source == listing.source)
-        )
         if (
             baseline is not None
             and ensure_utc(listing.first_seen_at) is not None
             and ensure_utc(listing.first_seen_at) <= ensure_utc(baseline) + timedelta(hours=48)
         ):
             listing.raw_metadata = {**listing.raw_metadata, "first_seen_announced": True}
+            await session.flush()
+            return UpsertOutcome("new")
+        if not await _first_seen_announce_allowed(session):
+            # Flood cap (id-scheme change, mass known-id mismatch): create the
+            # row silently and mark it on hold; _deferred_first_seen retries
+            # the announcement once the window budget frees up.
+            listing.raw_metadata = {**listing.raw_metadata, "first_seen_hold": True}
+            logger.warning(
+                "first-seen announcement flood-capped, holding new row %s:%s",
+                listing.source, listing.store_item_id,
+            )
             await session.flush()
             return UpsertOutcome("new")
         event = DiscoveryEvent(
@@ -1453,8 +1579,10 @@ async def _upsert_item(
         return UpsertOutcome("unchanged")
     listing.is_active = True
     if listing.content_fingerprint == fingerprint:
-        if item.raw_metadata.get("detail_verified"):
+        verified = bool(item.raw_metadata.get("detail_verified"))
+        if verified:
             listing.detail_verified_at = now
+        if verified or (listing.raw_metadata or {}).get("first_seen_hold"):
             announced, announced_notifications = await _deferred_first_seen(session, listing, snapshot)
             if announced:
                 await session.flush()
@@ -1582,9 +1710,17 @@ async def _upsert_item(
     if item.raw_metadata.get("detail_verified"):
         listing.detail_verified_at = now
     listing.normalized_name = payload["normalized_name"]
-    listing.raw_metadata = payload["raw_metadata"]
+    # Collector payloads replace raw_metadata wholesale; carry the runner-owned
+    # first-seen control keys forward so the announce idempotency flag, hold
+    # state and creation-time baseline anchor survive every changed pass.
+    preserved = {
+        key: (listing.raw_metadata or {})[key]
+        for key in FIRST_SEEN_CONTROL_KEYS
+        if key in (listing.raw_metadata or {})
+    }
+    listing.raw_metadata = {**payload["raw_metadata"], **preserved}
     listing.content_fingerprint = fingerprint
-    if item.raw_metadata.get("detail_verified"):
+    if item.raw_metadata.get("detail_verified") or preserved.get("first_seen_hold"):
         announced, announced_notifications = await _deferred_first_seen(session, listing, snapshot)
         if announced:
             await session.flush()
@@ -1624,8 +1760,23 @@ async def _upsert_item(
     # hit the feed). The candidate is held in `pending_version_bump` and
     # announced only on a SECOND sighting; a rollback inside the window is
     # consumed silently so the feed stays truthful.
+    #
+    # The window is time-bounded: a candidate that is never re-sighted within
+    # VERSION_BUMP_WINDOW (far beyond any realistic poll cadence) expires so
+    # stale shelf state cannot suppress a later genuine re-observation
+    # indefinitely.
     # ------------------------------------------------------------------
     bump = listing.pending_version_bump or {}
+    if bump:
+        try:
+            # ensure_utc: legacy/naive timestamps must not silently disable
+            # expiry (aware now - naive stamp raises TypeError).
+            bump_age = now - ensure_utc(datetime.fromisoformat(str(bump.get("first_seen_at"))))
+        except (TypeError, ValueError):
+            bump_age = None
+        if bump_age is not None and bump_age > VERSION_BUMP_WINDOW:
+            listing.pending_version_bump = None
+            bump = {}
     if version_changed and bump.get("candidate") == listing.version_claimed:
         # Second sighting of the same candidate: announced now, with the
         # original pre-bump build as the event's `old_version`.

@@ -106,7 +106,9 @@ async def process_monitor_task(session: AsyncSession, task: TaskRecord, settings
 
     previous_failures = item.consecutive_failures
     try:
-        fusion, diagnostics = await resolve_latest_version(session, settings, item)
+        fusion, diagnostics = await resolve_latest_version(
+            session, settings, item, allow_discovery=settings.monitor_allow_github_discovery
+        )
         if fusion.selected is None:
             raise RuntimeError("未找到可验证的版本证据")
         selected = fusion.selected

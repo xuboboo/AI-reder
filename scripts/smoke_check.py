@@ -64,7 +64,7 @@ async def main() -> int:
     from app.models import MonitorSourceType
     from app.services.normalization import normalize_name
     from app.algorithms.versions import clean_version, version_is_newer
-    from app.collectors.msstore import MicrosoftStoreCollector, decode_winget_output
+    from app.resolvers.winget import WinGetResolver, decode_winget_output, parse_search_table
 
     report = Report()
     settings = get_settings()
@@ -111,19 +111,28 @@ async def main() -> int:
     except Exception as exc:
         report.add("版本比较算法", False, str(exc)[:200])
 
-    # 5. Winget decode + search (local Windows)
+    # 5. Winget decode + live search (local Windows; pure parsers first)
     try:
         text = decode_winget_output("找不到与输入条件匹配的程序包。".encode("gbk"))
         assert "找不到" in text
-        async with MicrosoftStoreCollector(settings) as collector:
-            output, ms = await timed(collector._run_winget("a"))
-            rows = collector.parse_winget_table(output)
-        report.add("WinGet msstore 搜索", len(rows) > 0, f"query=a rows={len(rows)} first={rows[0].name if rows else '-'}", ms)
+        canned = "Name        Id                    Version\n----------- -------------------- --------\nVisual Studio Code Microsoft.VisualStudioCode 1.103.0 winget\n"
+        rows = parse_search_table(canned)
+        assert rows and rows[0].version == "1.103.0"
+
+        class _Ctx:
+            pass
+
+        ctx = _Ctx()
+        ctx.settings = settings
+        resolver = WinGetResolver()
+        output, ms = await timed(resolver._run(ctx, "search", "--query", "Visual Studio Code", "--source", "winget", "--count", "5"))
+        rows = parse_search_table(output)
+        report.add("WinGet 搜索", len(rows) > 0, f"rows={len(rows)} first={rows[0].name if rows else '-'}", ms)
     except Exception as exc:
-        report.add("WinGet msstore 搜索", False, str(exc)[:200])
+        report.add("WinGet 搜索", False, str(exc)[:200])
 
     # 6. Source health probes
-    for source in ("tencent", "qihoo360", "msstore"):
+    for source in ("tencent", "qihoo360", "lenovo"):
         try:
             result, ms = await timed(run_source_probe(source, manual=True))
             enabled = bool(getattr(settings, f"{source}_enabled", True))
@@ -139,7 +148,7 @@ async def main() -> int:
         except Exception as exc:
             report.add(f"健康探测 {source}", False, str(exc)[:200])
 
-    # 7. Full collectors (tencent / qihoo; msstore only if enabled)
+    # 7. Full collectors (tencent / qihoo360)
     for source in ("tencent", "qihoo360"):
         try:
             run, ms = await timed(run_collector(source))
@@ -152,16 +161,6 @@ async def main() -> int:
             )
         except Exception as exc:
             report.add(f"全量采集 {source}", False, str(exc)[:200])
-
-    if settings.msstore_enabled:
-        try:
-            run, ms = await timed(run_collector("msstore"))
-            ok = run.status == CrawlStatus.SUCCEEDED and run.fetched_count > 0
-            report.add(f"全量采集 msstore", ok, f"status={run.status.value} fetched={run.fetched_count}", ms)
-        except Exception as exc:
-            report.add("全量采集 msstore", False, str(exc)[:200])
-    else:
-        report.add("全量采集 msstore", True, "跳过：MSSTORE_ENABLED=false")
 
     # 8. Library item + monitor task pipeline
     try:

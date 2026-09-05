@@ -11,12 +11,14 @@ from app.config import Settings
 
 
 def test_effective_cap_comes_from_the_collector_budget() -> None:
-    settings = Settings(tencent_sitemap_detail_budget=600, qihoo360_detail_budget=400)
+    # _env_file=None: hermetic — a deployment .env (e.g. LENOVO_DETAIL_BUDGET=2000)
+    # must not leak into the unit test's expectations about code defaults.
+    settings = Settings(_env_file=None, tencent_sitemap_detail_budget=600, qihoo360_detail_budget=400)
     assert settings.detail_poll_effective_cap("tencent") == 600
     assert settings.detail_poll_effective_cap("qihoo360") == 400
     assert settings.detail_poll_effective_cap("lenovo") == 1200
     # Both collectors apply a floor to their own budget.
-    floors = Settings(tencent_sitemap_detail_budget=10, qihoo360_detail_budget=10, lenovo_detail_budget=10)
+    floors = Settings(_env_file=None, tencent_sitemap_detail_budget=10, qihoo360_detail_budget=10, lenovo_detail_budget=10)
     assert floors.detail_poll_effective_cap("tencent") == 200
     assert floors.detail_poll_effective_cap("qihoo360") == 50
     assert floors.detail_poll_effective_cap("lenovo") == 50

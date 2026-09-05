@@ -103,12 +103,6 @@ def _parse_tokens_row(tokens: list[str]) -> SearchRow | None:
     # Right edge is almost always Version; package Id sits immediately left of it.
     version_idx = len(body) - 1
     version = body[version_idx]
-    if not (
-        VERSION_TOKEN_RE.match(version)
-        or version.casefold() in {"unknown", "未知", "不明"}
-    ):
-        # Still accept non-semver market versions, but require a package id to the left.
-        pass
 
     package_idx = None
     for idx in range(version_idx - 1, 0, -1):
@@ -118,6 +112,17 @@ def _parse_tokens_row(tokens: list[str]) -> SearchRow | None:
     if package_idx is None:
         package_idx = version_idx - 1
         if not PACKAGE_ID_RE.match(body[package_idx]) and "." not in body[package_idx]:
+            return None
+
+    # Version validation: the right-edge token must look like a version (or an
+    # explicit unknown marker). Non-standard market spellings are accepted only
+    # when a genuine package id sits to the left, which confirms the right edge
+    # really is the Version column rather than a name fragment.
+    if not (
+        VERSION_TOKEN_RE.match(version)
+        or version.casefold() in {"unknown", "未知", "不明"}
+    ):
+        if not PACKAGE_ID_RE.match(body[package_idx]):
             return None
 
     package_id = body[package_idx]

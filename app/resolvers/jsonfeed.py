@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from app.algorithms.evidence import CandidateObservation
+from app.algorithms.identity import domain_of
 from app.resolvers.base import ResolverContext
 from app.services.url_safety import safe_get
 
@@ -53,6 +54,17 @@ class JsonEndpointResolver:
             except (KeyError, IndexError, TypeError, ValueError):
                 pass
         context.diagnostics.append({"resolver": self.name, "url": url, "version_path": version_path})
+        # Trust is config-driven, but not unconditional: full marks only when
+        # the endpoint host matches the item's official domain (or no official
+        # domain is configured). A mismatched host keeps a high-but-not-perfect
+        # score so a misconfigured endpoint cannot masquerade as an official
+        # channel with the same weight as a same-domain one.
+        official = domain_of(context.item.official_url)
+        if official:
+            endpoint_host = domain_of(url)
+            identity_score = 0.98 if endpoint_host == official or endpoint_host.endswith("." + official) else 0.80
+        else:
+            identity_score = 0.98
         return [
             CandidateObservation(
                 source_type="official_json",
@@ -62,7 +74,7 @@ class JsonEndpointResolver:
                 observed_name=context.item.name,
                 observed_publisher=context.item.publisher,
                 published_at=published_at,
-                identity_score=0.98,
+                identity_score=identity_score,
                 channel=str(config.get("channel") or "stable"),
                 metadata={"endpoint": url, "version_path": version_path},
                 content_sha256=hashlib.sha256(response.content).hexdigest(),
