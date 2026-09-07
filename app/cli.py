@@ -90,14 +90,25 @@ async def _main() -> None:
             raise SystemExit(
                 "拒绝执行：seed-demo 会写入假数据（example.com）。\n"
                 "若仅用于 UI 联调，请加参数：python -m app.cli seed-demo --i-know-this-is-fake\n"
-                "真实数据请用：python -m app.cli crawl tencent|qihoo360 或后台「采集」按钮。"
+                "真实数据请用：python -m app.cli crawl tencent|qihoo360|lenovo|microsoft 或后台「采集」按钮。"
             )
         await bootstrap_default_workspace()
         print(json.dumps(await seed_demo_data(), ensure_ascii=False, indent=2))
         print("警告：以上为演示假数据，detail_url 指向 example.com，可被真实采集覆盖。", flush=True)
         return
     if args.command == "scheduler":
-        await scheduler_loop()
+        # Same single-instance contract as `python -m app.scheduler`: without
+        # the lock a CLI-launched scheduler survives stack restarts (the
+        # kill list only matches app.scheduler) and then runs concurrently
+        # with the service scheduler — duplicate crawls racing for leases.
+        from app.scheduler import acquire_instance_lock, release_instance_lock
+
+        if not acquire_instance_lock():
+            raise SystemExit("另一个采集调度器实例正在运行（scheduler.lock 被占用）。")
+        try:
+            await scheduler_loop()
+        finally:
+            release_instance_lock()
         return
     if args.command == "notify-once":
         print(json.dumps(await process_pending_once(), ensure_ascii=False))
@@ -237,7 +248,7 @@ async def _main() -> None:
             ]
             matches, unmatched = match_names(names, listings)
 
-            by_source: dict[str, int] = {"tencent": 0, "qihoo360": 0, "lenovo": 0}
+            by_source: dict[str, int] = {"tencent": 0, "qihoo360": 0, "lenovo": 0, "microsoft": 0}
             matched_entries: dict[str, list[dict]] = {}
             for m in matches:
                 for h in m.hits:
@@ -254,7 +265,7 @@ async def _main() -> None:
                 f"总行数: {len(names)}",
                 f"去重后唯一名字: {len(matches) + len(unmatched)}",
                 f"匹配成功: {len(matches)} 个名字",
-                f"  腾讯命中: {by_source.get('tencent', 0)} 条 / 360命中: {by_source.get('qihoo360', 0)} 条 / 联想: {by_source.get('lenovo', 0)} 条",
+                f"  腾讯命中: {by_source.get('tencent', 0)} 条 / 360命中: {by_source.get('qihoo360', 0)} 条 / 联想: {by_source.get('lenovo', 0)} 条 / 微软应用商店: {by_source.get('microsoft', 0)} 条",
                 f"未匹配: {len(unmatched)} 个名字",
                 "",
                 "【匹配明细】",

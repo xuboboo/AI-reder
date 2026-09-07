@@ -32,7 +32,7 @@ from app.models import (
 )
 
 logger = logging.getLogger(__name__)
-SOURCE_NAMES = {"tencent": "腾讯软件中心", "qihoo360": "360 软件开放平台", "lenovo": "联想应用商店"}
+SOURCE_NAMES = {"tencent": "腾讯软件中心", "qihoo360": "360 软件开放平台", "lenovo": "联想应用商店", "microsoft": "微软应用商店"}
 
 
 @dataclass(slots=True)
@@ -98,6 +98,9 @@ def default_source_policy(settings: Settings, source: str) -> dict[str, Any]:
     elif source == "lenovo":
         delay = max(float(settings.lenovo_request_delay_seconds), 0.1)
         concurrency = max(int(settings.lenovo_detail_concurrency), 1)
+    elif source == "microsoft":
+        delay = max(float(settings.microsoft_request_delay_seconds), 0.1)
+        concurrency = max(int(settings.microsoft_detail_concurrency), 1)
     else:
         delay = 60.0
         concurrency = 1
@@ -648,6 +651,25 @@ async def _probe_once(source: str, traffic_policy: dict[str, Any], settings: Set
             response = await collector.fetch(probe_url)
             items, _ = collector.parse_list_page(response.text, str(response.url))
             status = response.status_code
+        elif source == "microsoft":
+            # displaycatalog is a batched JSON API; the probe resolves two
+            # stable sample ids (configurable). A well-formed response is the
+            # health signal: sample ids can legitimately vanish from the
+            # catalog (delisted, geo-unavailable), and treating 0 records as
+            # a parser failure would cool the source down for up to 24h
+            # while everything is actually fine. Malformed payloads still
+            # raise via parse_products_payload.
+            probe_ids = [
+                sid.strip().lower()
+                for sid in (settings.microsoft_probe_ids or "").split(",")
+                if sid.strip()
+            ]
+            if not probe_ids:
+                raise CollectorError("microsoft probe has no sample ids configured")
+            response = await collector.fetch(collector.products_url(probe_ids))
+            merged = collector.parse_products_payload(response.text, str(response.url))
+            items = list(merged.values())
+            status = response.status_code
         else:
             raise CollectorError(f"unsupported probe source: {source}")
     # Pure network round-trip time: excludes throttle waits, retry backoff
@@ -655,7 +677,10 @@ async def _probe_once(source: str, traffic_policy: dict[str, Any], settings: Set
     # probe overlapped a full crawl on the same throttle lock, and that bogus
     # number became the panel's "P95 latency".
     latency_ms = collector.network_time_seconds * 1000
-    if not items:
+    if not items and source != "microsoft":
+        # displaycatalog probe: a well-formed response with zero records is a
+        # healthy API (both sample ids can legitimately vanish from the
+        # catalog); malformed payloads already raised in the branch above.
         raise CollectorError("business probe parsed no software records")
     return status, len(items), latency_ms
 

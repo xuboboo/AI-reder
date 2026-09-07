@@ -765,7 +765,7 @@ async def list_source_states(
     return list((await session.scalars(select(SourceState).order_by(SourceState.source))).all())
 
 
-SOURCE_SHORT_NAMES = {"tencent": "腾讯", "qihoo360": "360", "lenovo": "联想"}
+SOURCE_SHORT_NAMES = {"tencent": "腾讯", "qihoo360": "360", "lenovo": "联想", "microsoft": "微软"}
 
 
 @router.get("/sources")
@@ -1686,6 +1686,7 @@ async def system_config(
             "tencent": {"enabled": settings.tencent_enabled, "interval_minutes": settings.tencent_interval_minutes},
             "qihoo360": {"enabled": settings.qihoo360_enabled, "interval_minutes": settings.qihoo360_interval_minutes},
             "lenovo": {"enabled": settings.lenovo_enabled, "interval_minutes": settings.lenovo_interval_minutes},
+            "microsoft": {"enabled": settings.microsoft_enabled, "interval_minutes": settings.microsoft_interval_minutes},
         },
         "environment_channels": settings.enabled_notification_channels(),
         "notifications_enabled": settings.notifications_enabled,

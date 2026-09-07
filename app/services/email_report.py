@@ -33,7 +33,12 @@ from app.security import decrypt_secret
 logger = logging.getLogger(__name__)
 
 SHANGHAI_TZ = timezone(timedelta(hours=8))
-SOURCE_NAMES = {"tencent": "腾讯软件中心", "qihoo360": "360 软件开放平台", "lenovo": "联想应用商店"}
+SOURCE_NAMES = {
+    "tencent": "腾讯软件中心",
+    "qihoo360": "360 软件开放平台",
+    "lenovo": "联想应用商店",
+    "microsoft": "微软应用商店",
+}
 
 HEADER_FILL = PatternFill("solid", fgColor="1F4E79")
 MAJOR_FILL = PatternFill("solid", fgColor="FFF2CC")

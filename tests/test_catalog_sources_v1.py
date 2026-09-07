@@ -57,7 +57,7 @@ def test_js_name_maps_cover_the_registry() -> None:
 
 
 def test_css_logo_color_covers_store_sources() -> None:
-    for key in ["tencent", "qihoo360", "lenovo"]:
+    for key in ["tencent", "qihoo360", "lenovo", "microsoft"]:
         assert f".source-logo.{key}" in STYLES
 
 

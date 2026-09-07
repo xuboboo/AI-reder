@@ -43,6 +43,8 @@ PC Software Radar 是一套面向 Windows/PC 软件的**新软件发现、版本
 
 - 腾讯软件中心。
 - 360 软件开放平台最新收录。
+- 联想应用商店。
+- 微软应用商店：发现清单由运营维护的 Excel 工作簿（默认 `data/microsoft_store_list.xlsx`，模板列：软件名/唯一ID/版本号/图标URL/详情URL/类目/发布者）驱动，每轮采集重新读取；版本与元数据通过微软公开 displaycatalog API 按批（默认 50 个 ID/请求）刷新。
 - WinGet 版本查询，通过 Windows 专用节点执行。
 - 第一次成功采集只建立来源基线，不发送历史通知。
 - 后续检测新的商店 ID、版本变化和元数据变化。
@@ -74,8 +76,8 @@ PC Software Radar 是一套面向 Windows/PC 软件的**新软件发现、版本
 
 ### 检测时效与发现流水线
 
-- 四通道：热榜快检（每 1h，双源 Top300）、关注名单 watch（每 2h，运营名单）、列表巡检（每 4h，全库粗版本）、详情轮检（每 4h 滚动精修 build）。
-- 版本更新：热门 ≤1h / 关注名单 ≤2h / 普通 ≤4h（触发即精修）；新软件：全量巡检 ≤4h 必被发现。
+- 四通道：热榜快检（每 1h，腾讯/360/联想 Top300）、关注名单 watch（默认每 6h，运营名单，腾讯/360/微软）、列表巡检（腾讯/360 每 1h，联想/微软每 2h，全库粗版本）、详情轮检（随巡检滚动精修 build）。
+- 版本更新：热门 ≤1h / 关注名单 ≤2h（配置 120 分钟时）/ 普通随巡检周期（触发即精修）；新软件：巡检当轮必被发现。
 - 七道守卫拦截（精度揭示、日期翻转、震荡、跨源重复等），事件流零洪水零误报。
 
 详细说明见 [docs/DETECTION_TIMELINE.md](docs/DETECTION_TIMELINE.md)。
@@ -328,6 +330,8 @@ NATS_URL=nats://radar_system:密码@私网NATS地址:4222
 NATS_WORKER_URL=nats://radar_worker:worker密码@私网NATS地址:4222
 TENCENT_ENABLED=false
 QIHOO360_ENABLED=false
+LENOVO_ENABLED=false
+MICROSOFT_ENABLED=false
 ```
 
 启动：

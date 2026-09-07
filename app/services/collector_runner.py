@@ -235,6 +235,26 @@ def _item_payload(item: CollectedItem) -> dict[str, Any]:
     }
 
 
+def _fingerprint_view(payload: dict[str, Any], listing: StoreListing | None) -> dict[str, Any]:
+    """Effective catalog-content view of a collected item for fingerprinting.
+
+    Payload Nones mean "not observed this run" (collectors that refresh only
+    part of their catalog blank the rest), and raw_metadata is collector
+    bookkeeping. Fingerprinting the raw payload makes one row's fingerprint
+    flap between an enriched run and a blanked run — every blanked pass then
+    misses the fingerprint fast path and rewrites the row (mass UPDATE churn
+    with no event value), while the stored fingerprint stops describing the
+    stored column values. Merge stored values over the Nones and drop
+    raw_metadata so the fingerprint describes catalog content only.
+    """
+    view = {key: value for key, value in payload.items() if key != "raw_metadata"}
+    if listing is not None:
+        for field in (*TRACKED_FIELDS, "icon_url"):
+            if view.get(field) is None:
+                view[field] = getattr(listing, field)
+    return view
+
+
 async def _get_or_create_source_state(session: AsyncSession, source: str) -> SourceState:
     return await ensure_source_state(session, source, settings)
 
@@ -416,7 +436,11 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
     """
     settings = settings or get_settings()
     stats: dict[str, int] = {"checked": 0, "changed": 0, "failed": 0, "skipped": 0}
-    if source not in COLLECTOR_TYPES or source != "tencent" and source != "qihoo360":
+    # Supported lanes: tencent/qihoo360 detail pages and microsoft batched
+    # detail pages all flow through collector.fetch_detail_for_recheck with a
+    # parse_detail_page implementation (microsoft's hits apps.microsoft.com —
+    # operator-curated watch lists are small, so the page volume stays polite).
+    if source not in COLLECTOR_TYPES or source not in {"tencent", "qihoo360", "microsoft"}:
         stats["skipped"] = -3
         return stats
     if not getattr(settings, f"{source}_enabled", True):
@@ -449,10 +473,13 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
                 "max_concurrency": state.current_concurrency or state.base_concurrency or 2,
                 "health_status": state.health_status.value,
             }
+            # The collector was constructed before the gates; apply the dynamic
+            # traffic policy now so the lane honours cooldown-scaled RPM caps.
+            collector.traffic_policy = traffic_policy
 
             if source == "tencent":
                 hot_ids = _load_auto_hot_sids()
-            else:
+            elif source == "qihoo360":
                 # Coverage gap fix: the hot 300 rot*ates hourly and some entries
                 # stay in the pool but are never actually checked that hour, so
                 # naive watch-dedup left them unchecked by both lanes. Only
@@ -474,6 +501,9 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
                     hot_ids = set(hot_rows)
                 else:
                     hot_ids = set()
+            else:
+                # microsoft: no auto hot lane — every watched id is checked.
+                hot_ids = set()
             excluded_ids = {
                 row.store_item_id
                 for row in (
@@ -537,6 +567,15 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
                         continue
                     item.version_claimed = parsed.version_claimed
                     item.raw_metadata["detail_verified"] = True
+                    # A stale error from a failed full-crawl batch no longer
+                    # applies once this detail fetch succeeded.
+                    item.raw_metadata.pop("detail_error", None)
+                    if source == "microsoft":
+                        # apps.microsoft.com bot protection: keep the watch
+                        # lane under the same per-page pacing the full-crawl
+                        # fallback uses (unpaced bursts trip 403s at ~900
+                        # sequential pages).
+                        await asyncio.sleep(max(0.0, settings.microsoft_detail_page_delay_seconds))
                 except CollectorError:
                     stats["skipped"] += 1
                     continue
@@ -687,6 +726,7 @@ async def run_collector(source: str) -> CrawlRun:
                     "tencent": settings.tencent_detail_poll_budget,
                     "qihoo360": settings.qihoo360_detail_poll_budget,
                     "lenovo": settings.lenovo_detail_poll_budget,
+                    "microsoft": settings.microsoft_detail_poll_budget,
                 }.get(source, 200)
             )
             poll_rows = await session.execute(poll_stmt)
@@ -700,6 +740,11 @@ async def run_collector(source: str) -> CrawlRun:
                 select(SourceExclusion.store_item_id).where(SourceExclusion.source == source)
             )
             excluded_ids = {row[0] for row in exclusion_rows}
+            # Excluded ids count as KNOWN to the collector: "new ids are never
+            # budget-capped" would otherwise re-detail-fetch thousands of
+            # excluded placeholder rows every round (qihoo360 walks ~9.7k of
+            # them — ~5h of enrichment per crawl) just to drop them at upsert.
+            known_ids |= excluded_ids
         # Streaming ingestion: pump items through a bounded queue so upserts
         # (and feed events) land continuously during the crawl instead of in
         # one end-of-round burst.
@@ -1454,13 +1499,13 @@ async def _upsert_item(
         payload["normalized_name"] = normalize_name(sanitized_name)
     if payload["version_claimed"]:
         payload["version_claimed"] = payload["version_claimed"].strip()
-    fingerprint = stable_fingerprint(payload)
     listing = await session.scalar(
         select(StoreListing).where(
             StoreListing.source == item.source,
             StoreListing.store_item_id == item.store_item_id,
         )
     )
+    fingerprint = stable_fingerprint(_fingerprint_view(payload, listing))
 
     snapshot: EvidenceSnapshot | None = None
     if item.evidence_body is not None:
@@ -1495,7 +1540,10 @@ async def _upsert_item(
     if listing is None:
         software = await resolve_or_create_software(
             session,
-            name=payload["name"],
+            # A blanked (not-observed) payload carries no name. The workbook
+            # walk never blanks unknown ids, so this edge should not occur —
+            # guard it anyway: canonical_name is NOT NULL.
+            name=payload["name"] or item.store_item_id,
             publisher=payload["publisher_claimed"],
         )
         baseline = await session.scalar(
@@ -1579,6 +1627,52 @@ async def _upsert_item(
         snapshot.listing_id = listing.id
 
     listing.last_seen_at = now
+    # Capture the PREVIOUS run's delisting stamp before the merge below
+    # overwrites it with the fresh one.
+    previous_msstore_404 = (listing.raw_metadata or {}).get("msstore_404")
+    # Control stamps (detail_error / msstore_404 / detail_verified) are
+    # fingerprint-excluded; persist them BEFORE the fast path so a blanked
+    # pass that changes nothing still records the stamp the delisting
+    # confirmation needs (and no longer drops a fresh detail_error on an
+    # otherwise-unchanged row). The later full merge is idempotent.
+    incoming_meta = item.raw_metadata or {}
+    if incoming_meta:
+        listing.raw_metadata = {**(listing.raw_metadata or {}), **incoming_meta}
+    # Verified delisting (microsoft flow): the canonical detail page answered
+    # 404 in TWO consecutive runs (previous_msstore_404 from the stored
+    # raw_metadata, fresh stamp on the item). One 404 is never enough — CDNs
+    # hiccup. Deactivate + record 疑似下架; a later detail-verified
+    # enrichment resurrects via the dormant guard below.
+    if (
+        item.raw_metadata.get("msstore_404")
+        and previous_msstore_404
+        and listing.is_active
+    ):
+        listing.is_active = False
+        listing.pending_version_bump = None
+        delist_event = DiscoveryEvent(
+            listing_id=listing.id,
+            event_type=EventType.STORE_DISAPPEARED,
+            old_version=listing.version_claimed,
+            new_version=listing.version_claimed,
+            changed_fields=["is_active"],
+        )
+        session.add(delist_event)
+        await session.flush()
+        notification_count = await enqueue_event_notifications(session, delist_event, listing, settings)
+        logger.info(
+            "verified 404 delisting %s:%s (%s)", listing.source, listing.store_item_id, listing.name
+        )
+        return UpsertOutcome("changed", notification_count)
+    # Verified dead link (qihoo360 flow): the soft-404 shell is content-level
+    # proof the baoku page is gone. Null detail_url immediately (same as the
+    # maintenance link-verify), so the poll query excludes the row and future
+    # crawls stop re-burning their budget on it — dead ids never verify, so
+    # they would otherwise top the nulls-first rotation every round. The row
+    # itself stays; recover_dead_detail_links restores the link if the page
+    # genuinely returns.
+    if item.raw_metadata.get("qihoo360_dead_link") and listing.detail_url:
+        listing.detail_url = None
     # Soft-404 guard for ghost rows: a listing previously deactivated via a
     # verified 404 must not resurrect on list-page evidence alone. It stays
     # dormant until a real detail fetch (detail_verified) confirms the page is
@@ -1630,12 +1724,17 @@ async def _upsert_item(
         # value; a stale detail page must never downgrade the catalog.
         if confirmed and confirmed != payload_version and _upgrade_ok(confirmed, old_version):
             payload["version_claimed"] = confirmed
-            fingerprint = stable_fingerprint(payload)
+            fingerprint = stable_fingerprint(_fingerprint_view(payload, listing))
             logger.info(
                 "confirmed detail version %s:%s %s -> %s",
                 listing.source, listing.store_item_id, payload_version, confirmed,
             )
 
+    # First verification marker: the collector just proved this row against
+    # the source's detail layer for the first time (detail_verified_at was
+    # NULL). Diffs against workbook/list-page seed data are adoption, not
+    # change — the same philosophy as _first_build_reveal for versions.
+    first_verification = bool(item.raw_metadata.get("detail_verified")) and listing.detail_verified_at is None
     changed_fields: list[str] = []
     for field in TRACKED_FIELDS:
         new_value = payload[field]
@@ -1718,7 +1817,8 @@ async def _upsert_item(
     # (new-item enrichment or known-id poll) resets the rotation clock.
     if item.raw_metadata.get("detail_verified"):
         listing.detail_verified_at = now
-    listing.normalized_name = payload["normalized_name"]
+    # A blanked (not-observed) payload carries no name — keep the stored one.
+    listing.normalized_name = payload["normalized_name"] or listing.normalized_name
     # Collector payloads replace raw_metadata wholesale; carry the runner-owned
     # first-seen control keys forward so the announce idempotency flag, hold
     # state and creation-time baseline anchor survive every changed pass.
@@ -1818,7 +1918,10 @@ async def _upsert_item(
         }
         if old_version is not None:
             listing.version_claimed = old_version
-            fingerprint = stable_fingerprint({**payload, "version_claimed": old_version})
+            # Same merged view as the normal upsert path, so a mid-window
+            # rollback still matches this fingerprint on the fast path and
+            # cancels the candidate silently.
+            fingerprint = stable_fingerprint(_fingerprint_view({**payload, "version_claimed": old_version}, listing))
             listing.content_fingerprint = fingerprint
             # The held bump must see its next confirmation round as soon as the
             # detail recheck lane gets a chance (same trick the announced-event
@@ -1864,6 +1967,13 @@ async def _upsert_item(
     # fill, not a metadata change. Announcing it floods the "信息变化" feed — a
     # whole catalog backfill would otherwise emit one row per product.
     if old_version is None and changed_fields == ["version_claimed"]:
+        await session.flush()
+        return UpsertOutcome("changed")
+    # First verification of a seeded row: publisher/description/icon-grade
+    # diffs against the seed data are adoption (the microsoft source healed
+    # ~2.4k rows this way on its first enrichment pass). Update silently —
+    # later, genuinely-new diffs still announce as usual.
+    if first_verification and not version_changed:
         await session.flush()
         return UpsertOutcome("changed")
     event = DiscoveryEvent(

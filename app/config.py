@@ -144,6 +144,36 @@ class Settings(BaseSettings):
     lenovo_detail_poll_budget: int = 1200
     lenovo_request_delay_seconds: float = 1.0
 
+    # Microsoft Store (apps.microsoft.com). The discovery universe is the
+    # operator-curated Excel workbook (microsoft_list_file; template columns
+    # 软件名/唯一ID/版本号/图标URL/详情URL/类目/发布者) — rows added there become
+    # genuinely new software on the next crawl. Version/metadata refresh runs
+    # through Microsoft's anonymous displaycatalog API in batches of
+    # microsoft_batch_size product ids (one batch ≈ 46KB per id), so
+    # microsoft_detail_budget ids per crawl cost only budget/batch requests.
+    # The collector re-reads the workbook every crawl; replace the file to
+    # add/remove apps.
+    microsoft_enabled: bool = True
+    microsoft_interval_minutes: int = 120
+    microsoft_list_file: Path = Path("./data/microsoft_store_list.xlsx")
+    microsoft_displaycatalog_base: str = "https://displaycatalog.mp.microsoft.com"
+    microsoft_market: str = "CN"
+    microsoft_languages: str = "zh-cn,en-us"
+    microsoft_batch_size: int = 50
+    microsoft_detail_concurrency: int = 2
+    microsoft_detail_budget: int = 3000
+    microsoft_detail_poll_budget: int = 3000
+    microsoft_request_delay_seconds: float = 1.0
+    # Extra per-request pacing for the detail-page fallback (apps.microsoft.com
+    # bot protection starts answering 403 after ~900 rapid sequential page
+    # fetches; the shared throttle alone is too fast for that host).
+    microsoft_detail_page_delay_seconds: float = 2.0
+    # Max detail-page fallback fetches per run; deferred ids stay unverified
+    # and are retried first on the next run's poll rotation.
+    microsoft_detail_fallback_budget: int = 1500
+    # Stable sample ids for the source-health probe (Windows Notepad + Raft WSL).
+    microsoft_probe_ids: str = "9msmlrh6lzf3,9msmjqd017x7"
+
     # Watch list: operator-curated software getting fast build-level checks.
     # 0 disables the channel entirely; the recheck runs every
     # watch_recheck_minutes per source, staggered by the scheduler.
@@ -366,6 +396,8 @@ class Settings(BaseSettings):
             return max(50, self.qihoo360_detail_budget)
         if source == "lenovo":
             return max(50, self.lenovo_detail_budget)
+        if source == "microsoft":
+            return max(50, self.microsoft_detail_budget)
         return 0
 
     def detail_poll_budget_warnings(self) -> list[str]:
@@ -383,6 +415,7 @@ class Settings(BaseSettings):
             ("tencent", self.tencent_detail_poll_budget, "TENCENT_SITEMAP_DETAIL_BUDGET"),
             ("qihoo360", self.qihoo360_detail_poll_budget, "QIHOO360_DETAIL_BUDGET"),
             ("lenovo", self.lenovo_detail_poll_budget, "LENOVO_DETAIL_BUDGET"),
+            ("microsoft", self.microsoft_detail_poll_budget, "MICROSOFT_DETAIL_BUDGET"),
         ):
             cap = self.detail_poll_effective_cap(source)
             if poll_budget > cap:

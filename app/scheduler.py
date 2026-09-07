@@ -166,11 +166,13 @@ async def scheduler_loop() -> None:
         "tencent": max(settings.tencent_interval_minutes, 1) * 60,
         "qihoo360": max(settings.qihoo360_interval_minutes, 1) * 60,
         "lenovo": max(settings.lenovo_interval_minutes, 1) * 60,
+        "microsoft": max(settings.microsoft_interval_minutes, 1) * 60,
     }
     enabled = {
         "tencent": settings.tencent_enabled,
         "qihoo360": settings.qihoo360_enabled,
         "lenovo": settings.lenovo_enabled,
+        "microsoft": settings.microsoft_enabled,
     }
     next_run = {source: 0.0 for source in intervals}
     hot_recheck_seconds = max(settings.tencent_hot_recheck_minutes, 10) * 60
@@ -179,8 +181,13 @@ async def scheduler_loop() -> None:
     # run at once, backgrounded (a 3000-item run would block the loop for
     # ~40+ min otherwise). 0 disables the lane entirely.
     watch_recheck_seconds = max(settings.watch_recheck_minutes, 1) * 60
-    next_watch = {"tencent": 0.0, "qihoo360": loop.time() + 1800 if watch_recheck_seconds > 0 else 0.0}
-    watch_running = {"tencent": False, "qihoo360": False}
+    next_watch = {
+        "tencent": 0.0,
+        "qihoo360": loop.time() + 1800 if watch_recheck_seconds > 0 else 0.0,
+        # Stagger microsoft behind qihoo360 so the two never overlap.
+        "microsoft": loop.time() + 3600 if watch_recheck_seconds > 0 else 0.0,
+    }
+    watch_running = {"tencent": False, "qihoo360": False, "microsoft": False}
     # asyncio keeps only a weak reference to a running task: without a strong
     # one here the watch pass can be garbage-collected mid-run.
     watch_tasks: set[asyncio.Task] = set()
@@ -205,7 +212,12 @@ async def scheduler_loop() -> None:
             # Fast-lane: re-check hot lists between full rounds so popular
             # software build-level updates surface within ~1h, not ~4h. Both
             # sources share one cadence but keep independent candidate sets.
-            if (enabled["tencent"] or enabled["qihoo360"] or enabled["lenovo"]) and now >= next_hot_recheck:
+            if (
+                enabled["tencent"]
+                or enabled["qihoo360"]
+                or enabled["lenovo"]
+                or enabled["microsoft"]
+            ) and now >= next_hot_recheck:
                 for hot_source in ("tencent", "qihoo360", "lenovo"):
                     if not enabled.get(hot_source):
                         continue
@@ -218,7 +230,7 @@ async def scheduler_loop() -> None:
             # Watch lane: fire per source as an independent task so a long
             # watch run never delays hot rechecks or full crawls.
             if watch_recheck_seconds > 0:
-                for w_source in ("tencent", "qihoo360"):
+                for w_source in ("tencent", "qihoo360", "microsoft"):
                     if not enabled.get(w_source):
                         continue
                     if now >= next_watch[w_source] and not watch_running[w_source]:

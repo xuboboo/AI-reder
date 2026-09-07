@@ -39,8 +39,8 @@ if ($killedPids.Count -gt 0) {
 $python = (Resolve-Path ".venv\Scripts\python.exe").Path
 $proc = Start-Process -FilePath $python -ArgumentList "-m", "app.scheduler" `
     -WorkingDirectory (Get-Location).Path `
-    -RedirectStandardOutput "logs\scheduler.out.log" `
-    -RedirectStandardError "logs\scheduler.err.log" `
+    -RedirectStandardOutput "logs\collector_scheduler.out.log" `
+    -RedirectStandardError "logs\collector_scheduler.err.log" `
     -PassThru -WindowStyle Hidden
 Write-Output "[step4] new scheduler pid=$($proc.Id)"
 

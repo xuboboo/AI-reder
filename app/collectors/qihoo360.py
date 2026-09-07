@@ -275,6 +275,12 @@ class Qihoo360Collector(BaseCollector):
                     # A dead or throttled detail page must not drop the item:
                     # fall back to list data and let maintenance cleanup handle it.
                     item.raw_metadata["detail_error"] = str(exc)
+                    if "soft-404" in str(exc):
+                        # Content-verified dead link (404 title / tiny shell).
+                        # Stamp it so the runner nulls detail_url now — dead
+                        # ids never verify, so they would otherwise top the
+                        # poll rotation and re-burn the budget every crawl.
+                        item.raw_metadata["qihoo360_dead_link"] = datetime.now(timezone.utc).isoformat()
             return item
 
         tasks = [asyncio.create_task(enrich(item)) for item in collected.values()]
