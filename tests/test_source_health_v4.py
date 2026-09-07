@@ -9,6 +9,7 @@ from app.collectors.base import BaseCollector, SourceHTTPError
 from app.config import Settings
 from app.models import SourceHealthStatus, SourceProbeType, SourceState
 from app.services.source_health import (
+    format_source_error,
     parse_retry_after,
     prepare_source_run,
     record_source_failure,
@@ -134,3 +135,32 @@ async def test_half_open_success_moves_to_gradual_recovery():
     )
     assert state.health_status == SourceHealthStatus.DEGRADED
     assert 0 < state.current_rpm_limit < state.base_rpm_limit
+
+
+def test_format_source_error_keeps_empty_message_identifiable():
+    assert format_source_error(TimeoutError()) == "TimeoutError"
+    assert format_source_error(httpx.ConnectError("")) == "ConnectError"
+    assert format_source_error(httpx.ReadTimeout("timed out")) == "ReadTimeout: timed out"
+
+
+@pytest.mark.asyncio
+async def test_record_source_failure_surfaces_exception_class():
+    settings = Settings(notifications_enabled=False, source_health_jitter_ratio=0)
+    state = SourceState(
+        source="tencent",
+        health_status=SourceHealthStatus.HEALTHY,
+        base_rpm_limit=30,
+        current_rpm_limit=30,
+        base_concurrency=2,
+        current_concurrency=2,
+        policy_json={"failure_threshold": 3, "success_threshold": 2},
+    )
+    session = FakeSession(state)
+
+    await record_source_failure(session, state, TimeoutError(), probe_type=SourceProbeType.BUSINESS, settings=settings)
+    assert state.last_error == "TimeoutError"
+    assert "TimeoutError" in state.last_transition_reason
+    assert session.added[-1].error == "TimeoutError"
+
+    await record_source_failure(session, state, httpx.ConnectError(""), probe_type=SourceProbeType.BUSINESS, settings=settings)
+    assert state.last_error == "ConnectError"

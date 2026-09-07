@@ -324,6 +324,12 @@ def _cooldown_seconds(
     return min(settings.source_health_max_cooldown_seconds, seconds + jitter)
 
 
+def format_source_error(exc: BaseException) -> str:
+    """`ClassName: message`; keeps empty-message errors (asyncio.TimeoutError, anyio.EndOfStream) identifiable in logs/alerts."""
+    message = str(exc).strip()
+    return f"{type(exc).__name__}: {message}" if message else type(exc).__name__
+
+
 def classify_source_error(exc: Exception) -> tuple[str, int | None, int | None, str | None]:
     if isinstance(exc, SourceHTTPError):
         return exc.kind, exc.status_code, exc.retry_after_seconds, exc.retry_after_raw
@@ -459,11 +465,12 @@ async def record_source_failure(
     settings = settings or get_settings()
     now = utcnow()
     kind, status_code, retry_after_seconds, retry_after_raw = classify_source_error(exc)
+    error_text = format_source_error(exc)
     state.last_probe_at = now
     state.last_failure_at = now
     state.last_http_status = status_code
     state.last_latency_ms = latency_ms
-    state.last_error = str(exc)[:2000]
+    state.last_error = error_text[:2000]
     state.http_available = False if kind in {"timeout", "server_error", "blocked", "rate_limit"} else state.http_available
     state.parser_available = False if kind == "parser" else state.parser_available
     state.consecutive_failures = int(state.consecutive_failures or 0) + 1
@@ -479,7 +486,7 @@ async def record_source_failure(
         seconds = _cooldown_seconds(settings, kind=kind, occurrence=max(1, state.consecutive_failures), retry_after_seconds=retry_after_seconds)
         state.cooldown_started_at = now
         state.cooldown_until = now + timedelta(seconds=seconds)
-        state.cooldown_reason = f"{kind}: {str(exc)[:300]}"
+        state.cooldown_reason = f"{kind}: {error_text[:300]}"
         state.next_probe_at = now + timedelta(seconds=settings.source_health_blocked_probe_seconds)
         await transition_source(session, state, SourceHealthStatus.BLOCKED, state.cooldown_reason, settings=settings)
     elif kind == "rate_limit" or state.consecutive_failures >= failure_threshold:
@@ -487,7 +494,7 @@ async def record_source_failure(
         seconds = _cooldown_seconds(settings, kind=kind, occurrence=occurrence, retry_after_seconds=retry_after_seconds)
         state.cooldown_started_at = now
         state.cooldown_until = now + timedelta(seconds=seconds)
-        state.cooldown_reason = f"{kind}: {str(exc)[:300]}"
+        state.cooldown_reason = f"{kind}: {error_text[:300]}"
         state.next_probe_at = state.cooldown_until
         state.half_open_remaining = settings.source_health_half_open_requests
         state.recovery_stage = 0
@@ -495,7 +502,7 @@ async def record_source_failure(
     else:
         state.next_probe_at = now + timedelta(seconds=settings.source_health_degraded_probe_seconds)
         state.recovery_stage = 0
-        await transition_source(session, state, SourceHealthStatus.DEGRADED, f"连续失败 {state.consecutive_failures} 次：{str(exc)[:300]}", settings=settings)
+        await transition_source(session, state, SourceHealthStatus.DEGRADED, f"连续失败 {state.consecutive_failures} 次：{error_text[:300]}", settings=settings)
 
     state.health_score = health_score_for(state.health_status, http_available=state.http_available, parser_available=state.parser_available)
     await _append_sample(
@@ -506,7 +513,7 @@ async def record_source_failure(
         http_status=status_code,
         latency_ms=latency_ms,
         parsed_records=0,
-        error=str(exc),
+        error=error_text,
         metadata={"kind": kind, "retry_after_seconds": retry_after_seconds, **(metadata or {})},
     )
 
@@ -752,7 +759,7 @@ async def run_source_probe(source: str, *, manual: bool = False) -> ProbeResult:
             state.probe_lease_owner = None
             state.probe_lease_expires_at = None
             await session.commit()
-            return ProbeResult(source, False, state.health_status.value, state.last_http_status, latency_ms, 0, str(exc), state.next_probe_at)
+            return ProbeResult(source, False, state.health_status.value, state.last_http_status, latency_ms, 0, format_source_error(exc), state.next_probe_at)
 
 
 async def source_health_snapshot(session: AsyncSession, source: str, *, hours: int = 24) -> dict[str, Any]:
