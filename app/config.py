@@ -100,6 +100,14 @@ class Settings(BaseSettings):
     # two together and watch source_health for 429/403 cooldowns before
     # doubling again.
     tencent_detail_poll_budget: int = 2400
+    # Strict rotation for the known-id detail poll: order purely by oldest
+    # detail_verified_at. The legacy ordering let frequently-updating and
+    # short-version apps re-win slots every round — measured 8,835 distinct
+    # verifications out of ~19k daily slots, with 52% of the catalog waiting
+    # >72h for a build refresh. FIFO roughly doubles distinct coverage per day
+    # at the same request volume; hot-list names keep their priority slot and
+    # the hot/watch lanes remain the fast paths for apps that matter most.
+    tencent_poll_strict_fifo: bool = True
     # Lightweight fast-lane for the hot list: every N minutes re-fetch the
     # top hot software detail pages (bypassing the ~4h full-round cadence) so
     # build-level updates on popular software surface within ~1h.

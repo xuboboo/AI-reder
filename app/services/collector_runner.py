@@ -123,6 +123,31 @@ BACKOFF_KEYS = ("detail_backoff_until", "detail_backoff_count")
 BACKOFF_MARKER = "msstore_blocked_403"
 
 
+def _poll_rotation_ordering(source: str, update_counts):
+    """Known-id detail poll rotation ordering (after the hot-list match keys).
+
+    Legacy: frequently-updating apps first, then short-version-string apps,
+    then longest-unverified. Those priority classes let the same head apps
+    re-win slots every round — measured 8,835 distinct verifications out of
+    ~19k daily detail slots, starving 52% of the catalog >72h.
+
+    tencent_poll_strict_fifo: pure longest-unverified rotation. Same request
+    volume and pacing, roughly double the distinct coverage per day; the
+    hot recheck and watch lanes stay the fast paths for priority apps.
+    """
+    if source == "tencent" and settings.tencent_poll_strict_fifo:
+        return (
+            StoreListing.detail_verified_at.asc().nullsfirst(),
+            StoreListing.last_seen_at.desc(),
+        )
+    return (
+        func.coalesce(update_counts.c.cnt, 0).desc(),
+        (func.length(StoreListing.version_claimed) - func.length(func.replace(StoreListing.version_claimed, ".", "")) + 1 <= 2).desc(),
+        StoreListing.detail_verified_at.asc().nullsfirst(),
+        StoreListing.last_seen_at.desc(),
+    )
+
+
 def _backoff_rotation_filter():
     """WHERE fragment matching listings whose detail backoff is NOT active.
 
@@ -771,10 +796,7 @@ async def run_collector(source: str) -> CrawlRun:
             if hot_match is not None:
                 poll_stmt = poll_stmt.order_by(hot_match.desc())
             poll_stmt = poll_stmt.order_by(
-                func.coalesce(update_counts.c.cnt, 0).desc(),
-                (func.length(StoreListing.version_claimed) - func.length(func.replace(StoreListing.version_claimed, ".", "")) + 1 <= 2).desc(),
-                StoreListing.detail_verified_at.asc().nullsfirst(),
-                StoreListing.last_seen_at.desc(),
+                *_poll_rotation_ordering(source, update_counts)
             ).limit(
                 {
                     "tencent": settings.tencent_detail_poll_budget,
