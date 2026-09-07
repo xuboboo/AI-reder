@@ -171,6 +171,13 @@ class Settings(BaseSettings):
     # Max detail-page fallback fetches per run; deferred ids stay unverified
     # and are retried first on the next run's poll rotation.
     microsoft_detail_fallback_budget: int = 1500
+    # Per-id exponential backoff after the detail-page fallback answers 403
+    # (bot protection): the id leaves the poll rotation until the window
+    # lapses, then re-probes once — 6h doubling to the 7d cap means a doomed
+    # id hits the wall about once a week, which doubles as the block-lift
+    # canary with zero fleet-wide cost.
+    microsoft_detail_backoff_base_seconds: int = 6 * 3600
+    microsoft_detail_backoff_max_seconds: int = 7 * 86400
     # Stable sample ids for the source-health probe (Windows Notepad + Raft WSL).
     microsoft_probe_ids: str = "9msmlrh6lzf3,9msmjqd017x7"
 

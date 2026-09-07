@@ -585,6 +585,12 @@ class MicrosoftStoreCollector(BaseCollector):
                         # protection). Stamp it; the runner confirms the
                         # delisting when the stamp persists across runs.
                         item.raw_metadata["msstore_404"] = datetime.now(timezone.utc).isoformat()
+                    elif isinstance(exc, SourceHTTPError) and exc.status_code == 403:
+                        # Structured marker for the runner's upsert: escalate
+                        # this listing's per-id detail backoff so it leaves
+                        # the poll rotation instead of re-hitting the 403
+                        # wall every round.
+                        item.raw_metadata["msstore_blocked_403"] = True
                     fallback_failures.append(f"{sid} ({exc})")
 
         # Cap per-run detail fetches: with 2s pacing ~1500 pages is the safe

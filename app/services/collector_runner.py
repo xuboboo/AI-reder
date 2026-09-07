@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import random
 import re
 import socket
 import uuid
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from packaging.version import InvalidVersion, Version
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.collectors import COLLECTOR_TYPES
@@ -111,6 +112,56 @@ DEFERRED_FIRST_SEEN_AFTER_BASELINE = True
 # idempotency flag, hold state, creation-time baseline anchor) is silently
 # lost and re-derived on every rotation.
 FIRST_SEEN_CONTROL_KEYS = ("first_seen_announced", "first_seen_hold", "first_seen_baseline")
+
+# raw_metadata keys tracking the per-id detail-fallback backoff (microsoft):
+# apps.microsoft.com bot protection answers 403 for every fallback fetch once
+# tripped, so a failed id must leave the poll rotation until its window
+# lapses. The collector stamps msstore_blocked_403 on a 403; _upsert_item
+# escalates/clears the keys below; the rotation filters active ones via
+# _backoff_rotation_filter().
+BACKOFF_KEYS = ("detail_backoff_until", "detail_backoff_count")
+BACKOFF_MARKER = "msstore_blocked_403"
+
+
+def _backoff_rotation_filter():
+    """WHERE fragment matching listings whose detail backoff is NOT active.
+
+    ISO timestamps compare lexicographically == chronologically here (every
+    stamp is UTC +00:00 in the same format), so no timestamptz cast is needed
+    and the clause works on both PostgreSQL (->>) and SQLite (json_extract).
+    """
+    until = StoreListing.raw_metadata["detail_backoff_until"].as_string()
+    return or_(until.is_(None), until <= utcnow().isoformat())
+
+
+def _apply_detail_backoff(listing: StoreListing, item: CollectedItem) -> None:
+    """Escalate or clear the per-id detail-fallback backoff on a stored row.
+
+    Escalate when this run's fallback hit the 403 wall (doubles the window,
+    capped, with jitter so a lifted block is probed continuously instead of
+    in synchronized bursts). Clear when the detail was just verified — the
+    id may safely rejoin normal rotation. Any other payload leaves existing
+    state alone; the wholesale raw_metadata replacement carries it forward
+    via the preserved-keys merge.
+    """
+    meta = {
+        key: value
+        for key, value in (listing.raw_metadata or {}).items()
+        if key != BACKOFF_MARKER
+    }
+    if item.raw_metadata.get(BACKOFF_MARKER):
+        count = int(meta.get("detail_backoff_count") or 0) + 1
+        delay = min(
+            settings.microsoft_detail_backoff_base_seconds * (2 ** max(0, count - 1)),
+            settings.microsoft_detail_backoff_max_seconds,
+        )
+        delay *= 0.8 + 0.4 * random.random()
+        meta["detail_backoff_count"] = count
+        meta["detail_backoff_until"] = (utcnow() + timedelta(seconds=delay)).isoformat()
+        listing.raw_metadata = meta
+        return
+    if any(key in meta for key in BACKOFF_KEYS):
+        listing.raw_metadata = {key: value for key, value in meta.items() if key not in BACKOFF_KEYS}
 
 
 def utcnow() -> datetime:
@@ -707,6 +758,9 @@ async def run_collector(source: str) -> CrawlRun:
                     StoreListing.source == source,
                     StoreListing.detail_url.is_not(None),
                     StoreListing.detail_url != "",
+                    # Microsoft 403-backoff: doomed ids skip this rotation
+                    # entirely so they burn no budget and no 403 requests.
+                    _backoff_rotation_filter(),
                 )
                 .outerjoin(update_counts, update_counts.c.listing_id == StoreListing.id)
             )
@@ -1567,6 +1621,10 @@ async def _upsert_item(
         }
         if item.raw_metadata.get("detail_verified"):
             listing.detail_verified_at = now
+        if item.raw_metadata.get(BACKOFF_MARKER) or item.raw_metadata.get("detail_verified"):
+            # A brand-new id whose fallback already hit the 403 wall starts
+            # backed off immediately instead of re-entering the next rotation.
+            _apply_detail_backoff(listing, item)
         session.add(listing)
         await session.flush()
         if snapshot:
@@ -1685,6 +1743,11 @@ async def _upsert_item(
         verified = bool(item.raw_metadata.get("detail_verified"))
         if verified:
             listing.detail_verified_at = now
+        if item.raw_metadata.get(BACKOFF_MARKER) or verified:
+            # 403 this run on an otherwise-unchanged row escalates even on
+            # the fast path; a verified pass clears stale backoff state
+            # (no-op when the row never had any).
+            _apply_detail_backoff(listing, item)
         if verified or (listing.raw_metadata or {}).get("first_seen_hold"):
             announced, announced_notifications = await _deferred_first_seen(session, listing, snapshot)
             if announced:
@@ -1827,7 +1890,16 @@ async def _upsert_item(
         for key in FIRST_SEEN_CONTROL_KEYS
         if key in (listing.raw_metadata or {})
     }
+    # Active backoff survives the wholesale replacement unless this run just
+    # verified the detail (block lifted / id resolved); escalation for a 403
+    # run happens right after and reads the preserved count.
+    if not item.raw_metadata.get("detail_verified"):
+        for key in BACKOFF_KEYS:
+            if key in (listing.raw_metadata or {}):
+                preserved[key] = listing.raw_metadata[key]
     listing.raw_metadata = {**payload["raw_metadata"], **preserved}
+    if item.raw_metadata.get(BACKOFF_MARKER) or item.raw_metadata.get("detail_verified"):
+        _apply_detail_backoff(listing, item)
     listing.content_fingerprint = fingerprint
     if item.raw_metadata.get("detail_verified") or preserved.get("first_seen_hold"):
         announced, announced_notifications = await _deferred_first_seen(session, listing, snapshot)
