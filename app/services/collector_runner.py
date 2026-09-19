@@ -418,7 +418,16 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
                 stats["skipped"] = -5
                 return stats
             lease_expires = ensure_utc(state.lease_expires_at)
-            if state.lease_owner is not None and lease_expires is not None and lease_expires > now:
+            # Skip only when the lease is live AND its owner still exists: a
+            # dead owner's stale lease (crash / restart mid-crawl) must not
+            # blind the fast lane until the 150-minute expiry lapses - the
+            # same liveness rule run_collector applies before taking a lease.
+            if (
+                state.lease_owner is not None
+                and lease_expires is not None
+                and lease_expires > now
+                and _lease_owner_alive(state.lease_owner)
+            ):
                 stats["skipped"] = -6
                 return stats
             # The collector was constructed before the gates; apply the
@@ -563,8 +572,16 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
                 stats["skipped"] = -5
                 return stats
             # Gate 2: lease — a full collector run owns the source right now.
+            # A dead owner's stale lease (crash/restart mid-crawl) must not
+            # blind this lane until the 150-minute expiry lapses, so apply the
+            # same owner-liveness rule run_collector uses before taking over.
             lease_expires = ensure_utc(state.lease_expires_at)
-            if state.lease_owner is not None and lease_expires is not None and lease_expires > now:
+            if (
+                state.lease_owner is not None
+                and lease_expires is not None
+                and lease_expires > now
+                and _lease_owner_alive(state.lease_owner)
+            ):
                 stats["skipped"] = -6
                 return stats
             baseline_ready = state.baseline_completed_at is not None
