@@ -154,36 +154,92 @@ async def renew_task_lease(session: AsyncSession, task_id: str, worker_id: str, 
     return True
 
 
-async def complete_task(session: AsyncSession, task: TaskRecord, result: dict[str, Any] | None = None, worker_id: str | None = None) -> bool:
-    if worker_id is not None and task.lease_owner != worker_id:
-        return False
-    task.status = TaskStatus.SUCCEEDED
-    task.result_json = result or {}
-    task.last_error = None
-    task.lease_owner = None
-    task.lease_expires_at = None
-    task.finished_at = utcnow()
+async def complete_task(
+    session: AsyncSession, task: TaskRecord, result: dict[str, Any] | None = None, worker_id: str | None = None
+) -> bool:
+    # CAS completion: ownership must be proven against the DATABASE row, not
+    # the in-memory object (expire_on_commit=False keeps task.lease_owner
+    # stale — it always matches this worker even after maintenance reclaimed
+    # the task and a second worker took over). The conditional UPDATE only
+    # lands while this worker still owns a RUNNING lease.
+    now = utcnow()
+    predicate = [TaskRecord.id == task.id, TaskRecord.status == TaskStatus.RUNNING]
+    if worker_id is not None:
+        predicate.append(TaskRecord.lease_owner == worker_id)
+    claim = await session.execute(
+        update(TaskRecord)
+        .where(*predicate)
+        .values(
+            status=TaskStatus.SUCCEEDED,
+            result_json=result or {},
+            last_error=None,
+            lease_owner=None,
+            lease_expires_at=None,
+            finished_at=now,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    won = bool(claim.rowcount)
     await session.commit()
-    return True
-
-
-async def fail_or_retry_task(session: AsyncSession, task: TaskRecord, error: Exception, settings: Settings | None = None, worker_id: str | None = None) -> bool:
-    if worker_id is not None and task.lease_owner != worker_id:
-        return False
-    settings = settings or get_settings()
-    task.last_error = str(error)[:8000]
-    task.lease_owner = None
-    task.lease_expires_at = None
-    if task.attempt_count >= task.max_attempts:
-        task.status = TaskStatus.FAILED
-        task.finished_at = utcnow()
-        retrying = False
+    if won:
+        # Mirror the authoritative row so a later flush cannot resurrect stale values.
+        task.status = TaskStatus.SUCCEEDED
+        task.result_json = result or {}
+        task.last_error = None
+        task.lease_owner = None
+        task.lease_expires_at = None
+        task.finished_at = now
     else:
-        task.status = TaskStatus.RETRY
+        await session.refresh(task)
+    return won
+
+
+async def fail_or_retry_task(
+    session: AsyncSession, task: TaskRecord, error: Exception, settings: Settings | None = None, worker_id: str | None = None
+) -> bool:
+    settings = settings or get_settings()
+    now = utcnow()
+    # Same CAS contract as complete_task: only the worker that still owns the
+    # RUNNING lease may decide the outcome; a reclaimed task is not ours to
+    # fail or reschedule.
+    predicate = [TaskRecord.id == task.id, TaskRecord.status == TaskStatus.RUNNING]
+    if worker_id is not None:
+        predicate.append(TaskRecord.lease_owner == worker_id)
+    last_error = str(error)[:8000]
+    if task.attempt_count >= task.max_attempts:
+        values = {
+            "status": TaskStatus.FAILED,
+            "finished_at": now,
+            "lease_owner": None,
+            "lease_expires_at": None,
+            "last_error": last_error,
+        }
+        will_retry = False
+    else:
         delay = min(30 * (2 ** max(task.attempt_count - 1, 0)), 3600)
-        task.not_before = utcnow() + timedelta(seconds=delay)
-        task.dispatched_at = None
-        task.finished_at = None
-        retrying = True
+        values = {
+            "status": TaskStatus.RETRY,
+            "lease_owner": None,
+            "lease_expires_at": None,
+            "last_error": last_error,
+            "not_before": now + timedelta(seconds=delay),
+            "dispatched_at": None,
+            "finished_at": None,
+        }
+        will_retry = True
+    claim = await session.execute(
+        update(TaskRecord).where(*predicate).values(**values).execution_options(synchronize_session=False)
+    )
+    won = bool(claim.rowcount)
     await session.commit()
-    return retrying
+    if won:
+        task.status = values["status"]
+        task.lease_owner = None
+        task.lease_expires_at = None
+        task.last_error = last_error
+        for field in ("finished_at", "not_before", "dispatched_at"):
+            if field in values:
+                setattr(task, field, values[field])
+    else:
+        await session.refresh(task)
+    return won

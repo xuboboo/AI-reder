@@ -12,8 +12,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from urllib.parse import urljoin
 
 from app.config import Settings, get_settings
 from app.models import (
@@ -376,8 +377,24 @@ async def _send_webhook(client: httpx.AsyncClient, payload: dict[str, Any], conf
     if signing_secret:
         signature = hmac.new(signing_secret.encode("utf-8"), timestamp.encode("ascii") + b"." + raw, hashlib.sha256).hexdigest()
         headers["X-Radar-Signature"] = f"v1={signature}"
-    response = await client.post(url, headers=headers, content=raw)
-    await assert_post_connect_safe(url)
+    # Manual redirect following: every hop must re-pass the SSRF guard. The
+    # shared client runs with follow_redirects=True, which would otherwise
+    # carry the signed POST body to whatever host a 30x points at without any
+    # re-validation — the pre-checks below only screened the ORIGINAL URL.
+    current = url
+    redirects_left = 5
+    while True:
+        await ensure_safe_source_url(current)
+        response = await client.post(current, headers=headers, content=raw, follow_redirects=False)
+        await assert_post_connect_safe(current)
+        if response.status_code not in {301, 302, 303, 307, 308} or not response.headers.get("location"):
+            break
+        if redirects_left <= 0:
+            await response.aclose()
+            raise ValueError("Webhook 重定向次数过多")
+        redirects_left -= 1
+        current = urljoin(str(response.url), response.headers["location"])
+        await response.aclose()
     response.raise_for_status()
     return DeliveryResult(response.status_code, response.text[:2000])
 
@@ -447,8 +464,25 @@ async def _claim_due(settings: Settings) -> list[str]:
         statement = (
             select(NotificationOutbox)
             .where(
-                NotificationOutbox.status.in_([NotificationStatus.PENDING, NotificationStatus.RETRY]),
-                NotificationOutbox.next_attempt_at <= now,
+                or_(
+                    # Fresh work: due pending/retry rows.
+                    and_(
+                        NotificationOutbox.status.in_([NotificationStatus.PENDING, NotificationStatus.RETRY]),
+                        NotificationOutbox.next_attempt_at <= now,
+                    ),
+                    # Crash recovery: a claimed row sits in SENDING with
+                    # next_attempt_at as its 5-minute stale marker. Without
+                    # this branch a notifier killed between the claim commit
+                    # and the result commit leaves rows in SENDING forever —
+                    # never retried, never dead-lettered, silently lost.
+                    and_(
+                        NotificationOutbox.status == NotificationStatus.SENDING,
+                        or_(
+                            NotificationOutbox.next_attempt_at.is_(None),
+                            NotificationOutbox.next_attempt_at <= now,
+                        ),
+                    ),
+                )
             )
             .order_by(NotificationOutbox.created_at)
             .limit(settings.notification_batch_size)
