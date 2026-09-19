@@ -328,9 +328,13 @@ async def _fetch_detail_url(db_factory, sid: str) -> str | None:
 
 
 @pytest.mark.asyncio
-async def test_recover_dead_detail_links_uses_live_xtgj_route(db_factory, monkeypatch) -> None:
+async def test_recover_dead_detail_links_uses_live_xtgj_route(db_factory, fixed_now, monkeypatch) -> None:
     """recover_dead_detail_links must probe the live /xtgj route, not the
-    retired /soft/show/appid route, and restore the xtgj URL on 200."""
+    retired /soft/show/appid route, and restore the xtgj URL on 200.
+
+    fixed_now pins utcnow(): the 7-day recovery window is computed against
+    the inserted row's last_seen_at (2026-09-03), so a real clock drifts the
+    row out of the window a week after this test was written."""
     await _insert_qihoo_listing(db_factory, "2000000168", None)
     probed = _recover_patches(
         db_factory,

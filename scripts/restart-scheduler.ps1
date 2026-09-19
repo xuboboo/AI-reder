@@ -67,7 +67,9 @@ while ((Get-Date) -lt $deadline) {
         Write-Output "[step6] FATAL: new scheduler exited early"
         exit 1
     }
-    $log = Get-Content "logs\scheduler.err.log" -Raw
+    # start-windows.ps1 names the scheduler's logs collector_scheduler.*; the
+    # old "scheduler.err.log" path never existed, so health check always WARNed.
+    $log = Get-Content "logs\collector_scheduler.err.log" -Raw -ErrorAction SilentlyContinue
     if ($log -match "scheduler started") {
         $ok = $true
         break

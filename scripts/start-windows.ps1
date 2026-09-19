@@ -25,6 +25,10 @@ Start-Sleep -Seconds 1
 Remove-Item (Join-Path $root "data\scheduler.lock") -Force -ErrorAction SilentlyContinue
 
 & $python -m alembic upgrade head
+# PowerShell 5.1 never throws on native command failures even with
+# $ErrorActionPreference=Stop: without this check a broken migration chain
+# would be ignored and the whole stack would boot onto a half-migrated schema.
+if ($LASTEXITCODE -ne 0) { throw "alembic upgrade head failed (exit $LASTEXITCODE) - refusing to start the stack" }
 & $python -m app.cli bootstrap
 
 # Service name -> python module. "api" is handled specially (uvicorn CLI).

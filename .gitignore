@@ -32,3 +32,7 @@ data/hot_luban_top.txt
 data/hot_software.txt
 # locally downloaded nats binary next to diagnostic probes
 tools/nats-server/
+
+# operator-curated store workbooks (live operational data, not source)
+data/*.xlsx*
+data/*.xlsm*

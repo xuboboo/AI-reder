@@ -69,3 +69,35 @@ def test_version_ordering_handles_post_dev_local_and_prereleases():
     # Trailing-zero padding is still the same release, in both spellings.
     assert not version_is_newer("8.3.0.0", "8.3")
     assert not version_is_newer("8.3", "8.3.0.0")
+
+
+def test_version_prefix_and_core_rescue() -> None:
+    """2026-09 audit regressions: product names must survive clean_version,
+    annotated releases must compare against their numeric core, and
+    prerelease markers must be delimiter-anchored."""
+    # A word-initial "v" is not a version prefix ("VLC 3.0.2" used to become
+    # "LC 3.0.2", which then ranked below every valid version forever).
+    assert clean_version("VLC 3.0.2") == "VLC 3.0.2"
+    assert clean_version("VirtualBox-7.0.6") == "VirtualBox-7.0.6"
+    # Real prefixes still strip, in every historical spelling.
+    assert clean_version("v1.2.3") == "1.2.3"
+    assert clean_version("v 1.2") == "1.2"
+    assert clean_version("v-1.2") == "1.2"
+    assert clean_version("Version: 1.2") == "1.2"
+    assert clean_version("ver-1.2") == "1.2"
+    assert clean_version("build:2.0") == "2.0"
+
+    # Annotated releases: the numeric core rescues "1.2.3 (build 456)" out of
+    # the always-lose tier, so a store flipping between plain and annotated
+    # spellings neither mints phantom updates nor misses real ones.
+    assert version_is_newer("1.2.4", "1.2.3 (build 456)")
+    assert not version_is_newer("1.2.3 (build 456)", "1.2.3")
+    assert not version_is_newer("1.2.3 (build 456)", "1.2.4")
+    # A codename without a leading core still cannot outrank a real release.
+    assert not version_is_newer("beta-9.9", "1.0")
+
+    # Prerelease markers are delimiter-anchored, not substrings.
+    assert not is_prerelease("Express 12.0")
+    assert not is_prerelease("rclone 1.2")
+    assert is_prerelease("1.0-beta")
+    assert is_prerelease("2.0-nightly")
