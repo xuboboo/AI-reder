@@ -14,6 +14,12 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Existence guard (see 0006): 0001 create_all already made these tables on
+    # fresh databases.
+    bind = op.get_bind()
+    heat_tables = {"software_heat_settings", "software_heat_runs", "software_heat_snapshots"}
+    if heat_tables <= set(sa.inspect(bind).get_table_names()):
+        return
     op.create_table(
         "software_heat_settings",
         sa.Column("id", sa.String(length=36), nullable=False),

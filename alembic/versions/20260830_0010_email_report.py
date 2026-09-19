@@ -14,6 +14,12 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Existence guard (see 0006): 0001 create_all already made these tables on
+    # fresh databases.
+    bind = op.get_bind()
+    existing_tables = set(sa.inspect(bind).get_table_names())
+    if {"email_report_settings", "email_report_logs"} <= existing_tables:
+        return
     op.create_table(
         "email_report_settings",
         sa.Column("id", sa.String(length=36), nullable=False),

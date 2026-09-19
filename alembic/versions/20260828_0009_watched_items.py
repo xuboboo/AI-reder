@@ -14,6 +14,11 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Existence guard (see 0006): 0001 create_all already made this table on
+    # fresh databases.
+    bind = op.get_bind()
+    if sa.inspect(bind).has_table("watched_items"):
+        return
     op.create_table(
         "watched_items",
         sa.Column("id", sa.String(length=36), nullable=False),
