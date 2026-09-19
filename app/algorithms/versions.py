@@ -7,9 +7,17 @@ from typing import Any
 
 from packaging.version import InvalidVersion, Version
 
-PREFIX_RE = re.compile(r"^(?:version|ver|release|build|v)\s*[:#-]?\s*", re.I)
+PREFIX_RE = re.compile(r"^(?:version|ver|release|build)\b\s*[:#-]?\s*", re.I)
 SPACE_RE = re.compile(r"\s+")
 TOKEN_RE = re.compile(r"\d+|[a-zA-Z]+")
+# A dotted-numeric version core at the very start of an otherwise unparseable
+# string ("1.2.3 (build 456)"). The lookahead refuses a match whose core is
+# followed by another digit/dot, so a 6-segment release is never truncated.
+LEADING_CORE_RE = re.compile(r"^(\d+(?:\.\d+){1,4})(?![\d.])")
+# Pre-release markers must be delimiter-anchored: a bare substring search
+# matches "pre" inside "Express 12.0" or "rc" inside product names and
+# wrongly routes stable releases into the prerelease path.
+PRERELEASE_RE = re.compile(r"(?:^|[.\-+_ ])(?:alpha|beta|preview|pre|rc|dev|nightly|canary)(?:$|[.\-+_ 0-9])", re.I)
 
 
 def clean_version(value: str | None) -> str | None:
@@ -17,8 +25,11 @@ def clean_version(value: str | None) -> str | None:
         return None
     text = SPACE_RE.sub(" ", str(value).strip())
     text = PREFIX_RE.sub("", text).strip()
-    # Prefixes can be nested (for example "Version: v1.2.3").
-    text = re.sub(r"^[vV](?=\d)", "", text).strip()
+    # Prefixes can be nested (for example "Version: v1.2.3"). A bare leading
+    # v/V only counts when a version delimiter follows — stripping any
+    # word-initial "v" used to eat product names ("VLC 3.0.2" -> "LC 3.0.2").
+    # The one delimiter right after the v goes with it ("v-1.2" -> "1.2").
+    text = re.sub(r"^[vV](?=[\d.:#\-\s])\s*[:#\-]?\s*", "", text).strip()
     text = text.strip("()[]{}")
     if not text or text.casefold() in {"unknown", "未知", "n/a", "none", "latest"}:
         return None
@@ -43,7 +54,7 @@ def is_prerelease(value: str | None) -> bool:
     try:
         return Version(text).is_prerelease
     except InvalidVersion:
-        return bool(re.search(r"(?:alpha|beta|preview|pre|rc|dev|nightly|canary)", text, re.I))
+        return bool(PRERELEASE_RE.search(text))
 
 
 def _truncation_equivalent(left: tuple[int, ...], right: tuple[int, ...]) -> bool:
@@ -88,6 +99,20 @@ class ComparableVersion:
             # whole crawl run and degraded source health.
             return (2, Version(text))
         except InvalidVersion:
+            # Leading numeric-core rescue: the tier keys below rank every
+            # invalid string below EVERY valid one (cross-format comparison is
+            # decided by the tier alone), so a source flipping between "1.2.3"
+            # and "1.2.3 (build 456)" could never fire an update — the
+            # annotated form always lost. Promote the leading dotted core to a
+            # real Version instead; strings without one keep the token
+            # fallback (which deliberately sorts below valid versions so a
+            # codename can never outrank a real release).
+            core = LEADING_CORE_RE.match(text)
+            if core:
+                try:
+                    return (2, Version(core.group(1)))
+                except InvalidVersion:  # pragma: no cover - core is PEP440-shaped
+                    pass
             tokens: list[tuple[int, Any]] = []
             for token in TOKEN_RE.findall(text.casefold()):
                 tokens.append((1, int(token)) if token.isdigit() else (0, token))

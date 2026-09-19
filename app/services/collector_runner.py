@@ -404,6 +404,31 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
     try:
         async with SessionLocal() as session:
             state = await _get_or_create_source_state(session, source)
+            now = utcnow()
+            # Gates 1-3 mirror the watch lane: the fast lane must never hammer
+            # a source the health system cooled/blocked, steal work from an
+            # active full crawl, or outrun the source's dynamic rate limit.
+            # (Before this guard the hot lane ignored cooldowns entirely and
+            # could race a manual full crawl of the same source.)
+            if state.health_status.value in {"disabled", "maintenance", "blocked", "cooldown"}:
+                stats["skipped"] = -4
+                return stats
+            cooldown_until = ensure_utc(state.cooldown_until)
+            if cooldown_until is not None and cooldown_until > now:
+                stats["skipped"] = -5
+                return stats
+            lease_expires = ensure_utc(state.lease_expires_at)
+            if state.lease_owner is not None and lease_expires is not None and lease_expires > now:
+                stats["skipped"] = -6
+                return stats
+            # The collector was constructed before the gates; apply the
+            # dynamic traffic policy now so the lane honours cooldown-scaled
+            # RPM caps just like the watch lane does.
+            collector.traffic_policy = {
+                "rpm_limit": max(0.1, state.current_rpm_limit or state.base_rpm_limit),
+                "max_concurrency": state.current_concurrency or state.base_concurrency or 2,
+                "health_status": state.health_status.value,
+            }
             baseline_ready = state.baseline_completed_at is not None
             target_ids = list(sids)
             if source in {"qihoo360", "lenovo"}:
@@ -413,7 +438,6 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
             if not target_ids:
                 stats["skipped"] = -2
                 return stats
-            now = utcnow()
             watched_sids = {
                 row.store_item_id
                 for row in (
@@ -942,7 +966,7 @@ async def run_collector(source: str) -> CrawlRun:
                 run.status = CrawlStatus.SUCCEEDED
             run.finished_at = completed_at
             state.last_run_id = run.id
-            if successful:
+            if successful and not walk_incomplete:
                 state.last_success_at = completed_at
                 await record_source_success(
                     session,
@@ -955,6 +979,44 @@ async def run_collector(source: str) -> CrawlRun:
                     settings=settings,
                     metadata={"crawl_run_id": run.id, "item_errors": run.error_count},
                 )
+            elif successful and walk_incomplete:
+                # The list channel itself failed mid-walk (patient retries
+                # exhausted) even though the collected items still landed.
+                # Recording a plain success here blinds the circuit breaker:
+                # a persistently failing source would stay PARTIAL with a
+                # perfect health score and full-speed paging forever. Escalate
+                # only on CONSECUTIVE incomplete walks — one truncated walk is
+                # noise, two in a row is a failing channel the breaker must see.
+                previous = await session.scalar(
+                    select(CrawlRun)
+                    .where(CrawlRun.source == source, CrawlRun.id != run.id)
+                    .order_by(CrawlRun.started_at.desc())
+                    .limit(1)
+                )
+                previous_incomplete = previous is not None and previous.status == CrawlStatus.PARTIAL
+                if previous_incomplete:
+                    await record_source_failure(
+                        session,
+                        state,
+                        CollectorError("catalog walk incomplete twice in a row (list channel failing)"),
+                        probe_type=SourceProbeType.COLLECTION,
+                        latency_ms=(completed_at - started).total_seconds() * 1000,
+                        settings=settings,
+                        metadata={"crawl_run_id": run.id, "walk_incomplete": True, "fetched_count": total_seen},
+                    )
+                else:
+                    state.last_success_at = completed_at
+                    await record_source_success(
+                        session,
+                        state,
+                        probe_type=SourceProbeType.COLLECTION,
+                        http_status=200,
+                        latency_ms=(completed_at - started).total_seconds() * 1000,
+                        parsed_records=total_seen,
+                        parser_available=True,
+                        settings=settings,
+                        metadata={"crawl_run_id": run.id, "item_errors": run.error_count, "walk_incomplete": True},
+                    )
             else:
                 await record_source_failure(
                     session,
