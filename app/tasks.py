@@ -166,22 +166,27 @@ async def complete_task(
     predicate = [TaskRecord.id == task.id, TaskRecord.status == TaskStatus.RUNNING]
     if worker_id is not None:
         predicate.append(TaskRecord.lease_owner == worker_id)
-    claim = await session.execute(
-        update(TaskRecord)
-        .where(*predicate)
-        .values(
-            status=TaskStatus.SUCCEEDED,
-            result_json=result or {},
-            last_error=None,
-            lease_owner=None,
-            lease_expires_at=None,
-            finished_at=now,
+    # no_autoflush matters: an ORM-enabled UPDATE flushes pending session
+    # changes first, so any in-memory drift on the task row (the very stale
+    # state this CAS exists to defeat) would be written to the database
+    # BEFORE the WHERE clause ran, making the guard vacuous.
+    with session.no_autoflush:
+        claim = await session.execute(
+            update(TaskRecord)
+            .where(*predicate)
+            .values(
+                status=TaskStatus.SUCCEEDED,
+                result_json=result or {},
+                last_error=None,
+                lease_owner=None,
+                lease_expires_at=None,
+                finished_at=now,
+            )
+            .execution_options(synchronize_session=False)
         )
-        .execution_options(synchronize_session=False)
-    )
     won = bool(claim.rowcount)
-    await session.commit()
     if won:
+        await session.commit()
         # Mirror the authoritative row so a later flush cannot resurrect stale values.
         task.status = TaskStatus.SUCCEEDED
         task.result_json = result or {}
@@ -190,6 +195,10 @@ async def complete_task(
         task.lease_expires_at = None
         task.finished_at = now
     else:
+        # Lost the race: discard every uncommitted in-session change (they
+        # belong to a side effect the new owner is already re-running) and
+        # reload the authoritative state.
+        await session.rollback()
         await session.refresh(task)
     return won
 
@@ -227,12 +236,15 @@ async def fail_or_retry_task(
             "finished_at": None,
         }
         will_retry = True
-    claim = await session.execute(
-        update(TaskRecord).where(*predicate).values(**values).execution_options(synchronize_session=False)
-    )
+    # no_autoflush for the same reason as complete_task: never let pending
+    # in-memory state leak into the database ahead of the ownership WHERE.
+    with session.no_autoflush:
+        claim = await session.execute(
+            update(TaskRecord).where(*predicate).values(**values).execution_options(synchronize_session=False)
+        )
     won = bool(claim.rowcount)
-    await session.commit()
     if won:
+        await session.commit()
         task.status = values["status"]
         task.lease_owner = None
         task.lease_expires_at = None
@@ -241,5 +253,6 @@ async def fail_or_retry_task(
             if field in values:
                 setattr(task, field, values[field])
     else:
+        await session.rollback()
         await session.refresh(task)
     return won
