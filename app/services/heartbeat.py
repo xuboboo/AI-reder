@@ -5,11 +5,13 @@ import logging
 import os
 import socket
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import Settings
 from app.db import SessionLocal
 from app.models import ServiceHeartbeat
 
@@ -56,6 +58,14 @@ async def write_heartbeat(
             row.last_seen_at = now
         await session.commit()
     return identity
+
+
+async def live_lanes(session: AsyncSession, settings: Settings) -> set[str]:
+    """Lanes with a heartbeat seen within the stale window (mirrors the
+    cleanup cutoff; deliberately NOT the delete threshold of maintenance)."""
+    cutoff = utcnow() - timedelta(seconds=max(settings.service_heartbeat_stale_seconds * 3, 180))
+    rows = await session.scalars(select(ServiceHeartbeat.lane).where(ServiceHeartbeat.last_seen_at >= cutoff))
+    return set(rows)
 
 
 async def heartbeat_loop(

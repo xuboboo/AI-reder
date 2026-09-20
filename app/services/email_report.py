@@ -447,6 +447,7 @@ async def enqueue_report_alert(session: AsyncSession, settings_row: EmailReportS
         "source_name": "邮件汇总报表",
         "detected_at": utcnow().isoformat(),
         "error": error,
+        "consecutive_failures": settings_row.consecutive_failures,
         "dashboard_url": app_settings.dashboard_base_url.rstrip("/") + "/#notifications",
     }
     created = 0
@@ -534,6 +535,8 @@ async def run_report_and_record(
         settings_row.last_report_disappeared_count = stats["disappeared_count"]
         settings_row.last_report_path = str(archive_path)
         settings_row.consecutive_failures = 0
+        # 成功即清掉退避闸：下次到期间隔回到正常的 interval_hours 语义。
+        settings_row.next_retry_at = None
         session.add(
             EmailReportLog(
                 workspace_id=settings_row.workspace_id,
@@ -557,6 +560,15 @@ async def run_report_and_record(
         settings_row.last_report_status = "failed"
         settings_row.last_report_error = str(exc)[:4000]
         settings_row.consecutive_failures += 1
+        # 指数退避：失败后 last_report_at 不推进（窗口语义，见 report_worker），
+        # 行会立即再次到期；用 next_retry_at 单独承载"最早重试时间"，避免每
+        # 个 poll 周期都打一遍 SMTP、EmailReportLog 无限增长。
+        failures = settings_row.consecutive_failures
+        delay = min(
+            app_settings.email_report_retry_base_seconds * (2 ** (failures - 1)),
+            app_settings.email_report_retry_max_seconds,
+        )
+        settings_row.next_retry_at = now + timedelta(seconds=delay)
         session.add(
             EmailReportLog(
                 workspace_id=settings_row.workspace_id,
@@ -567,7 +579,10 @@ async def run_report_and_record(
                 error=str(exc)[:4000],
             )
         )
-        if settings_row.consecutive_failures == 2:
+        n = settings_row.consecutive_failures
+        # 分级告警：第 2 次必告警，之后每再失败 alert_every 次再告警一次，
+        # 持续故障既不永久静默（旧 ==2 写法）也不每个周期刷屏。
+        if n == 2 or (n > 2 and n % max(app_settings.email_report_alert_every_failures, 1) == 0):
             alerted = await enqueue_report_alert(session, settings_row, str(exc)[:1000], app_settings)
-            logger.warning("email report failed twice in a row; alerted %d notification targets", alerted)
+            logger.warning("email report failed %d times in a row; alerted %d notification targets", n, alerted)
         return {"status": "failed", "error": str(exc)}

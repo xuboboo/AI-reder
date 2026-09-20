@@ -54,6 +54,12 @@ async def maybe_run_reports() -> dict[str, int]:
             due = True
         else:
             due = False
+        # 退避闸：失败后 last_report_at 不推进（保留失败窗口语义），行会立即
+        # 再到期；next_retry_at 单独承担"最早重试时间"，两者正交。NULL 表示
+        # 无退避（旧行/首跑），不受闸门影响。
+        retry_at = ensure_utc(row.next_retry_at)
+        if due and retry_at is not None and retry_at > now:
+            due = False
         if not due:
             continue
         stats["checked"] += 1
@@ -73,8 +79,15 @@ async def maybe_run_reports() -> dict[str, int]:
                             EmailReportSettings.last_report_at <= now - timedelta(minutes=CLAIM_STALE_MINUTES),
                         ),
                     ),
+                    # 与预检同源的退避闸；并发 worker 之间靠 WHERE 原子判定。
+                    or_(
+                        EmailReportSettings.next_retry_at.is_(None),
+                        EmailReportSettings.next_retry_at <= now,
+                    ),
                 )
-                .values(last_report_at=now, last_report_status="sending")
+                # 领取即清除退避：若 worker 在发送中途崩溃，stale-claim 重试
+                # 不会被上一次失败留下的旧退避时间卡住。
+                .values(last_report_at=now, last_report_status="sending", next_retry_at=None)
             )
             await session.commit()
             if claimed.rowcount != 1:

@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from urllib.parse import urljoin
 
@@ -30,6 +30,10 @@ from app.models import (
 from app.security import decrypt_secret
 
 logger = logging.getLogger(__name__)
+# Webhook 渠道手动跟随重定向的上限：每一跳都要重新过 SSRF 校验，超限视为
+# 配置错误。单行发送预算（_per_row_send_budget_seconds）也按它推算，因此
+# 调整这个值会同步改变 claim 死线的长度。
+WEBHOOK_MAX_REDIRECTS = 5
 SOURCE_NAMES = {
     "tencent": "腾讯软件中心",
     "qihoo360": "360 软件开放平台",
@@ -382,7 +386,7 @@ async def _send_webhook(client: httpx.AsyncClient, payload: dict[str, Any], conf
     # carry the signed POST body to whatever host a 30x points at without any
     # re-validation — the pre-checks below only screened the ORIGINAL URL.
     current = url
-    redirects_left = 5
+    redirects_left = WEBHOOK_MAX_REDIRECTS
     while True:
         await ensure_safe_source_url(current)
         response = await client.post(current, headers=headers, content=raw, follow_redirects=False)
@@ -455,11 +459,26 @@ def environment_channel_config(channel_type: str, settings: Settings) -> dict[st
     raise ValueError(f"未知通知渠道：{channel_type}")
 
 
+def _per_row_send_budget_seconds(settings: Settings) -> float:
+    # 单行发送的最坏耗时：httpx 标量超时作用于 connect/read/write/pool 各阶段
+    # （现实上界按其中两段串行计），webhook 渠道手动跟随重定向每跳按完整预算
+    # 计，另加 DB 往返与 SSRF/DNS 探测裕量。
+    per_request = settings.request_timeout_seconds * 2
+    return (WEBHOOK_MAX_REDIRECTS + 1) * per_request + settings.notification_send_delay_seconds + 5.0
+
+
+def _claim_stale_after_seconds(settings: Settings, position: int) -> float:
+    # 批内第 position 行（0 起）的 crash 残留判定死线：批是串行发送的，行 i
+    # 最坏要等前 i 行各自耗尽预算后才轮到它，死线必须随批内位置线性放宽，
+    # 否则第二个 claimer（notify-once CLI 或双 notifier）会把正在发送的行
+    # 当 crash 残留重发。
+    return (position + 1) * _per_row_send_budget_seconds(settings) + 60.0
+
+
 async def _claim_due(settings: Settings) -> list[str]:
     from app.db import SessionLocal
 
     now = utcnow()
-    stale_after = now + timedelta(minutes=5)
     async with SessionLocal() as session:
         statement = (
             select(NotificationOutbox)
@@ -471,10 +490,11 @@ async def _claim_due(settings: Settings) -> list[str]:
                         NotificationOutbox.next_attempt_at <= now,
                     ),
                     # Crash recovery: a claimed row sits in SENDING with
-                    # next_attempt_at as its 5-minute stale marker. Without
-                    # this branch a notifier killed between the claim commit
-                    # and the result commit leaves rows in SENDING forever —
-                    # never retried, never dead-lettered, silently lost.
+                    # next_attempt_at as its position-aware stale marker
+                    # (see _claim_stale_after_seconds). Without this branch
+                    # a notifier killed between the claim commit and the
+                    # result commit leaves rows in SENDING forever — never
+                    # retried, never dead-lettered, silently lost.
                     and_(
                         NotificationOutbox.status == NotificationStatus.SENDING,
                         or_(
@@ -490,13 +510,44 @@ async def _claim_due(settings: Settings) -> list[str]:
         )
         rows = list((await session.scalars(statement)).all())
         ids: list[str] = []
-        for row in rows:
+        # 死线按批内位置线性放宽：串行投递下行 i 的合法在途时长包含前 i 行
+        # 的全部预算（_claim_stale_after_seconds），固定死线会把在途行误判
+        # 成 crash 残留。
+        for position, row in enumerate(rows):
             row.status = NotificationStatus.SENDING
             row.attempt_count += 1
-            row.next_attempt_at = stale_after
+            row.next_attempt_at = now + timedelta(seconds=_claim_stale_after_seconds(settings, position))
             ids.append(row.id)
         await session.commit()
         return ids
+
+
+async def _complete_outbox_row(
+    session: AsyncSession, notification_id: str, expected_attempts: int, values: dict[str, Any]
+) -> bool:
+    # CAS 落结果（镜像 tasks.complete_task 惯例）：只有该行仍是本 claim
+    # （status=SENDING 且 attempt_count 未被二次领取递增）时才允许写
+    # SENT/RETRY/DEAD，后完成者不得覆盖先完成者——否则一封已送达的通知
+    # 可能被另一方的失败结果标成 DEAD 而被人工重试三发。
+    # no_autoflush 与 synchronize_session=False 同 complete_task：防止任何
+    # 会话内残留变更抢在 WHERE 生效前落库，使守护形同虚设。
+    with session.no_autoflush:
+        claim = await session.execute(
+            update(NotificationOutbox)
+            .where(
+                NotificationOutbox.id == notification_id,
+                NotificationOutbox.status == NotificationStatus.SENDING,
+                NotificationOutbox.attempt_count == expected_attempts,
+            )
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+    won = bool(claim.rowcount)
+    if won:
+        await session.commit()
+    else:
+        await session.rollback()
+    return won
 
 
 async def process_pending_once(settings: Settings | None = None) -> dict[str, int]:
@@ -504,15 +555,22 @@ async def process_pending_once(settings: Settings | None = None) -> dict[str, in
 
     settings = settings or get_settings()
     if not settings.notifications_enabled:
-        return {"claimed": 0, "sent": 0, "failed": 0, "dead": 0}
+        return {"claimed": 0, "sent": 0, "failed": 0, "dead": 0, "lost": 0}
     ids = await _claim_due(settings)
-    result = {"claimed": len(ids), "sent": 0, "failed": 0, "dead": 0}
+    result = {"claimed": len(ids), "sent": 0, "failed": 0, "dead": 0, "lost": 0}
     async with httpx.AsyncClient(timeout=settings.request_timeout_seconds, follow_redirects=True) as client:
         for notification_id in ids:
             async with SessionLocal() as session:
                 row = await session.get(NotificationOutbox, notification_id)
                 if row is None:
                     continue
+                # 归属门：人工 /notifications/{id}/retry 重置或 crash 恢复
+                # 重领可能已把行接走，此刻再发必然重复投递，直接放弃本 claim。
+                if row.status != NotificationStatus.SENDING:
+                    continue
+                # claim 时的 attempt_count 快照：下方 CAS 用它证明行没有被
+                # 二次领取（二次领取会把它 +1）。
+                expected_attempts = row.attempt_count
                 try:
                     if row.channel_id:
                         channel = await session.get(NotificationChannel, row.channel_id)
@@ -524,26 +582,39 @@ async def process_pending_once(settings: Settings | None = None) -> dict[str, in
                         channel_type = row.channel
                         config = environment_channel_config(channel_type, settings)
                     delivery = await send_channel_config(channel_type, config, row.payload_json, settings=settings, client=client)
-                    row.status = NotificationStatus.SENT
-                    row.sent_at = utcnow()
-                    row.response_code = delivery.status_code
-                    row.last_error = None
-                    result["sent"] += 1
+                    values = {
+                        "status": NotificationStatus.SENT,
+                        "sent_at": utcnow(),
+                        "response_code": delivery.status_code,
+                        "last_error": None,
+                    }
                 except Exception as exc:
                     logger.exception("notification delivery failed id=%s channel=%s", row.id, row.channel)
-                    row.last_error = str(exc)[:4000]
+                    values = {"last_error": str(exc)[:4000]}
                     if row.attempt_count >= settings.notification_max_attempts:
-                        row.status = NotificationStatus.DEAD
-                        result["dead"] += 1
+                        values["status"] = NotificationStatus.DEAD
                     else:
                         delay = min(
                             settings.notification_retry_base_seconds * (2 ** max(row.attempt_count - 1, 0)),
                             settings.notification_retry_max_seconds,
                         )
-                        row.status = NotificationStatus.RETRY
-                        row.next_attempt_at = utcnow() + timedelta(seconds=delay)
+                        values["status"] = NotificationStatus.RETRY
+                        values["next_attempt_at"] = utcnow() + timedelta(seconds=delay)
+                # 结果全走 Core UPDATE 的 CAS 写，不做 ORM 结果性赋值：输掉
+                # 竞争时内存对象上的覆盖写不会出现在数据库里。
+                if await _complete_outbox_row(session, row.id, expected_attempts, values):
+                    if values["status"] == NotificationStatus.SENT:
+                        result["sent"] += 1
+                    elif values["status"] == NotificationStatus.RETRY:
                         result["failed"] += 1
-                await session.commit()
+                    else:
+                        result["dead"] += 1
+                else:
+                    # 回滚会把 session 内的行对象整体过期（rollback 不受
+                    # expire_on_commit 豁免），这里只用循环变量取 id，避免
+                    # 触发过期属性的同步懒加载。
+                    logger.warning("notification claim lost id=%s", notification_id)
+                    result["lost"] += 1
             if settings.notification_send_delay_seconds > 0:
                 await asyncio.sleep(settings.notification_send_delay_seconds)
     return result
