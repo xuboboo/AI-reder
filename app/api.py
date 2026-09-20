@@ -1001,7 +1001,9 @@ async def trigger_crawl(
         and lease_expires is not None
         and lease_expires > now
         and state.lease_owner != lease_owner
-        and _lease_owner_alive(state.lease_owner)
+        # 三态探测：None（无法判定）不算死亡证据，保守放行到后台由
+        # run_collector 的同款门兜底，绝不因探测失败误判可接管。
+        and _lease_owner_alive(state.lease_owner) is not False
     ):
         return CrawlRunOut(
             id="",

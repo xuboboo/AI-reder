@@ -177,6 +177,11 @@ async def scheduler_loop() -> None:
     next_run = {source: 0.0 for source in intervals}
     hot_recheck_seconds = max(settings.tencent_hot_recheck_minutes, 10) * 60
     next_hot_recheck = 0.0
+    # Hot lane mirrors the watch lane: one background task per source, with
+    # hot_running as the single-source re-entry debounce. Only used when
+    # settings.hot_recheck_background is on.
+    hot_running = {"tencent": False, "qihoo360": False, "lenovo": False}
+    hot_tasks: set[asyncio.Task] = set()
     # Watch lane: operator-curated list, staggered per source so both never
     # run at once, backgrounded (a 3000-item run would block the loop for
     # ~40+ min otherwise). 0 disables the lane entirely.
@@ -184,22 +189,46 @@ async def scheduler_loop() -> None:
     next_watch = {
         "tencent": 0.0,
         "qihoo360": loop.time() + 1800 if watch_recheck_seconds > 0 else 0.0,
+        # Lenovo joins the watch lane staggered between qihoo360 and microsoft
+        # so the passes interleave instead of piling up at one instant.
+        "lenovo": loop.time() + 2700 if watch_recheck_seconds > 0 else 0.0,
         # Stagger microsoft behind qihoo360 so the two never overlap.
         "microsoft": loop.time() + 3600 if watch_recheck_seconds > 0 else 0.0,
     }
-    watch_running = {"tencent": False, "qihoo360": False, "microsoft": False}
+    watch_running = {
+        "tencent": False,
+        "qihoo360": False,
+        "lenovo": False,
+        "microsoft": False,
+    }
     # asyncio keeps only a weak reference to a running task: without a strong
     # one here the watch pass can be garbage-collected mid-run.
     watch_tasks: set[asyncio.Task] = set()
+    # Cross-lane cap for backgrounded hot/watch passes: a first boot fires 3
+    # hot + up to 4 watch tasks and without the semaphore they would all hold
+    # a DB session / collector client at once. Each pass stays bounded by its
+    # own source's dynamic RPM/concurrency policy inside the runner.
+    lane_slots = asyncio.Semaphore(max(1, settings.recheck_lane_concurrency))
 
     async def _watch_worker(source: str) -> None:
         try:
-            stats = await recheck_watch_source(source, settings)
+            async with lane_slots:
+                stats = await recheck_watch_source(source, settings)
             logger.info("watch recheck %s %s", source, stats)
         except Exception:
             logger.exception("watch recheck failed %s", source)
         finally:
             watch_running[source] = False
+
+    async def _hot_worker(source: str) -> None:
+        try:
+            async with lane_slots:
+                stats = await recheck_hot_source(source, settings)
+            logger.info("hot recheck %s %s", source, stats)
+        except Exception:
+            logger.exception("hot recheck failed %s", source)
+        finally:
+            hot_running[source] = False
 
     logger.info("scheduler started; enabled=%s", [source for source, value in enabled.items() if value])
     # This is the process the detail-poll budget actually applies to, so the
@@ -210,7 +239,7 @@ async def scheduler_loop() -> None:
         while True:
             now = loop.time()
             # Fast-lane: re-check hot lists between full rounds so popular
-            # software build-level updates surface within ~1h, not ~4h. Both
+            # software build-level updates surface within ~1h, not ~4h. All
             # sources share one cadence but keep independent candidate sets.
             if (
                 enabled["tencent"]
@@ -218,19 +247,38 @@ async def scheduler_loop() -> None:
                 or enabled["lenovo"]
                 or enabled["microsoft"]
             ) and now >= next_hot_recheck:
-                for hot_source in ("tencent", "qihoo360", "lenovo"):
-                    if not enabled.get(hot_source):
-                        continue
-                    try:
-                        stats = await recheck_hot_source(hot_source, settings)
-                        logger.info("hot recheck %s %s", hot_source, stats)
-                    except Exception:
-                        logger.exception("hot recheck failed %s", hot_source)
-                next_hot_recheck = loop.time() + hot_recheck_seconds
+                if settings.hot_recheck_background:
+                    # Backgrounded like the watch lane: a 3×300-detail pass
+                    # (minutes at request pacing) must not freeze due full
+                    # crawls and watch starts. The schedule flips immediately
+                    # instead of after all three passes finish, so the period
+                    # stays stable (interval, not interval + pass time);
+                    # single-source re-entry is debounced by hot_running.
+                    next_hot_recheck = now + hot_recheck_seconds
+                    for hot_source in ("tencent", "qihoo360", "lenovo"):
+                        if not enabled.get(hot_source) or hot_running[hot_source]:
+                            continue
+                        hot_running[hot_source] = True
+                        task = asyncio.create_task(_hot_worker(hot_source))
+                        hot_tasks.add(task)
+                        task.add_done_callback(hot_tasks.discard)
+                else:
+                    # Legacy inline path: sequential awaits keep strict
+                    # ordering but block the loop; kept verbatim behind the
+                    # switch as a one-flip rollback.
+                    for hot_source in ("tencent", "qihoo360", "lenovo"):
+                        if not enabled.get(hot_source):
+                            continue
+                        try:
+                            stats = await recheck_hot_source(hot_source, settings)
+                            logger.info("hot recheck %s %s", hot_source, stats)
+                        except Exception:
+                            logger.exception("hot recheck failed %s", hot_source)
+                    next_hot_recheck = loop.time() + hot_recheck_seconds
             # Watch lane: fire per source as an independent task so a long
             # watch run never delays hot rechecks or full crawls.
             if watch_recheck_seconds > 0:
-                for w_source in ("tencent", "qihoo360", "microsoft"):
+                for w_source in ("tencent", "qihoo360", "lenovo", "microsoft"):
                     if not enabled.get(w_source):
                         continue
                     if now >= next_watch[w_source] and not watch_running[w_source]:
