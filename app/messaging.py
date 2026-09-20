@@ -58,12 +58,18 @@ async def ensure_streams(nc: NATS, settings: Settings | None = None) -> None:
             logger.info("created nats stream=%s", config.name)
 
     # Transition cleanup: the event stream never had a publisher or consumer.
-    # Remove once every deployment has run this build.
+    # Remove once every deployment has run this build. Best-effort by design:
+    # the radar_worker account is consume-only and may not manage streams, so
+    # worker-side attempts fail with an authorization error — they log and
+    # move on; a system-account process (api/dispatcher) performs the actual
+    # deletion, and a missing stream is the steady state.
     try:
         await js.delete_stream(settings.nats_event_stream)
         logger.info("deleted unused nats stream=%s", settings.nats_event_stream)
     except NotFoundError:
         pass
+    except Exception as exc:  # best-effort transition cleanup, never fatal
+        logger.info("skipping nats stream=%s cleanup: %s", settings.nats_event_stream, exc)
 
 
 async def publish_json(nc: NATS, subject: str, payload: dict[str, Any], *, message_id: str | None = None) -> None:
