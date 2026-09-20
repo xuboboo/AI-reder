@@ -11,7 +11,12 @@ from app.config import get_settings
 from app.models import Base
 
 config = context.config
-if config.config_file_name is not None:
+# Tests run alembic programmatically in-process. fileConfig() defaults to
+# disable_existing_loggers=True, which flips every logger created before the
+# call (app.services.notifications, …) to disabled for the rest of the pytest
+# session and silently breaks caplog. Programmatic callers opt out via the
+# attribute below; the CLI never sets it and behaves exactly as before.
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name)
 
 config.set_main_option("sqlalchemy.url", get_settings().database_url)
