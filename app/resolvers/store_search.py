@@ -102,16 +102,10 @@ class StoreSearchResolver:
             min_identity = 0.62 if contained and len(query_norm) < 4 else 0.42
             if identity.score < min_identity:
                 continue
-            # Boost only exact matches, or containment for sufficiently long
-            # names; short Chinese names (微信) nest into unrelated software and
-            # must keep their raw score.
-            if query_norm and name_norm and (
-                query_norm == name_norm
-                or (len(query_norm) >= 4 and (query_norm in name_norm or name_norm in query_norm))
-            ):
-                identity_score = max(identity.score, 0.86)
-            else:
-                identity_score = identity.score
+            # 与 catalog 抓取同一条原则（嵌套匹配保留原始分，不加成到近验证级）：
+            # 只有归一化后完全同名才抬到 0.86 底线；包含匹配（微信→企业微信）
+            # 属弱身份信号，保留 score_identity 的原始分交由审核门判断。
+            identity_score = max(identity.score, 0.86) if query_norm and name_norm and query_norm == name_norm else identity.score
             logo = row.get("logo")
             if isinstance(logo, str) and logo.startswith("//"):
                 logo = "https:" + logo

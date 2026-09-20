@@ -58,6 +58,13 @@ def assess_update(current_version: str | None, proposed_version: str, fusion: Fu
         points = min(28.0, 8.0 + (low_trust - selected.source_trust) * 60)
         _add(reasons, "weak_source", points, "选中来源可信度较低", source_type=selected.observation.source_type, source_trust=selected.source_trust)
 
+    # v1.3 fusion 在所有观测都未达可信底线时仍会选一条兜底并打出
+    # credible_evidence=False：这里强制人工复核，避免基线场景被静默采纳。
+    # 用 `is False` 严格判定——手工构造的 FusionResult（旧数据路径/旧测试）
+    # 没有该键时不误触发。
+    if (fusion.explanation or {}).get("credible_evidence") is False:
+        _add(reasons, "no_credible_evidence", 45, "所有证据均未达到可信底线（综合分≥55%且身份≥48%），建议人工确认")
+
     selected_count = sum(1 for row in fusion.observations if row.normalized_version == selected.normalized_version)
     strong_single = {
         "official_json",

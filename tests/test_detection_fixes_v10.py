@@ -99,7 +99,7 @@ def _obs(source_type: str, version: str, identity: float = 0.8) -> CandidateObse
 
 
 def test_fusion_algorithm_version_bumped() -> None:
-    assert ALGORITHM_VERSION == "evidence-fusion-v1.2"
+    assert ALGORITHM_VERSION == "evidence-fusion-v1.3"
 
 
 def test_fusion_consensus_overrides_stale_authority() -> None:

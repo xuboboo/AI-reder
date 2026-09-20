@@ -297,6 +297,11 @@ async def update_library_item(
         values["normalized_name"] = normalize_name(values["name"])
     if "current_version" in values:
         values["normalized_version"] = normalize_version(values["current_version"])
+    if "version_channel" in values and values["version_channel"]:
+        # 与 POST 建档(:255)、importer 同款归一化：engine.resolve 以
+        # `version_channel == "stable"` 判定 stable_only，写 "Stable" 会让
+        # 预发布过滤静默失效。audit metadata 记录的已是归一后值，天然一致。
+        values["version_channel"] = values["version_channel"].casefold()
     for key, value in values.items():
         setattr(item, key, value)
     if "is_enabled" in values:

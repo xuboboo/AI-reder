@@ -10,7 +10,7 @@ from packaging.version import InvalidVersion, Version
 
 from app.algorithms.versions import ComparableVersion, is_prerelease, normalize_version
 
-ALGORITHM_VERSION = "evidence-fusion-v1.2"
+ALGORITHM_VERSION = "evidence-fusion-v1.3"
 SOURCE_TRUST = {
     "official_json": 0.98,
     "official_appcast": 0.97,
@@ -108,13 +108,21 @@ def fuse_observations(observations: list[CandidateObservation], *, stable_only: 
             valid = stable
     counts = Counter(normalize_version(o.version) for o in valid)
     independent = Counter((normalize_version(o.version), o.source_type) for o in valid)
+    # 每个版本的“独立来源类型数”，与下方 agreeing_sources 判定同源（都派生自
+    # independent 的 (version, source_type) 对）：同源多行是回声，不算共识。
+    agreeing_by_version = {
+        version: len({source for (ver, source), count in independent.items() if ver == version and count})
+        for version in counts
+    }
     scored: list[ScoredObservation] = []
     for observation in valid:
         normalized = normalize_version(observation.version) or observation.version
         trust = SOURCE_TRUST.get(observation.source_type, 0.45)
         fresh = _freshness_score(observation, now)
-        agreeing_sources = len({source for (version, source), count in independent.items() if version == normalized and count})
-        consensus = min(1.0, 0.55 + 0.15 * max(agreeing_sources - 1, 0) + 0.05 * max(counts[normalized] - 1, 0))
+        agreeing_sources = agreeing_by_version[normalized]
+        # 只按独立来源类型计共识：删除旧的 +0.05*(counts-1) 回声项，避免单一
+        # 来源重复抓取的多行观测把 consensus/confidence 推高绕过审核阈值。
+        consensus = min(1.0, 0.55 + 0.15 * max(agreeing_sources - 1, 0))
         prerelease_penalty = 0.12 if is_prerelease(observation.version) else 0.0
         final = max(0.0, min(1.0, 0.42 * trust + 0.28 * observation.identity_score + 0.15 * fresh + 0.15 * consensus - prerelease_penalty))
         reasons = [
@@ -135,7 +143,12 @@ def fuse_observations(observations: list[CandidateObservation], *, stable_only: 
         row
         for row in scored
         if row.final_score >= 0.55 and row.observation.identity_score >= 0.48
-    ] or scored
+    ]
+    has_credible = bool(credible)
+    if not has_credible:
+        # 无可信证据时仍选一条用于落库展示，但置信度封顶并显式标低可信，
+        # 交由审核门 no_credible_evidence 强制人工复核，而不是静默采纳。
+        credible = scored
     distinct_versions = {row.normalized_version for row in credible}
     best_scored = max(
         credible,
@@ -163,7 +176,9 @@ def fuse_observations(observations: list[CandidateObservation], *, stable_only: 
             )
         else:
             suppressed_newer = newest_version.raw
-    confidence = min(1.0, selected.final_score + 0.04 * max(counts[selected.normalized_version] - 1, 0))
+    confidence = min(1.0, selected.final_score + 0.04 * max(agreeing_by_version[selected.normalized_version] - 1, 0))
+    if not has_credible:
+        confidence = min(confidence, 0.60)
     return FusionResult(
         selected,
         sorted(scored, key=lambda row: (ComparableVersion(row.normalized_version), row.final_score), reverse=True),
@@ -173,6 +188,7 @@ def fuse_observations(observations: list[CandidateObservation], *, stable_only: 
             "selected_version": selected.normalized_version,
             "evidence_count": len(scored),
             "agreement_count": counts[selected.normalized_version],
+            "credible_evidence": has_credible,
             "selection_reasons": selected.reasons,
             "suppressed_newer_version": suppressed_newer,
         },

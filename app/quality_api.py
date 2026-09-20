@@ -168,7 +168,10 @@ async def approve_review(
     _require_quality_admin(user)
     row, item = await _load_pending_review(session, review_id, user)
     old_version = item.current_version
-    if old_version and not version_is_newer(row.proposed_version, old_version):
+    # 确认型 case（proposed == current，人工确认当前基线版本）放行：它本来就
+    # 不是“更新”，走 approve 只是把复核结论落库。仅当 proposed 与 old 不同且
+    # 又不构成更新（降级/乱序）时才拦截。
+    if old_version and row.proposed_version != old_version and not version_is_newer(row.proposed_version, old_version):
         raise HTTPException(409, f"当前版本已经是 {old_version}，候选 {row.proposed_version} 不再是更新")
     item.current_version = row.proposed_version
     item.normalized_version = normalize_version(row.proposed_version)
