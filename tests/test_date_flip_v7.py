@@ -8,7 +8,7 @@ FORWARD dashed/dotted bumps (v10) announce as real date-versioned releases.
 """
 from __future__ import annotations
 
-from app.services.collector_runner import _date_format_flip, _is_dateish
+from app.services.collector_runner import _date_format_flip
 
 
 def test_real_incidents_are_flagged() -> None:
@@ -16,16 +16,6 @@ def test_real_incidents_are_flagged() -> None:
     assert _date_format_flip("2015-03-02", "2015.5")       # C/C++实验系统
     assert _date_format_flip("2019-07-16", "2019.07")      # Sysinternals Suite
     assert _date_format_flip("20090729", "20120214")       # compact forms
-
-
-def test_is_dateish_shapes() -> None:
-    assert _is_dateish("2012-02-14")
-    assert _is_dateish("2012.01")
-    assert _is_dateish("20150302")
-    assert not _is_dateish("1.0")
-    assert not _is_dateish("45")
-    assert not _is_dateish("1.0 20090729")   # extra prefix: not a pure date
-    assert not _is_dateish(None)
 
 
 def test_legitimate_version_updates_pass() -> None:

@@ -194,6 +194,13 @@ class Settings(BaseSettings):
     # watch_recheck_minutes per source, staggered by the scheduler.
     watch_recheck_minutes: int = 360
     watch_recheck_max_items: int = 4000
+    # Background the hot recheck lane so a 300-detail pass never blocks the
+    # scheduler loop (full crawls/hot/watch stay responsive). False restores
+    # the legacy inline sequential behaviour.
+    hot_recheck_background: bool = True
+    # Cross-lane cap for backgrounded hot/watch rechecks; each lane is still
+    # bounded by its source's dynamic RPM/concurrency policy.
+    recheck_lane_concurrency: int = 3
 
     # Source health, distributed cooldown and circuit breaker.
     source_health_enabled: bool = True
@@ -231,10 +238,23 @@ class Settings(BaseSettings):
     # announcements in one crawl. 0 disables the cap.
     first_seen_announce_window_cap: int = 500
     first_seen_announce_window_minutes: int = 360
+    # Opt-in softening of the 48h init-tail blind window. Off (default): rows
+    # first seen inside the window are marked announced-silently forever — a
+    # genuine product entering the catalog in that window is never announced
+    # (the ece8639 anti-flood tradeoff). On: such rows get
+    # first_seen_window_deferred instead and announce on the first
+    # detail-verified pass AFTER the window closes (still subject to the
+    # flood cap). The flag, not the live setting, decides resume behavior —
+    # rows flagged while the switch was on keep announcing after closure even
+    # if it is later turned off.
+    first_seen_window_deferred: bool = False
     notify_version_changed: bool = True
     notify_metadata_changed: bool = False
     notify_monitor_failures: bool = True
     monitor_failure_notify_threshold: int = 3
+    # 同一监控库软件在窗口内升到同一版本只产生一个 MonitorEvent/一轮通知：
+    # 防租约过期重投导致的双执行各自宣布（bucket 参与 uuid5 派生键）。
+    monitor_event_dedupe_window_minutes: int = 1440
     notification_poll_seconds: int = 10
     notification_batch_size: int = 100
     notification_max_attempts: int = 8
@@ -245,6 +265,13 @@ class Settings(BaseSettings):
     notification_name_keywords: list[str] = Field(default_factory=list)
     # Email digest worker cadence (config stored in the dashboard, not env).
     email_report_poll_seconds: int = 300
+    # 失败报表的指数退避：连续失败 n 次后等 base*2^(n-1)（封顶 max）才重试。
+    # base 取 >= poll 周期，闸门才不会被下一次 poll 立刻穿透。
+    email_report_retry_base_seconds: int = 300
+    email_report_retry_max_seconds: int = 3600
+    # 分级告警：第 2 次连续失败告警一次，此后每再失败 N 次再告警一次
+    # （避免持续故障永久静默，也避免每个 poll 都刷屏）。
+    email_report_alert_every_failures: int = 5
     # Software heat (Baidu Fengchao keyword PV) worker poll cadence. Feature
     # configuration (credentials, interval, enable switch) lives in the DB.
     heat_worker_poll_seconds: int = 60
@@ -256,12 +283,17 @@ class Settings(BaseSettings):
     # (component isolation); falls back to nats_url when unset.
     nats_worker_url: str = ""
     nats_task_stream: str = "RADAR_TASKS"
+    # deprecated: RADAR_EVENTS removed; field kept so old .env files stay valid
     nats_event_stream: str = "RADAR_EVENTS"
     nats_monitor_url: str = "http://127.0.0.1:8222"
     runtime_monitor_timeout_seconds: float = 3.0
     dispatcher_poll_seconds: float = 1.0
     worker_fetch_batch: int = 20
     task_unclaimed_failure_minutes: int = 30
+    # Worker-down patience: with no live heartbeat on the task's lane, unclaimed
+    # tasks wait this long before the self-heal gives up (a 30-min worker restart
+    # must not permanently fail the import/search backlog).
+    task_unclaimed_hard_failure_hours: int = 24
     worker_concurrency: int = 16
     import_worker_concurrency: int = 2
     resolver_worker_concurrency: int = 24
@@ -283,6 +315,10 @@ class Settings(BaseSettings):
     maintenance_batch_size: int = 1000
     service_heartbeat_stale_seconds: int = 45
     service_heartbeat_retention_days: int = 7
+    # Delete a heartbeat row only after this much silence (>= ~20x the stale
+    # window). A live process whose heartbeat writes stall behind a busy DB must
+    # not be deleted and flipped into a false "service down" alert.
+    service_heartbeat_delete_after_seconds: int = 900
     # Periodic verification of store detail links (qihoo360's baoku serves a
     # 200 + redirect to 404.html for delisted software, so dead links can only
     # be caught by probing). Runs once per interval over listings touched

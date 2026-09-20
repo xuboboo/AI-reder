@@ -95,23 +95,22 @@ DETAIL_RECHECK_ASAP = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # expires (see the confirmation window in _upsert_item).
 VERSION_BUMP_WINDOW = timedelta(days=14)
 
-# Deferred STORE_FIRST_SEEN only applies to listings that entered the catalog
-# AFTER the source's baseline walk completed (source_states.baseline_completed_at).
-# The catalog was (re)built en masse from coarse list pages (tencent ~37.6k
-# rows, most with detail_verified_at IS NULL): every one of those rows has a
-# recent first_seen_at, so a pure time window cannot separate "catalog
-# backfill" from "genuinely new product" — the first verification sweep would
-# otherwise re-discover tens of thousands of already-known products.
-# baseline_completed_at marks the end of the initial full walk, and rows seen
-# inside that walk are by definition not news.
-DEFERRED_FIRST_SEEN_AFTER_BASELINE = True
-
 # Keys in StoreListing.raw_metadata owned by the runner, not by the collectors.
 # Every crawl ships a fresh raw_metadata dict, so the upsert merge (see
 # _upsert_item) must carry these over or the first-seen bookkeeping (announce
 # idempotency flag, hold state, creation-time baseline anchor) is silently
 # lost and re-derived on every rotation.
-FIRST_SEEN_CONTROL_KEYS = ("first_seen_announced", "first_seen_hold", "first_seen_baseline")
+# First-seen init-tail window: rows first observed within this span after the
+# baseline that introduced them are bulk-init content, not new software
+# (ece8639). first_seen_window_deferred lets an operator opt into announcing
+# them once the wall clock passes the window instead of silencing forever.
+FIRST_SEEN_INIT_TAIL_WINDOW = timedelta(hours=48)
+FIRST_SEEN_CONTROL_KEYS = (
+    "first_seen_announced",
+    "first_seen_hold",
+    "first_seen_baseline",
+    "first_seen_window_deferred",
+)
 
 # raw_metadata keys tracking the per-id detail-fallback backoff (microsoft):
 # apps.microsoft.com bot protection answers 403 for every fallback fetch once
@@ -213,19 +212,34 @@ def _pid_alive(pid: int) -> bool:
         return True
 
 
-def _pid_start_epoch(pid: int) -> float:
-    """Process creation time as unix epoch; 0.0 when the process is gone or
-    the platform cannot report it. Used to detect Windows PID reuse, which
-    makes a plain OpenProcess liveness probe report dead collectors as alive."""
+def _pid_start_epoch(pid: int) -> float | None:
+    """Process creation time as unix epoch, or None when the probe cannot
+    decide. Used to detect Windows PID reuse, which makes a plain OpenProcess
+    liveness probe report dead collectors as alive.
+
+    三态契约: float=探测成功; None=无法判定（OpenProcess/GetProcessTimes 失败、
+    /proc 不可读）。绝不用 0.0 表达"探测失败"——曾经 0.0 同时表示"确认死亡"
+    与"探测失败"，_lease_owner_alive 据此判死，让 maintenance 在探测失败时
+    误抢活 owner 的 150min 源租约并把仍 RUNNING 的 CrawlRun 判孤儿（双爬）。
+    """
     if os.name == "nt":
         import ctypes
         from ctypes import wintypes
 
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-        kernel32 = ctypes.windll.kernel32
+        # WinDLL(use_last_error=True) 而非 windll：ctypes.windll 共享全局
+        # 函数表，GetLastError 读到的是"某个"先前调用的残留错误码；只有
+        # use_last_error=True 的实例才通过 ctypes.get_last_error() 拿到本
+        # 次 OpenProcess 的可靠错误码。
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not handle:
-            return 0.0
+            # 87 (ERROR_INVALID_PARAMETER) = 进程不存在。本函数只在
+            # _pid_alive 确认存活后才被调用，该分支实际不可达；返回 None
+            # 把"确认死亡"的裁决权留给调用方的 _pid_alive 复查。5
+            # (ERROR_ACCESS_DENIED, 受保护进程) 及其他错误码同样是"无法
+            # 判定"而非"死亡"——一律 None。
+            return None
         try:
             creation = wintypes.FILETIME()
             exit_ = wintypes.FILETIME()
@@ -234,7 +248,7 @@ def _pid_start_epoch(pid: int) -> float:
             if not kernel32.GetProcessTimes(
                 handle, ctypes.byref(creation), ctypes.byref(exit_), ctypes.byref(kernel), ctypes.byref(user)
             ):
-                return 0.0
+                return None
             filetime_100ns = (creation.dwHighDateTime << 32) | creation.dwLowDateTime
             return filetime_100ns / 10_000_000.0 - 11644473600.0
         finally:
@@ -247,21 +261,40 @@ def _pid_start_epoch(pid: int) -> float:
             btime = float(next(line for line in f if line.startswith("btime")).split()[1])
         hz = float(os.sysconf("SC_CLK_TCK"))
         return btime + start_ticks / hz
-    except Exception:
-        return 0.0
+    except OSError:
+        # ProcessLookupError（进程消失，但 _pid_alive 已先行裁决该情形）与
+        # 其他 /proc 读取失败都归"无法判定"。解析类异常（内核格式稳定，
+        # 实际不会发生）不吞——留成显式故障好过静默给出误导性答案。
+        return None
 
 
 def make_lease_owner() -> str:
     """Lease owner identity. The process creation epoch makes a lease
     self-verifying: if Windows reuses the PID for an unrelated process, the
-    epoch mismatch reveals the original owner is gone."""
-    return f"{socket.gethostname()}:{os.getpid()}:{_pid_start_epoch(os.getpid()):.3f}:{uuid.uuid4().hex[:8]}"
+    epoch mismatch reveals the original owner is gone.
+
+    自身探测失败（None / 非正 epoch）时回退 v1 三段格式，而不是自埋一个
+    ':0.000:' 假签名——那样的 owner 连自己都无法自证，只会被后续探测
+    判成"无法判定"而多锁一个过期周期。"""
+    epoch = _pid_start_epoch(os.getpid())
+    host = socket.gethostname()
+    token = uuid.uuid4().hex[:8]
+    if not epoch or epoch <= 0.0:
+        return f"{host}:{os.getpid()}:{token}"
+    return f"{host}:{os.getpid()}:{epoch:.3f}:{token}"
 
 
-def _lease_owner_alive(lease_owner: str | None) -> bool:
+def _lease_owner_alive(lease_owner: str | None) -> bool | None:
     """Lease owners look like 'hostname:pid:token' (v1) or
-    'hostname:pid:start_epoch:token' (v2). A lease whose owner process on
-    this host is dead must not block collection until its natural expiry."""
+    'hostname:pid:start_epoch:token' (v2).
+
+    三态契约（tri-state contract）:
+    - True: owner 进程确认存活（或远端主机/格式可疑）——租约照常阻塞。
+    - False: owner 进程确认死亡——仅此情形允许提前抢租约。
+    - None: 无法判定（探测失败/受保护进程/系统调用失败）——调用方必须
+      保守处理：当作存活，等自然过期，绝不抢活 owner 的租约。
+    A lease whose owner process on this host is *verifiably* dead must not
+    block collection until its natural expiry."""
     if not lease_owner:
         return False
     parts = lease_owner.split(":")
@@ -280,9 +313,13 @@ def _lease_owner_alive(lease_owner: str | None) -> bool:
             expected = float(parts[2])
         except ValueError:
             return True
+        if not _pid_alive(pid):
+            return False  # verified gone: only then may we reclaim
         actual = _pid_start_epoch(pid)
-        if actual <= 0:
-            return False  # process gone (or start time unreadable): treat as dead
+        if actual is None:
+            return None  # cannot verify identity: stay conservative
+        if expected <= 0.0:
+            return True  # legacy zero-epoch owner (old bug): PID liveness already passed
         return abs(actual - expected) < 2.0
     # v1 (legacy): PID liveness only; PID reuse may extend the block until expiry.
     return _pid_alive(pid)
@@ -331,6 +368,11 @@ def _fingerprint_view(payload: dict[str, Any], listing: StoreListing | None) -> 
     return view
 
 
+def _enrichment_escalation(previous_walk: dict | None, walk_report: dict | None) -> bool:
+    """Enrichment channel degraded in this AND the previous run."""
+    return bool((walk_report or {}).get("enrich_failed")) and bool((previous_walk or {}).get("enrich_failed"))
+
+
 async def _get_or_create_source_state(session: AsyncSession, source: str) -> SourceState:
     return await ensure_source_state(session, source, settings)
 
@@ -366,6 +408,33 @@ async def _hot_candidates(session: AsyncSession, source: str, limit: int) -> lis
         )
     ).scalars().all()
     return list(rows)
+
+
+def _lane_gate_blocked(state: SourceState, now: datetime) -> bool:
+    """Shared hot/watch lane gate, one place for the entry check and the
+    mid-run re-check so the two can never drift:
+
+    1. source protection (disabled/maintenance/blocked/cooldown),
+    2. an active cooldown window,
+    3. a live lease whose owner process still exists — a dead owner's stale
+       lease (crash / restart mid-crawl) must not blind the lane until the
+       150-minute expiry lapses, the same liveness rule run_collector
+       applies before taking a lease.
+    """
+    if state.health_status.value in {"disabled", "maintenance", "blocked", "cooldown"}:
+        return True
+    cooldown_until = ensure_utc(state.cooldown_until)
+    if cooldown_until is not None and cooldown_until > now:
+        return True
+    lease_expires = ensure_utc(state.lease_expires_at)
+    # 三态: None（探测失败）视为存活——车道不得与可能活着的全量爬并发；
+    # 只有 owner 确认死亡（False）才放行，与 run_collector 同一规则。
+    return bool(
+        state.lease_owner is not None
+        and lease_expires is not None
+        and lease_expires > now
+        and _lease_owner_alive(state.lease_owner) is not False
+    )
 
 
 async def recheck_hot_source(source: str, settings: Settings | None = None) -> dict[str, int]:
@@ -410,25 +479,8 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
             # active full crawl, or outrun the source's dynamic rate limit.
             # (Before this guard the hot lane ignored cooldowns entirely and
             # could race a manual full crawl of the same source.)
-            if state.health_status.value in {"disabled", "maintenance", "blocked", "cooldown"}:
+            if _lane_gate_blocked(state, now):
                 stats["skipped"] = -4
-                return stats
-            cooldown_until = ensure_utc(state.cooldown_until)
-            if cooldown_until is not None and cooldown_until > now:
-                stats["skipped"] = -5
-                return stats
-            lease_expires = ensure_utc(state.lease_expires_at)
-            # Skip only when the lease is live AND its owner still exists: a
-            # dead owner's stale lease (crash / restart mid-crawl) must not
-            # blind the fast lane until the 150-minute expiry lapses - the
-            # same liveness rule run_collector applies before taking a lease.
-            if (
-                state.lease_owner is not None
-                and lease_expires is not None
-                and lease_expires > now
-                and _lease_owner_alive(state.lease_owner)
-            ):
-                stats["skipped"] = -6
                 return stats
             # The collector was constructed before the gates; apply the
             # dynamic traffic policy now so the lane honours cooldown-scaled
@@ -459,6 +511,16 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
                 ).all()
             }
             for sid in target_ids:
+                # TOCTOU 缓解：外部进程（手动全量爬取、运维冷却、健康探针）
+                # 随时可能改写健康/租约。lanes 循环内从不写 state 行（写的
+                # 是 listing/watched 戳），refresh 不会丢本地未落库的修改，
+                # 只是让外部变化在处理下一项前可见；命中门即以 -7 哨兵中断，
+                # 已处理项的成果保留。
+                await session.refresh(state)
+                if _lane_gate_blocked(state, utcnow()):
+                    stats["skipped"] = -7
+                    logger.info("recheck lane %s aborted mid-run by source gate", source)
+                    break
                 listing = await session.scalar(
                     select(StoreListing).where(
                         StoreListing.source == source,
@@ -545,11 +607,12 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
     """
     settings = settings or get_settings()
     stats: dict[str, int] = {"checked": 0, "changed": 0, "failed": 0, "skipped": 0}
-    # Supported lanes: tencent/qihoo360 detail pages and microsoft batched
-    # detail pages all flow through collector.fetch_detail_for_recheck with a
-    # parse_detail_page implementation (microsoft's hits apps.microsoft.com —
+    # Supported lanes: tencent/qihoo360 HTML detail pages, lenovo's encrypted
+    # detail API (fetch_detail_for_recheck override — the SPA page itself is
+    # not fetchable) and microsoft batched detail pages all flow through
+    # collector.fetch_detail_for_recheck (microsoft's hits apps.microsoft.com —
     # operator-curated watch lists are small, so the page volume stays polite).
-    if source not in COLLECTOR_TYPES or source not in {"tencent", "qihoo360", "microsoft"}:
+    if source not in COLLECTOR_TYPES or source not in {"tencent", "qihoo360", "lenovo", "microsoft"}:
         stats["skipped"] = -3
         return stats
     if not getattr(settings, f"{source}_enabled", True):
@@ -562,27 +625,11 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
         async with SessionLocal() as session:
             state = await _get_or_create_source_state(session, source)
             now = utcnow()
-            # Gate 1: source protection (cooldown, blocked, disabled). The
-            # watch pass must never hammer a source the health system cooled.
-            if state.health_status.value in {"disabled", "maintenance", "blocked", "cooldown"}:
+            # Gates 1-3 (shared helper, mirrors the hot lane): the watch pass
+            # must never hammer a source the health system cooled/blocked and
+            # must never steal work from a live full-crawl lease.
+            if _lane_gate_blocked(state, now):
                 stats["skipped"] = -4
-                return stats
-            cooldown_until = ensure_utc(state.cooldown_until)
-            if cooldown_until is not None and cooldown_until > now:
-                stats["skipped"] = -5
-                return stats
-            # Gate 2: lease — a full collector run owns the source right now.
-            # A dead owner's stale lease (crash/restart mid-crawl) must not
-            # blind this lane until the 150-minute expiry lapses, so apply the
-            # same owner-liveness rule run_collector uses before taking over.
-            lease_expires = ensure_utc(state.lease_expires_at)
-            if (
-                state.lease_owner is not None
-                and lease_expires is not None
-                and lease_expires > now
-                and _lease_owner_alive(state.lease_owner)
-            ):
-                stats["skipped"] = -6
                 return stats
             baseline_ready = state.baseline_completed_at is not None
             traffic_policy = {
@@ -594,30 +641,33 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
             # traffic policy now so the lane honours cooldown-scaled RPM caps.
             collector.traffic_policy = traffic_policy
 
-            if source == "tencent":
-                hot_ids = _load_auto_hot_sids()
-            elif source == "qihoo360":
-                # Coverage gap fix: the hot 300 rot*ates hourly and some entries
+            async def _recent_hot_verified(src: str) -> set[str]:
+                # Coverage gap fix: the hot 300 rotates hourly and some entries
                 # stay in the pool but are never actually checked that hour, so
                 # naive watch-dedup left them unchecked by both lanes. Only
                 # stand aside for hot candidates verified within the last
-                # ~1.5h — everything else falls to the watch lane.
-                hot_all = set(await _hot_candidates(session, "qihoo360", max(10, settings.tencent_hot_auto_top)))
-                if hot_all:
-                    hot_rows = (
-                        await session.execute(
-                            select(StoreListing.store_item_id)
-                            .where(
-                                StoreListing.source == "qihoo360",
-                                StoreListing.store_item_id.in_(hot_all),
-                                StoreListing.detail_verified_at.is_not(None),
-                                StoreListing.detail_verified_at > utcnow() - timedelta(minutes=90),
-                            )
+                # ~1.5h — everything else falls to the watch lane. (Shared by
+                # qihoo360 and lenovo, which run the same ranking hot lane.)
+                hot_all = set(await _hot_candidates(session, src, max(10, settings.tencent_hot_auto_top)))
+                if not hot_all:
+                    return set()
+                hot_rows = (
+                    await session.execute(
+                        select(StoreListing.store_item_id)
+                        .where(
+                            StoreListing.source == src,
+                            StoreListing.store_item_id.in_(hot_all),
+                            StoreListing.detail_verified_at.is_not(None),
+                            StoreListing.detail_verified_at > utcnow() - timedelta(minutes=90),
                         )
-                    ).scalars().all()
-                    hot_ids = set(hot_rows)
-                else:
-                    hot_ids = set()
+                    )
+                ).scalars().all()
+                return set(hot_rows)
+
+            if source == "tencent":
+                hot_ids = _load_auto_hot_sids()
+            elif source in {"qihoo360", "lenovo"}:
+                hot_ids = await _recent_hot_verified(source)
             else:
                 # microsoft: no auto hot lane — every watched id is checked.
                 hot_ids = set()
@@ -650,6 +700,12 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
                 return stats
 
             for sid in target_ids:
+                # TOCTOU 缓解，与热车道一致：逐项前 refresh + 复查共享门。
+                await session.refresh(state)
+                if _lane_gate_blocked(state, utcnow()):
+                    stats["skipped"] = -7
+                    logger.info("recheck lane %s aborted mid-run by source gate", source)
+                    break
                 listing = await session.scalar(
                     select(StoreListing).where(
                         StoreListing.source == source,
@@ -726,6 +782,22 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
     return stats
 
 
+async def _reap_producer(producer_task: asyncio.Task, queue: asyncio.Queue) -> None:
+    """Cancel + 收割生产者。取消路径下它可能停在满队列的 put 上，
+    其 finally 里的哨兵 put 会二次挂起（asyncio 取消一次性）且永远
+    等不到读者；必须边等边排水制造空位（get_nowait 会唤醒挂起的
+    putter），否则 task 与 collector 的 httpx client 一起泄漏。"""
+    producer_task.cancel()
+    while True:
+        done, _ = await asyncio.wait({producer_task}, timeout=0.05)
+        if done:
+            return
+        try:
+            queue.get_nowait()
+        except asyncio.QueueEmpty:
+            pass
+
+
 async def run_collector(source: str) -> CrawlRun:
     collector_type = COLLECTOR_TYPES.get(source)
     if not collector_type:
@@ -755,11 +827,13 @@ async def run_collector(source: str) -> CrawlRun:
         traffic_policy = permit.traffic_policy
         # SQLite may return naive datetimes; normalize before comparing with aware utcnow().
         lease_expires = ensure_utc(state.lease_expires_at)
+        # 三态比较: 仅 owner 确认死亡（False）才接管租约；None（探测失败）
+        # 保守阻塞——宁可多等一个自然过期周期，也不冒险与活 owner 双爬。
         blocked_by_lease = (
             lease_expires is not None
             and lease_expires > now
             and state.lease_owner != lease_owner
-            and _lease_owner_alive(state.lease_owner)
+            and _lease_owner_alive(state.lease_owner) is not False
         )
         if blocked_by_lease:
             run = CrawlRun(
@@ -938,16 +1012,26 @@ async def run_collector(source: str) -> CrawlRun:
                             session, item, notify=baseline_ready,
                             confirm_client=confirm_client, collector=ctx.get("collector"),
                         )
-                        await session.commit()
+                        # 计数累加必须在 commit 之前：收尾阶段在全新 session 里
+                        # 重读 run，commit 之后才做的 += 只存在于旧 session 的
+                        # 身份映射里、永远不会被 flush——最后一个 item 的
+                        # new/changed 计数因此每次都丢失。
                         notification_count += outcome.notification_count
                         if outcome.status == "new":
                             run.new_count += 1
                         elif outcome.status == "changed":
                             run.changed_count += 1
+                        await session.commit()
                     except Exception:
                         logger.exception("failed to process %s:%s", item.source, item.store_item_id)
+                        # rollback() 无条件过期所有实例（expire_on_commit=False 只保护
+                        # commit），必须重取 run 再动计数——否则 += 触发隐式刷新抛
+                        # MissingGreenlet，一条坏数据就把整轮采集带崩。
                         await session.rollback()
+                        run = await session.get(CrawlRun, run_id)
+                        assert run is not None
                         run.error_count += 1
+                        await session.commit()
             # Preserve legacy semantics: an empty crawl or a producer failure
             # must surface as a failed run even though some rows may have
             # already been streamed into the catalog.
@@ -957,6 +1041,7 @@ async def run_collector(source: str) -> CrawlRun:
             if total_seen == 0:
                 raise CollectorError("business collector parsed no software records")
         finally:
+            await _reap_producer(producer_task, queue)
             if confirm_client is not None:
                 await confirm_client.aclose()
         async with SessionLocal() as session:
@@ -984,18 +1069,62 @@ async def run_collector(source: str) -> CrawlRun:
             run.finished_at = completed_at
             state.last_run_id = run.id
             if successful and not walk_incomplete:
-                state.last_success_at = completed_at
-                await record_source_success(
-                    session,
-                    state,
-                    probe_type=SourceProbeType.COLLECTION,
-                    http_status=200,
-                    latency_ms=(completed_at - started).total_seconds() * 1000,
-                    parsed_records=total_seen,
-                    parser_available=True,
-                    settings=settings,
-                    metadata={"crawl_run_id": run.id, "item_errors": run.error_count},
-                )
+                # Enrichment-channel health (microsoft): the run itself is a
+                # full success, but an entirely failing displaycatalog channel
+                # leaves every stored version silently aging while the breaker
+                # sees nothing (enrich_failed used to be written and never
+                # read). One degraded run is noise — a transient 429 must not
+                # flap the breaker — two CONSECUTIVE degraded runs are a failing
+                # channel and escalate to a health failure, same discipline as
+                # the PARTIAL escalation below. run.status, the baseline
+                # decision and notifications are deliberately untouched.
+                enrich_degraded = bool(walk_report and walk_report.get("enrich_failed"))
+                previous_walk = None
+                if enrich_degraded:
+                    previous = await session.scalar(
+                        select(CrawlRun)
+                        .where(CrawlRun.source == source, CrawlRun.id != run.id)
+                        .order_by(CrawlRun.started_at.desc())
+                        .limit(1)
+                    )
+                    # The previous run's walk report is what THIS run compares
+                    # against; it is stored at wrap-up below (list_walk key).
+                    previous_walk = (
+                        (previous.metadata_json or {}).get("list_walk")
+                        if previous is not None
+                        else None
+                    )
+                if enrich_degraded and _enrichment_escalation(previous_walk, walk_report):
+                    await record_source_failure(
+                        session,
+                        state,
+                        CollectorError("displaycatalog enrichment failing two runs in a row"),
+                        probe_type=SourceProbeType.COLLECTION,
+                        latency_ms=(completed_at - started).total_seconds() * 1000,
+                        settings=settings,
+                        metadata={
+                            "crawl_run_id": run.id,
+                            "enrich_failed_reason": walk_report.get("enrich_failed_reason"),
+                            "fetched_count": total_seen,
+                        },
+                    )
+                else:
+                    state.last_success_at = completed_at
+                    await record_source_success(
+                        session,
+                        state,
+                        probe_type=SourceProbeType.COLLECTION,
+                        http_status=200,
+                        latency_ms=(completed_at - started).total_seconds() * 1000,
+                        parsed_records=total_seen,
+                        parser_available=True,
+                        settings=settings,
+                        metadata={
+                            "crawl_run_id": run.id,
+                            "item_errors": run.error_count,
+                            "enrich_failed": enrich_degraded,
+                        },
+                    )
             elif successful and walk_incomplete:
                 # The list channel itself failed mid-walk (patient retries
                 # exhausted) even though the collected items still landed.
@@ -1072,6 +1201,14 @@ async def run_collector(source: str) -> CrawlRun:
                     f"list walk truncated near offset {walk_report.get('interrupted_at_offset')}"
                     f"/{walk_report.get('total')} ({len(gaps)} gap page(s), patient retries exhausted); "
                     "collected items were processed but the tail was not compared this run"
+                )
+            elif successful and walk_report is not None and walk_report.get("enrich_failed"):
+                # Still a SUCCEEDED run (completion never binds to enrichment
+                # health) — the suffix just makes the degraded channel visible
+                # in the run list instead of burying it in walk metadata.
+                run.message = (
+                    f"completed; queued {notification_count} notifications; "
+                    f"enrichment degraded ({walk_report.get('enrich_failed_reason')})"
                 )
             elif successful:
                 run.message = f"completed; queued {notification_count} notifications"
@@ -1229,11 +1366,6 @@ def _version_segments(value: str | None) -> int:
 
 
 _DATEISH_RE = re.compile(r"\d{4}[-.]\d{1,2}(?:[-.]\d{1,2})?|\d{8}")
-
-
-def _is_dateish(value: str | None) -> bool:
-    """True for date-shaped spellings: 2012-02-14, 2012.01, 20150302."""
-    return bool(_DATEISH_RE.fullmatch((value or "").strip()))
 
 
 def _dateish_ym(value: str | None) -> tuple[int, int] | None:
@@ -1450,11 +1582,17 @@ def _first_build_reveal(item: CollectedItem, listing: StoreListing) -> bool:
 def _precision_extended(old: str | None, new: str | None) -> bool:
     """True when new is the SAME release spelled with more dotted segments.
 
-    Detail pages reveal full builds of releases the list API abbreviates:
-    1.8 -> 1.8.85.127 (WeChat mini-game runtime). Adopting the longer
-    spelling is precision housekeeping on an unchanged release, never an
-    update announcement. Real build bumps keep the segment count
-    (7.0.0.764 -> 7.0.6.771) and still announce normally.
+    Mirror of versions._truncation_equivalent: the first extra segment must
+    be ZERO (zero padding, 4.34 -> 4.34.0.8979) for the longer spelling to
+    count as the same release — adopting it is precision housekeeping on an
+    unchanged release, never an update announcement. A non-zero first
+    extension segment is a REAL patch of the abbreviated release:
+    1.8 -> 1.8.85.127 (WeChat mini-game runtime) used to be swallowed here
+    and stayed silent forever; since v11 it returns False, so the bump falls
+    through to changed_fields -> version_changed and takes the bump-window
+    second-sighting confirmation like any other update. Real build bumps
+    keep the segment count (7.0.0.764 -> 7.0.6.771) and still announce
+    normally.
     """
     if not old or not new or old == new:
         return False
@@ -1468,6 +1606,9 @@ def _precision_extended(old: str | None, new: str | None) -> bool:
         and bool(new_rel)
         and len(new_rel) > len(old_rel)
         and new_rel[: len(old_rel)] == old_rel
+        # 首个扩展段非零（6.5 -> 6.5.1）是真实 patch，不是显示形式的补零；
+        # 必须落回 changed_fields -> version_changed 走 bump 窗口二次确认。
+        and new_rel[len(old_rel)] == 0
     )
 
 
@@ -1522,20 +1663,39 @@ async def _confirm_detail_version(
         return None
 
 
-async def _first_seen_announce_allowed(session: AsyncSession) -> bool:
+async def _first_seen_announce_allowed(session: AsyncSession, source: str) -> bool:
     """Flood cap: True when the rolling-window budget for STORE_FIRST_SEEN
-    announcements still has room. A source switching id schemes (every sid
-    unknown at once) would otherwise mint thousands of "new software" events
-    and notifications in a single crawl; suppressed rows take the hold path
-    in _deferred_first_seen and announce once the burst subsides."""
+    announcements still has room **for this source**. A source switching id
+    schemes (every sid unknown at once) would otherwise mint thousands of
+    "new software" events and notifications in a single crawl; suppressed
+    rows take the hold path in _deferred_first_seen and announce once the
+    burst subsides. The budget was global before v11: one source's burst
+    starved every other source's first-seen announcements for the whole
+    window, so the counter now joins StoreListing and filters by source.
+
+    check-then-act atomicity: the SELECT ... FOR UPDATE on this source's
+    SourceState row takes a row lock held until the caller's per-item
+    commit, so on PostgreSQL the next contender re-counts only after the
+    winner's event insert has committed (no double spend under the cap).
+    SQLite ignores FOR UPDATE (the dialect drops the clause) and its
+    single-writer model serializes runs anyway, so dev-database behavior
+    is unchanged. A missing state row locks nothing and degrades to the
+    plain count — callers always run after ensure_source_state, so this is
+    a defensive fallback only.
+    """
     cap = settings.first_seen_announce_window_cap
     if cap <= 0:
         return True
+    await session.execute(
+        select(SourceState.source).where(SourceState.source == source).with_for_update()
+    )
     window = timedelta(minutes=max(1, settings.first_seen_announce_window_minutes))
     count = await session.scalar(
         select(func.count())
         .select_from(DiscoveryEvent)
+        .join(StoreListing, StoreListing.id == DiscoveryEvent.listing_id)
         .where(
+            StoreListing.source == source,
             DiscoveryEvent.event_type == EventType.STORE_FIRST_SEEN,
             DiscoveryEvent.created_at >= utcnow() - window,
         )
@@ -1583,19 +1743,34 @@ async def _deferred_first_seen(
             effective = datetime.fromisoformat(str(anchor))
         except ValueError:
             effective = baseline
-    if (
-        baseline is None
+    # Deferred rows (first_seen_window_deferred) were born inside the init
+    # tail, so their first_seen-vs-anchor comparison stays true forever; the
+    # resume trigger is WALL-CLOCK closure of the window, checked before the
+    # birth comparison would re-flag them.
+    if meta.get("first_seen_window_deferred"):
+        if effective is None or utcnow() <= ensure_utc(effective) + FIRST_SEEN_INIT_TAIL_WINDOW:
+            return False, 0
+    elif (
+        effective is None
         or listing.first_seen_at is None
-        or ensure_utc(listing.first_seen_at) <= ensure_utc(effective) + timedelta(hours=48)
+        or ensure_utc(listing.first_seen_at) <= ensure_utc(effective) + FIRST_SEEN_INIT_TAIL_WINDOW
     ):
         # Known product: first seen inside (or within the 48h window after) the
         # catalog walk that introduced it - the bulk import can span several
         # hours past the recorded baseline (list pages for the tail of the walk
         # land later), so rows first seen <= anchor + 48h are initialization
         # tail, NOT newly-discovered software. Mark it so the deferred path
-        # never re-considers it. Without a baseline no row can be established
-        # as new.
-        listing.raw_metadata = {**meta, "first_seen_announced": True}
+        # never re-considers it. Without a baseline (and without a pinned
+        # creation anchor) no row can be established as new.
+        if settings.first_seen_window_deferred and effective is not None and listing.first_seen_at is not None:
+            # Opt-in alternative to permanent silence: keep the row
+            # re-considerable and let the first detail-verified pass after the
+            # window closes announce it. The already-announced check and the
+            # flood cap below still apply; the flag lives in
+            # FIRST_SEEN_CONTROL_KEYS so a changed pass keeps it.
+            listing.raw_metadata = {**meta, "first_seen_window_deferred": True}
+        else:
+            listing.raw_metadata = {**meta, "first_seen_announced": True}
         return False, 0
     already_announced = await session.scalar(
         select(DiscoveryEvent.id)
@@ -1608,12 +1783,15 @@ async def _deferred_first_seen(
     if already_announced:
         meta["first_seen_announced"] = True
         meta.pop("first_seen_hold", None)
+        meta.pop("first_seen_window_deferred", None)
         listing.raw_metadata = meta
         return False, 0
-    if not await _first_seen_announce_allowed(session):
-        # Burst in flight: stay on hold (no announce flag) so any later pass
-        # retries. Hold rows are re-offered even without fresh detail proof,
-        # see the _upsert_item call-site conditions.
+    if not await _first_seen_announce_allowed(session, listing.source):
+        # Burst in flight: stay on hold (no announce flag) so a later pass
+        # retries. v11: hold rows re-offer ONLY on a detail-verified pass —
+        # the detail-poll rotation guarantees one arrives — because a plain
+        # list-page observation is exactly the weak evidence the soft-404
+        # gate refused to announce on in the first place.
         listing.raw_metadata = {**meta, "first_seen_hold": True}
         logger.warning(
             "first-seen announcement flood-capped, holding %s:%s",
@@ -1622,6 +1800,7 @@ async def _deferred_first_seen(
         return False, 0
     meta["first_seen_announced"] = True
     meta.pop("first_seen_hold", None)
+    meta.pop("first_seen_window_deferred", None)
     listing.raw_metadata = meta
     first_seen = DiscoveryEvent(
         listing_id=listing.id,
@@ -1720,6 +1899,18 @@ async def _upsert_item(
             **listing.raw_metadata,
             "first_seen_baseline": ensure_utc(baseline).isoformat() if baseline else None,
         }
+        if (
+            baseline is not None
+            and settings.first_seen_window_deferred
+            and ensure_utc(now) <= ensure_utc(baseline) + FIRST_SEEN_INIT_TAIL_WINDOW
+        ):
+            # Opt-in (first_seen_window_deferred): a row born inside the
+            # init-tail window is flagged re-considerable at birth. Coarse
+            # soft-404 creations never reach the detail-verified init-tail
+            # guard below, so without this the flag would only land on the
+            # first post-closure verified pass, delaying the announcement by
+            # one poll rotation.
+            listing.raw_metadata["first_seen_window_deferred"] = True
         if item.raw_metadata.get("detail_verified"):
             listing.detail_verified_at = now
         if item.raw_metadata.get(BACKOFF_MARKER) or item.raw_metadata.get("detail_verified"):
@@ -1753,15 +1944,22 @@ async def _upsert_item(
         if (
             baseline is not None
             and ensure_utc(listing.first_seen_at) is not None
-            and ensure_utc(listing.first_seen_at) <= ensure_utc(baseline) + timedelta(hours=48)
+            and ensure_utc(listing.first_seen_at) <= ensure_utc(baseline) + FIRST_SEEN_INIT_TAIL_WINDOW
         ):
-            listing.raw_metadata = {**listing.raw_metadata, "first_seen_announced": True}
+            if settings.first_seen_window_deferred:
+                # Opt-in: mark re-considerable instead of silent-forever; the
+                # first detail-verified pass after the wall clock passes the
+                # window completes the announcement via _deferred_first_seen.
+                listing.raw_metadata = {**listing.raw_metadata, "first_seen_window_deferred": True}
+            else:
+                listing.raw_metadata = {**listing.raw_metadata, "first_seen_announced": True}
             await session.flush()
             return UpsertOutcome("new")
-        if not await _first_seen_announce_allowed(session):
+        if not await _first_seen_announce_allowed(session, item.source):
             # Flood cap (id-scheme change, mass known-id mismatch): create the
             # row silently and mark it on hold; _deferred_first_seen retries
-            # the announcement once the window budget frees up.
+            # the announcement once the window budget frees up (with detail
+            # evidence only, see the re-offer conditions below).
             listing.raw_metadata = {**listing.raw_metadata, "first_seen_hold": True}
             logger.warning(
                 "first-seen announcement flood-capped, holding new row %s:%s",
@@ -1786,9 +1984,11 @@ async def _upsert_item(
         snapshot.listing_id = listing.id
 
     listing.last_seen_at = now
-    # Capture the PREVIOUS run's delisting stamp before the merge below
-    # overwrites it with the fresh one.
+    # Capture the PREVIOUS run's stamps before the merge below overwrites
+    # them with the fresh ones: microsoft's 404×2 delisting and qihoo360's
+    # dead-link two-round confirmation both key on the stored side.
     previous_msstore_404 = (listing.raw_metadata or {}).get("msstore_404")
+    previous_qihoo360_dead_link = (listing.raw_metadata or {}).get("qihoo360_dead_link")
     # Control stamps (detail_error / msstore_404 / detail_verified) are
     # fingerprint-excluded; persist them BEFORE the fast path so a blanked
     # pass that changes nothing still records the stamp the delisting
@@ -1807,30 +2007,39 @@ async def _upsert_item(
         and previous_msstore_404
         and listing.is_active
     ):
+        # 行内状态变化无条件（下架事实与通知解耦）；事件 + 通知整体受 notify
+        # 基线门约束，与 version_changed 路径语义对齐：baseline 未闭合（首轮
+        # 建目录 / PARTIAL 截断 / reset 后）期间绝不外发，否则首次爬取就在
+        # 404×2 上对一批从未通知过其存活的目录行广播"疑似下架"。
         listing.is_active = False
         listing.pending_version_bump = None
-        delist_event = DiscoveryEvent(
-            listing_id=listing.id,
-            event_type=EventType.STORE_DISAPPEARED,
-            old_version=listing.version_claimed,
-            new_version=listing.version_claimed,
-            changed_fields=["is_active"],
-        )
-        session.add(delist_event)
-        await session.flush()
-        notification_count = await enqueue_event_notifications(session, delist_event, listing, settings)
+        notification_count = 0
+        if notify:
+            delist_event = DiscoveryEvent(
+                listing_id=listing.id,
+                event_type=EventType.STORE_DISAPPEARED,
+                old_version=listing.version_claimed,
+                new_version=listing.version_claimed,
+                changed_fields=["is_active"],
+            )
+            session.add(delist_event)
+            await session.flush()
+            notification_count = await enqueue_event_notifications(session, delist_event, listing, settings)
         logger.info(
             "verified 404 delisting %s:%s (%s)", listing.source, listing.store_item_id, listing.name
         )
         return UpsertOutcome("changed", notification_count)
-    # Verified dead link (qihoo360 flow): the soft-404 shell is content-level
-    # proof the baoku page is gone. Null detail_url immediately (same as the
-    # maintenance link-verify), so the poll query excludes the row and future
-    # crawls stop re-burning their budget on it — dead ids never verify, so
-    # they would otherwise top the nulls-first rotation every round. The row
-    # itself stays; recover_dead_detail_links restores the link if the page
-    # genuinely returns.
-    if item.raw_metadata.get("qihoo360_dead_link") and listing.detail_url:
+    # Dead link (qihoo360 flow): 软 404 需连续两轮才置空（对齐 microsoft
+    # 404×2 口径），单轮只落戳，页面改版/精简的误杀从永久冻结变为自愈。
+    # 连续两轮确认后才 null detail_url：poll 查询随即将该行排除，后续爬取
+    # 不再在死 id 上反复烧预算（死链接永远不会 verify，否则每轮都霸占
+    # nulls-first 轮转的头部）。行本身保留；页面真恢复时由
+    # recover_dead_detail_links 还原链接，新鲜验证也会在快路径清掉旧戳。
+    if (
+        item.raw_metadata.get("qihoo360_dead_link")
+        and previous_qihoo360_dead_link
+        and listing.detail_url
+    ):
         listing.detail_url = None
     # Soft-404 guard for ghost rows: a listing previously deactivated via a
     # verified 404 must not resurrect on list-page evidence alone. It stays
@@ -1844,12 +2053,25 @@ async def _upsert_item(
         verified = bool(item.raw_metadata.get("detail_verified"))
         if verified:
             listing.detail_verified_at = now
+            # 新鲜验证即证明旧戳过期：健康的验证轮必须抹掉历史
+            # qihoo360_dead_link 戳，否则"陈旧戳 + 之后一次瞬时软 404"会被
+            # 误读成连续两轮而错误置空。JSON 列原地 pop 不会被标记 dirty，
+            # 必须整体重赋值才会落库。
+            if listing.raw_metadata and "qihoo360_dead_link" in listing.raw_metadata:
+                listing.raw_metadata = {
+                    key: value
+                    for key, value in listing.raw_metadata.items()
+                    if key != "qihoo360_dead_link"
+                }
         if item.raw_metadata.get(BACKOFF_MARKER) or verified:
             # 403 this run on an otherwise-unchanged row escalates even on
             # the fast path; a verified pass clears stale backoff state
             # (no-op when the row never had any).
             _apply_detail_backoff(listing, item)
-        if verified or (listing.raw_metadata or {}).get("first_seen_hold"):
+        # v11: hold rows wait for a detail-verified pass to complete the
+        # deferred announcement — a coarse list-page pass heals nothing here
+        # (only the `verified` healing above stays on this fast path).
+        if verified:
             announced, announced_notifications = await _deferred_first_seen(session, listing, snapshot)
             if announced:
                 await session.flush()
@@ -1937,10 +2159,13 @@ async def _upsert_item(
             if len(new_release) < len(old_release) and old_release[: len(new_release)] == new_release:
                 continue
             # Precision reveal (inverse of the shorthand drop): the detail page
-            # spells out the full build of the very release the list API
-            # abbreviated (1.8 -> 1.8.85.127, WeChat mini-game runtime).
-            # Adopting the fuller spelling is housekeeping on an unchanged
-            # release — heal silently instead of announcing a fake update.
+            # spells out the zero-padded full build of the very release the
+            # list API abbreviated (4.34 -> 4.34.0.8979). Adopting the fuller
+            # spelling is housekeeping on an unchanged release — heal silently
+            # instead of announcing a fake update. A non-zero first extension
+            # segment (6.5 -> 6.5.1) is a real patch: _precision_extended
+            # returns False and the change flows through the normal
+            # version_changed / bump-window path below.
             if _precision_extended(getattr(listing, field), new_value):
                 setattr(listing, field, new_value)
                 continue
@@ -2002,7 +2227,11 @@ async def _upsert_item(
     if item.raw_metadata.get(BACKOFF_MARKER) or item.raw_metadata.get("detail_verified"):
         _apply_detail_backoff(listing, item)
     listing.content_fingerprint = fingerprint
-    if item.raw_metadata.get("detail_verified") or preserved.get("first_seen_hold"):
+    # v11: only a detail-verified pass may complete a held first-seen
+    # announcement (the hold flag alone no longer re-offers the row). Hold
+    # rows are re-observed with detail proof by the poll rotation, so the
+    # announcement never depends on pure list-page evidence.
+    if item.raw_metadata.get("detail_verified"):
         announced, announced_notifications = await _deferred_first_seen(session, listing, snapshot)
         if announced:
             await session.flush()

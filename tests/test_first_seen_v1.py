@@ -203,8 +203,12 @@ async def test_baseline_reset_does_not_swallow_pending_first_seen(session) -> No
 async def test_flood_cap_holds_announcement_and_retries(session, monkeypatch) -> None:
     """P2 regression: when the rolling-window STORE_FIRST_SEEN budget is
     exhausted the new row still enters the catalog, but the announcement goes
-    on hold (NOT silenced): a later pass - even without fresh detail proof -
-    retries and announces once the budget frees up."""
+    on hold (NOT silenced): a later detail-verified pass retries and announces
+    once the budget frees up.
+
+    v11 语义收紧：hold 行必须有 detail 证据才补发（轮转保证 detail poll 会
+    到达），纯列表页证据不再补发——与 soft-404 门同一个证据标准，补发绝不
+    低于首次创建的要求。"""
     from app.services import collector_runner
 
     await _seed_baseline(session, "qihoo360")
@@ -238,10 +242,33 @@ async def test_flood_cap_holds_announcement_and_retries(session, monkeypatch) ->
     )
     assert total == 1
 
-    # Budget frees (window raises above the burst): the held row announces on
-    # a plain coarse pass - no detail re-verification required.
+    # Budget frees (window raises above the burst), but v11: a plain coarse
+    # pass (no detail proof) must NOT complete the held announcement any
+    # more — the row stays on hold, silently unchanged.
     monkeypatch.setattr(collector_runner.settings, "first_seen_announce_window_cap", 5)
-    retry = _coarse("3.0.0.2")
+    coarse_retry = _coarse("3.0.0.2")
+    coarse_retry.store_item_id = "7000000002"
+    outcome = await _upsert_item(session, coarse_retry, notify=True)
+    assert outcome.status == "unchanged"
+    held = await session.scalar(
+        select(StoreListing).where(StoreListing.store_item_id == "7000000002")
+    )
+    assert held.raw_metadata.get("first_seen_hold") is True
+    total = int(
+        (
+            await session.execute(
+                select(func.count()).select_from(DiscoveryEvent).where(
+                    DiscoveryEvent.event_type == EventType.STORE_FIRST_SEEN
+                )
+            )
+        ).scalar()
+        or 0
+    )
+    assert total == 1
+
+    # The next detail-verified pass brings the evidence the hold was waiting
+    # for and announces exactly once.
+    retry = _verified("3.0.0.2")
     retry.store_item_id = "7000000002"
     outcome = await _upsert_item(session, retry, notify=True)
     assert outcome.status == "new"

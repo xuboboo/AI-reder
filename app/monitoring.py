@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import insert, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.algorithms.scheduling import adaptive_next_check
@@ -37,6 +39,17 @@ logger = logging.getLogger(__name__)
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def monitor_event_dedupe_id(item_id: str, new_version: str, at: datetime, settings: Settings) -> str:
+    """确定性事件 ID：同 (item, version, 时间窗) 永远派生同一个 uuid5。
+
+    让 MonitorEvent 的主键本身成为幂等唯一约束——并发双执行（租约过期重投）
+    无论谁先落库，第二个必然撞主键，从而复用既有事件而不是再宣布一次。
+    """
+    window = max(settings.monitor_event_dedupe_window_minutes, 1) * 60
+    bucket = int(at.timestamp()) // window
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"radar:monitor-event:{item_id}:{new_version}:{bucket}"))
 
 
 def _observation_dict(row) -> dict[str, Any]:
@@ -76,9 +89,13 @@ async def process_monitor_task(session: AsyncSession, task: TaskRecord, settings
         and check_lease_expires
         and check_lease_expires > now
     ):
-        await session.rollback()
+        skipped_item_id = item.id  # rollback 会把 ORM 对象全部过期，先取值
+        await session.rollback()  # 释放 item 行锁（保留原语义）
+        # rollback 使 session 内所有对象（含 task）过期；不 refresh 的话
+        # complete_task 读 task.id 会抛 MissingGreenlet，任务空转直至 FAILED。
+        await session.refresh(task)
         return {
-            "item_id": item.id,
+            "item_id": skipped_item_id,
             "skipped": True,
             "reason": "another_check_is_running",
             "lease_expires_at": check_lease_expires.isoformat(),
@@ -150,7 +167,18 @@ async def process_monitor_task(session: AsyncSession, task: TaskRecord, settings
             low_identity=settings.review_low_identity_threshold,
             low_trust=settings.review_low_trust_threshold,
         )
-        review_pending = bool(settings.review_enabled and changed and assessment.requires_review)
+        # 基线门槛：首次基线没有旧版本可比，changed 恒为 False，历史实现直接
+        # 落库 current_version，完全绕过审核门——错误身份匹配可静默污染基线。
+        # 这里对基线场景复用审核阈值：置信度或选中证据身份分任一低于阈值，
+        # 即视为弱证据，强制走人工复核。
+        baseline_below_gate = baseline and (
+            fusion.confidence < settings.review_low_confidence_threshold
+            or selected.observation.identity_score < settings.review_low_identity_threshold
+        )
+        review_pending = bool(
+            settings.review_enabled
+            and ((changed and assessment.requires_review) or baseline_below_gate)
+        )
         review_id = None
         if review_pending:
             existing_review = await session.scalar(
@@ -181,6 +209,7 @@ async def process_monitor_task(session: AsyncSession, task: TaskRecord, settings
                         "fusion": fusion.explanation,
                         "selected_metadata": selected.observation.metadata,
                         "observations": [_observation_dict(row) for row in fusion.observations],
+                        "baseline_deferred": baseline_below_gate,
                     },
                     expires_at=utcnow() + timedelta(days=settings.review_expiry_days),
                 )
@@ -192,8 +221,11 @@ async def process_monitor_task(session: AsyncSession, task: TaskRecord, settings
             else:
                 review_id = existing_review.id
         else:
-            item.current_version = selected_version if baseline or changed else previous
-            item.normalized_version = normalize_version(item.current_version)
+            # 弱基线不落库（review_enabled 与否都一样）：保持 current_version=None，
+            # 宁可无基线也不静默收养一次错误匹配，条目下次检查重试更强的证据。
+            if not baseline_below_gate:
+                item.current_version = selected_version if baseline or changed else previous
+                item.normalized_version = normalize_version(item.current_version)
         item.confidence = fusion.confidence
         item.evidence_count = len(fusion.observations)
         item.last_success_at = utcnow()
@@ -220,6 +252,7 @@ async def process_monitor_task(session: AsyncSession, task: TaskRecord, settings
             **fusion.explanation,
             "diagnostics": diagnostics,
             "baseline": baseline,
+            "baseline_deferred": baseline_below_gate,
             "review_pending": review_pending,
             "review_id": review_id,
             "risk_assessment": {
@@ -242,23 +275,45 @@ async def process_monitor_task(session: AsyncSession, task: TaskRecord, settings
                 settings=settings,
             )
         if changed and not review_pending:
-            event = MonitorEvent(
-                workspace_id=item.workspace_id,
-                library_item_id=item.id,
-                check_id=check.id,
-                old_version=previous,
-                new_version=selected_version,
-                confidence=fusion.confidence,
-                payload_json={
-                    "evidence_source": selected.observation.source_type,
-                    "source_name": selected.observation.source_name,
-                    "source_url": selected.observation.source_url,
-                    "algorithm": fusion.explanation,
-                    "risk_score": assessment.risk_score,
-                },
-            )
-            session.add(event)
-            await session.flush()
+            # 执行级幂等：uuid5 确定性 ID 让 MonitorEvent 主键成为唯一约束，
+            # 并发双执行（租约过期重投）无论谁先落库，同 (item, version, 窗口)
+            # 只有一行事件、一套通知；后到者撞主键后复用既有事件再走通知入队
+            # （outbox 的 channel_key 含 event.id，天然去重）。窗口默认 24h：
+            # 同一次重投的双宣布被抑制属预期；同版本“回滚后再上线”落在窗口外
+            # 仍会重新通知，抑制一次是可接受的防噪取舍。
+            await session.flush()  # observations/item/check 先刷入外层事务，savepoint 回滚不丢
+            dedupe_id = monitor_event_dedupe_id(item.id, selected_version, now, settings)
+            try:
+                async with session.begin_nested():
+                    # Core INSERT 而非 ORM flush：ORM flush 失败会把 Session 事务
+                    # 标记为 PendingRollback（只能整笔回滚，会丢掉本次执行的
+                    # check/observations）；Core 语句失败只回滚 savepoint，外层事务
+                    # 完好，可就地复用既有事件。
+                    await session.execute(
+                        insert(MonitorEvent).values(
+                            id=dedupe_id,
+                            workspace_id=item.workspace_id,
+                            library_item_id=item.id,
+                            check_id=check.id,
+                            old_version=previous,
+                            new_version=selected_version,
+                            confidence=fusion.confidence,
+                            payload_json={
+                                "evidence_source": selected.observation.source_type,
+                                "source_name": selected.observation.source_name,
+                                "source_url": selected.observation.source_url,
+                                "algorithm": fusion.explanation,
+                                "risk_score": assessment.risk_score,
+                            },
+                        )
+                    )
+            except IntegrityError:
+                pass  # 主键已存在：先到执行的事件在下方复用
+            event = await session.get(MonitorEvent, dedupe_id)
+            if event is None:
+                # IntegrityError 但查无既有行（如 FK 违规）：不是幂等冲突，
+                # 交给外层失败路径处理。
+                raise RuntimeError("MonitorEvent 写入失败且无既有事件可复用")
             await enqueue_monitor_event_notifications(session, event, item, settings)
             event_id = event.id
         await session.commit()
@@ -271,6 +326,7 @@ async def process_monitor_task(session: AsyncSession, task: TaskRecord, settings
             "review_pending": review_pending,
             "risk_score": assessment.risk_score,
             "baseline": baseline,
+            "baseline_deferred": baseline_below_gate,
             "changed": changed,
             "old_version": previous,
             "selected_version": selected_version,
