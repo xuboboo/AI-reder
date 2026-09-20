@@ -266,6 +266,13 @@ class StoreListing(Base):
     __table_args__ = (
         UniqueConstraint("source", "store_item_id", name="uq_listing_source_item"),
         Index("ix_listing_source_last_seen", "source", "last_seen_at"),
+        # detail 轮转查询永远带 source 等值过滤、再按 detail_verified_at ASC
+        # NULLS FIRST 排序（strict-FIFO，见 collector_runner._poll_rotation_ordering），
+        # 所以复合 (source, detail_verified_at) 是唯一会被真正利用的形态；单列
+        # detail_verified_at 索引只会放大每次轮转写入的维护成本。名字沿用 0008
+        # 迁移里的同名复合索引，create_all 与迁移守卫按名去重不重复建；同时删掉
+        # 单列索引抵消新增复合的写放大，净索引数不变。
+        Index("ix_listing_detail_verified", "source", "detail_verified_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -296,7 +303,7 @@ class StoreListing(Base):
     # When the store detail page was last fetched for this listing. Drives the
     # known-id detail poll (full build number detection); NULL rows are picked
     # first, then oldest first.
-    detail_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    detail_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     raw_metadata: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
     software: Mapped[SoftwareEntity | None] = relationship(back_populates="listings")
@@ -432,7 +439,9 @@ class SourceExclusion(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     source: Mapped[str] = mapped_column(String(32), index=True)
-    store_item_id: Mapped[str] = mapped_column(String(64))
+    # 与同族 store_listings / watched_items 的 store_item_id（String(300)）对齐：
+    # 这里存的是门店原始 id，宽度必须容得下所有来源。
+    store_item_id: Mapped[str] = mapped_column(String(300))
     reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
@@ -816,6 +825,11 @@ class EmailReportSettings(Base):
     last_report_disappeared_count: Mapped[int] = mapped_column(Integer, default=0)
     last_report_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+    # Backoff gate for failed digests: earliest time the worker may retry.
+    # NULL means "no backoff" (legacy rows, first run, and after a successful
+    # send); the worker's claim clears it so a stale claim is not stuck on an
+    # outdated backoff.
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -924,6 +938,11 @@ class SoftwareHeatSnapshot(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     run_id: Mapped[str] = mapped_column(ForeignKey("software_heat_runs.id", ondelete="CASCADE"), index=True)
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    # 刻意不加 FK（决策记录）：快照是必须独立于实体生命周期存活的历史时间序列，
+    # 实体改名/合并/删除都不能断链；写入侧允许 "" 哨兵（software_heat.py 的
+    # sid_by_name.get(kw, "")），且历史悬挂 id 会让 PG 的 ADD CONSTRAINT 直接
+    # 失败。完整性由写入时的实时实体查询保证，由 scripts/check_heat_orphans.py
+    # 只读巡检兜底。
     software_id: Mapped[str] = mapped_column(String(36), index=True)
     keyword: Mapped[str] = mapped_column(String(300))
     monthly_pv: Mapped[int] = mapped_column(Integer, default=0)

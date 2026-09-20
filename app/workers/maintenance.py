@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, or_, select, update
 from app.collectors.qihoo360 import APPID_RE
 from app.config import get_settings
 from app.db import SessionLocal, init_db
-from app.models import ArtifactVerification, CrawlRun, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, NotificationOutbox, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
+from app.models import ArtifactVerification, CrawlRun, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, MonitoringCheck, NotificationOutbox, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
 from app.services.collector_runner import _lease_owner_alive
 from app.services.heartbeat import heartbeat_context
 from app.services.runtime_monitoring import ensure_utc
@@ -167,6 +167,38 @@ async def recover_stale_tasks() -> int:
         return len(rows)
 
 
+async def recover_stale_monitor_checks() -> int:
+    """Close MonitoringCheck rows stuck in RUNNING after a worker crash.
+
+    process_monitor_task 先以 RUNNING 提交 check，只有终态路径写
+    SUCCEEDED/FAILED；硬杀/OOM/事件循环取消会让行永久 RUNNING——条目历史 UI
+    永远显示未完成检查。与 recover_stale_tasks 同哲学：超过两倍 item lease
+    的年龄即定性（活检查被 monitor_item_lease_seconds 硬界住，到期后任务本
+    就会被重派，不可能是活检查）。
+    """
+    settings = get_settings()
+    now = utcnow()
+    orphan_before = now - timedelta(seconds=max(settings.monitor_item_lease_seconds * 2, 600))
+    statement = (
+        select(MonitoringCheck)
+        .where(
+            MonitoringCheck.status == TaskStatus.RUNNING,
+            MonitoringCheck.created_at < orphan_before,
+        )
+        .order_by(MonitoringCheck.created_at)
+        .limit(settings.maintenance_batch_size)
+        .with_for_update(skip_locked=True)
+    )
+    async with SessionLocal() as session:
+        rows = list((await session.scalars(statement)).all())
+        for check in rows:
+            check.status = TaskStatus.FAILED
+            check.error = check.error or "检查执行中断（进程崩溃或重启），由维护进程收敛"
+            check.finished_at = now
+        await session.commit()
+        return len(rows)
+
+
 async def recover_source_leases() -> int:
     """Reclaim expired collector leases and close orphaned RUNNING crawl runs.
 
@@ -195,13 +227,16 @@ async def recover_source_leases() -> int:
             elif (
                 lease_expires
                 and state.lease_owner
-                and not _lease_owner_alive(state.lease_owner)
+                and _lease_owner_alive(state.lease_owner) is False
             ):
-                # The owner process is verifiably dead (hard kill / restart):
+                # The owner process is *verifiably* dead (hard kill / restart):
                 # reclaim now instead of stalling the scheduled run chain until
                 # the natural expiry (2026-09-03 incident: a 02:17 orphan lease
-                # blocked every full run until 04:47). Remote-host and
-                # unreadable owners keep waiting for expiry.
+                # blocked every full run until 04:47). 三态: 探测失败（None，
+                # 受保护进程 / GetProcessTimes 失败 / /proc 不可读）不构成
+                # 死亡证据——曾经的布尔判定把探测失败当死亡，抢走活 owner 的
+                # 150min 租约并把仍 RUNNING 的 CrawlRun 判孤儿 → 双爬。
+                # Remote-host owners keep waiting for expiry.
                 state.lease_owner = None
                 state.lease_expires_at = None
                 reclaimed_sources.add(state.source)
@@ -303,13 +338,25 @@ async def cleanup_history() -> dict[str, int]:
         # Long retention kept forensic noise: every worker restart left a dead row and
         # "stale instance" alerts stayed red for days. Prune anything past the live cutoff
         # plus a short grace, while still sweeping ancient rows via retention.
-        heartbeat_stale_before = now - timedelta(seconds=max(settings.service_heartbeat_stale_seconds * 3, 180))
+        # Deliberately decoupled from runtime_monitoring's stale window
+        # (service_heartbeat_stale_seconds = 45s): that window only classifies
+        # heartbeats stale/healthy for alerting, this one decides row deletion.
+        # The old max(3x stale, 180s)=3min threshold deleted live processes whose
+        # heartbeat writes stalled behind a congested DB, flipping prometheus
+        # absent checks into false "service down" alerts until re-registration;
+        # 900s (~20x the stale window, ~60 missed heartbeat periods) tolerates a
+        # stall without ever hiding a genuinely dead process for long.
+        heartbeat_stale_before = now - timedelta(seconds=settings.service_heartbeat_delete_after_seconds)
+        # No IS NULL branch on purpose: last_seen_at is NOT NULL by schema
+        # (model default + create_all everywhere; prod PG verified
+        # is_nullable=NO, zero null rows), so a null-residue row cannot exist
+        # and the branch inherited from the pre-v11 code was dead.
+        # test_heartbeat_cleanup_v11 guards the premise.
         heartbeat_result = await session.execute(
             delete(ServiceHeartbeat).where(
                 or_(
                     ServiceHeartbeat.last_seen_at < heartbeat_before,
                     ServiceHeartbeat.last_seen_at < heartbeat_stale_before,
-                    ServiceHeartbeat.last_seen_at.is_(None),
                 )
             )
         )
@@ -586,10 +633,17 @@ async def main() -> None:
             while True:
                 try:
                     recovered = await recover_stale_tasks()
+                    stale_checks = await recover_stale_monitor_checks()
                     leases = await recover_source_leases()
                     cleaned = await cleanup_history()
-                    if recovered or leases or any(cleaned.values()):
-                        logger.info("maintenance recovered=%s source_leases=%s cleaned=%s", recovered, leases, cleaned)
+                    if recovered or leases or stale_checks or any(cleaned.values()):
+                        logger.info(
+                            "maintenance recovered=%s stale_checks=%s source_leases=%s cleaned=%s",
+                            recovered,
+                            stale_checks,
+                            leases,
+                            cleaned,
+                        )
                     now = utcnow()
                     if now - last_link_verify >= timedelta(hours=settings.source_link_verify_interval_hours):
                         cleared = await verify_source_detail_links()
