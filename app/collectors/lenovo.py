@@ -40,6 +40,12 @@ API_DETAIL = "app/details"
 
 # Consecutive empty pages before a category walk is considered exhausted.
 EMPTY_STOP = 5
+# Consecutive same-content pages (zero new ids) before a category's deep
+# pagination is treated as server-side clamped: the store re-serves its tail
+# instead of advancing, which advances `skip` forever without adding rows —
+# so progress must be measured in unique ids, and repeated pages must cut the
+# category short instead of silently losing its tail.
+STALLED_PAGES_STOP = 2
 # The web UI tags every row with tagId -1 meaning "all tags"; mirror that so
 # the walk never excludes rows the store shows by default.
 TAG_ID_ALL = "-1"
@@ -312,6 +318,14 @@ class LenovoCollector(BaseCollector):
                 failed_pages.append("class_list malformed")
                 interrupted_reason = interrupted_reason or "class_list_failed"
             else:
+                if len(data) > max_categories:
+                    # The slice below silently drops whole store categories
+                    # while categories_completed keeps matching the walked
+                    # subset, so completed would stay True — surface it.
+                    failed_pages.append(
+                        f"class_list truncated: {len(data)} returned, walking first {max_categories}"
+                    )
+                    interrupted_reason = interrupted_reason or "category_list_truncated"
                 for cat in data[:max_categories]:
                     cat_id = str(cat.get("classId") or "")
                     name = clean_text(str(cat.get("className") or ""))
@@ -332,13 +346,21 @@ class LenovoCollector(BaseCollector):
                     collected.setdefault(item.store_item_id, item)
 
         # 3) Full catalog walk: page every category to its reported count —
-        # no hot-list truncation, tagId=-1 means "all tags".
+        # no hot-list truncation, tagId=-1 means "all tags". Progress is
+        # measured in unique ids per category, because a server-side clamp
+        # re-serves the same tail forever: `skip` advances while coverage
+        # does not, and the old skip-based completion would call that done.
         for cat_id, cat_name in category_plan:
             skip = 0
             empties = 0
+            stalled_pages = 0
             cat_count: int | None = None
+            # Fresh per category, so ids first discovered by the homepage
+            # section (which only setdefaults into the global `collected`)
+            # never leak into a category's coverage count.
+            cat_ids: set[str] = set()
             while empties < empty_stop:
-                if cat_count is not None and skip >= cat_count:
+                if cat_count is not None and len(cat_ids) >= cat_count:
                     break
                 resp = await _list_request(
                     API_CLASS_APPS,
@@ -361,12 +383,32 @@ class LenovoCollector(BaseCollector):
                         break
                 else:
                     empties = 0
+                    new_ids = 0
                     for app in apps:
                         item = self._item_from_app_row(app, f"class#{cat_id}")
+                        # Coverage counts every row carrying an id (a name-less
+                        # row still proves the page moved); collection keeps its
+                        # stricter id+name gate below.
+                        if item.store_item_id and item.store_item_id not in cat_ids:
+                            cat_ids.add(item.store_item_id)
+                            new_ids += 1
                         if item.store_item_id and item.name:
                             collected.setdefault(item.store_item_id, item)
+                    if new_ids == 0:
+                        stalled_pages += 1
+                        if stalled_pages >= STALLED_PAGES_STOP:
+                            # Left alone, the clamp would page identical tail
+                            # content until the page cap: cut the category here
+                            # and let the missing unique rows fail `completed`.
+                            failed_pages.append(
+                                f"category#{cat_id} pagination stalled (count={cat_count}, unique={len(cat_ids)})"
+                            )
+                            interrupted_reason = interrupted_reason or "deep_pagination_clamped"
+                            break
+                    else:
+                        stalled_pages = 0
                 skip += len(apps)
-            if (cat_count is not None and skip >= cat_count) or empties >= empty_stop:
+            if (cat_count is not None and len(cat_ids) >= cat_count) or empties >= empty_stop:
                 categories_completed += 1
 
         self.walk_report = {

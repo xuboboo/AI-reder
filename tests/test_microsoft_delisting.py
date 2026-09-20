@@ -5,6 +5,9 @@
 # first 404 -> msstore_404 stamp persisted silently; second consecutive
 # 404 -> listing deactivated + one STORE_DISAPPEARED event; a later
 # detail-verified enrichment resurrects the row via the dormant guard.
+# The qihoo360 dead-link flow in this file mirrors the same two-round
+# discipline (v11): the first soft-404 only stamps, the second consecutive
+# stamp nulls detail_url.
 from __future__ import annotations
 
 import pytest
@@ -156,13 +159,24 @@ def _qihoo360_item(version: str | None, dead: bool) -> CollectedItem:
     )
 
 
-async def test_qihoo360_dead_link_nulls_detail_url_and_row_stays(session) -> None:
+async def test_qihoo360_dead_link_requires_two_rounds(session) -> None:
     # Seed a healthy 360 row.
     await _persist_and_refresh(session, _qihoo360_item("5.3.5", dead=False))
     listing = await session.scalar(select(StoreListing))
     assert listing is not None and listing.detail_url is not None
 
-    # A content-verified soft-404 shell: detail_url nulled IN-RUN so the
+    # First soft-404 round (v11 two-round semantics, mirroring the microsoft
+    # 404×2 rule): stamp persisted only — detail_url stays, row stays active,
+    # no DISAPPEARED event. A redesigned/trimmed page thus heals on the next
+    # healthy verification instead of being frozen out on one bad round.
+    await _persist_and_refresh(session, _qihoo360_item(None, dead=True))
+    await session.refresh(listing)
+    assert listing.detail_url is not None
+    assert listing.is_active is True
+    assert listing.raw_metadata.get("qihoo360_dead_link") is not None
+    assert await _count_disappeared(session) == 0
+
+    # Second consecutive soft-404 round: detail_url nulled IN-RUN so the
     # poll query excludes the row from the next crawl (no re-burn), but the
     # row itself stays active and no DISAPPEARED event is minted.
     await _persist_and_refresh(session, _qihoo360_item(None, dead=True))

@@ -58,6 +58,13 @@ MAINLIST_ROW_RE = re.compile(r"https?://baoku\.360\.cn/([a-z0-9]{4,8})/(\d+)\.ht
 BAOKU_CATS: tuple[str, ...] = tuple(slug for slug, _ in BAOKU_CATEGORIES)
 
 EMPTY_STOP = 5
+# Server-side clamps: the aggregate walk advances by page=N, but a clamp serves
+# the same rows forever, so page count grows while the unique-id set is frozen.
+# Counting "rows received" used to sum repeated pages straight up to the
+# reported total → completed=True over a partial catalog. Judge progress by
+# unique ids instead: CLAMP_STALL_PAGES consecutive all-duplicate pages stop
+# the walk with an explicit failure.
+CLAMP_STALL_PAGES = 2
 # MainList sids are numeric of any length — short sids (e.g. "25" 腾讯视频, "202"
 # K-Lite) are real software with working detail pages. Generate detail_url for
 # every numeric sid; dead links are cleaned later by maintenance's link
@@ -194,7 +201,8 @@ class Qihoo360Collector(BaseCollector):
         # mainList parser is kept for manifest-based backfills.
         for slug, cat_name in frozenset({("<aggregate>", "全部")}):
             empties = 0
-            seen = 0
+            cat_ids: set[str] = set()
+            stalled_pages = 0
             cat_total: int | None = None
             page = 1
             while empties < EMPTY_STOP:
@@ -210,22 +218,37 @@ class Qihoo360Collector(BaseCollector):
                     empties += 1
                 else:
                     empties = 0
-                    seen += len(items)
+                    # Progress = unique ids, not rows received: a clamp keeps
+                    # serving the same rows forever, which row counting would
+                    # sum straight up to the reported total.
+                    page_ids = {item.store_item_id for item in items}
+                    new_ids = page_ids - cat_ids
+                    cat_ids |= page_ids
+                    if not new_ids:
+                        stalled_pages += 1
+                        if stalled_pages >= CLAMP_STALL_PAGES:
+                            failed_pages.append(
+                                f"aggregate stalled: total={cat_total} unique={len(cat_ids)} page={page}"
+                            )
+                            interrupted_reason = interrupted_reason or "deep_pagination_clamped"
+                            break
+                    else:
+                        stalled_pages = 0
                     for item in items:
                         collected[item.store_item_id] = item
                 page += 1
                 await asyncio.sleep(0.30)
-                if cat_total is not None and seen >= cat_total:
+                if cat_total is not None and len(cat_ids) >= cat_total:
                     break
             if cat_total is not None:
-                walked_out = seen >= cat_total
+                walked_out = len(cat_ids) >= cat_total
             else:
                 walked_out = empties >= EMPTY_STOP
             if walked_out:
                 categories_completed += 1
             else:
                 if not any("soft/list?catId=0" in page for page in failed_pages):
-                    failed_pages.append(f"aggregate incomplete: total={cat_total} seen={seen}")
+                    failed_pages.append(f"aggregate incomplete: total={cat_total} unique={len(cat_ids)}")
                 interrupted_reason = interrupted_reason or "category_truncated"
         self.walk_report = {
             "completed": categories_completed == 1 and not failed_pages,
@@ -277,9 +300,10 @@ class Qihoo360Collector(BaseCollector):
                     item.raw_metadata["detail_error"] = str(exc)
                     if "soft-404" in str(exc):
                         # Content-verified dead link (404 title / tiny shell).
-                        # Stamp it so the runner nulls detail_url now — dead
-                        # ids never verify, so they would otherwise top the
-                        # poll rotation and re-burn the budget every crawl.
+                        # 落戳供 runner 做两轮确认，每轮刷新时间戳；连续两轮
+                        # 软 404 才由 runner 置空 detail_url（对齐 microsoft
+                        # 404×2 口径），单轮误杀可被下一轮健康验证自愈——死
+                        # id 永远不会 verify，否则每轮都霸占轮转头部重烧预算。
                         item.raw_metadata["qihoo360_dead_link"] = datetime.now(timezone.utc).isoformat()
             return item
 

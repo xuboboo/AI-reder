@@ -28,6 +28,18 @@ LUBAN_PAGE_PATIENT_RETRIES = 2
 LUBAN_STALL_RETRY_WAIT_SECONDS = 30.0
 LUBAN_MAX_STALL_SECONDS = 900.0
 LUBAN_MAX_CONSECUTIVE_DEAD_PAGES = 3
+# Deep-pagination clamp detection: luban has been observed to clamp deep
+# offsets back to the tail page, so the walk keeps "advancing" offset by
+# len(list) while the unique-id set has stopped growing — offset then reaches
+# total with a partial catalog, the run reports completed, and the
+# notification baseline closes over a silently missing tail. Two consecutive
+# all-duplicate pages mean the offset is fictional: stop trusting it and
+# report the stall instead of pretending the walk finished.
+LUBAN_STALL_PAGE_LIMIT = 2
+# Completion-guard slack: rows without a usable sid are filtered out, so
+# items_seen may legitimately trail total by a hair; tolerate max(10, 1%)
+# shortfall before disqualifying an "offset reached total" completion.
+LUBAN_WALK_TOTAL_SLACK_RATIO = 0.01
 
 
 class TencentCollector(BaseCollector):
@@ -267,6 +279,7 @@ class TencentCollector(BaseCollector):
         stall_seconds = 0.0
         patient_retries = 0
         consecutive_dead_pages = 0
+        stall_pages = 0
         while page_count < self.settings.tencent_max_list_pages:
             url = f"{api_url}?c=0&sort=0&offset={offset}&limit=100&noplugin=0"
             try:
@@ -324,6 +337,7 @@ class TencentCollector(BaseCollector):
                 total = int(data.get("total") or 0)
                 logger.info("tencent luban total=%s", total)
             evidence = (response.content, response.status_code, response.headers.get("content-type"), dict(response.headers))
+            known_before_page = len(candidates)
             for it in lst:
                 sid = str(it.get("s") or "")
                 if not sid:
@@ -348,6 +362,25 @@ class TencentCollector(BaseCollector):
                 )
                 candidates[sid] = item
                 list_evidence[sid] = evidence
+            # The request cursor still advances by len(list) (the API demands
+            # it), but progress is judged by unique ids: a page of nothing but
+            # already-seen sids means the server clamped the offset back to the
+            # tail instead of skipping ahead.
+            fresh = len(candidates) - known_before_page
+            if lst and fresh == 0:
+                stall_pages += 1
+                if stall_pages >= LUBAN_STALL_PAGE_LIMIT:
+                    # offset has NOT been advanced yet, so it points at the
+                    # start of the stalled page.
+                    walk_interrupted_at = offset
+                    walk_interrupted_reason = "deep_pagination_clamped"
+                    logger.error(
+                        "tencent luban walk clamped offset=%s unique=%d total=%s: server repeats the same page",
+                        offset, len(candidates), total,
+                    )
+                    break
+            else:
+                stall_pages = 0
             offset += len(lst)
             if total is not None and total > 0 and offset >= total:
                 walk_completed = True
@@ -373,6 +406,17 @@ class TencentCollector(BaseCollector):
             # Page budget ran out before the API reported the catalog end.
             walk_interrupted_at = offset
             walk_interrupted_reason = "page_cap_reached"
+        if (
+            walk_completed
+            and total
+            and len(candidates) < total - max(10, int(total * LUBAN_WALK_TOTAL_SLACK_RATIO))
+        ):
+            # The offset reached the reported total, but unique ids fell short
+            # of it beyond the filtering slack: the walk skimmed a clamped or
+            # sliding window instead of covering the catalog, so "completed"
+            # would have closed the notification baseline over missing items.
+            walk_completed = False
+            walk_interrupted_reason = "items_seen_below_total"
         self.walk_report = {
             "completed": walk_completed,
             "total": total,

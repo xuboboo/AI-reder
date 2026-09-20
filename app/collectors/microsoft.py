@@ -54,6 +54,12 @@ BAD_VERSIONS = frozenset({"unknown", "未知", "n/a", "-", "--"})
 # categories/publisherName/images/version.
 _DETAIL_STATE_WINDOW = 12000
 
+# Cap on how many occurrences of THIS product's productId are evaluated as
+# blob anchors per detail page. Real pages repeat the id a handful of times
+# (main blob plus recommendation widgets); the cap keeps a pathological or
+# hostile page from turning the fallback parse into unbounded work.
+_DETAIL_MAX_ANCHORS = 5
+
 DETAIL_URL_TEMPLATE = "https://apps.microsoft.com/detail/{pid}?hl=zh-CN&gl=CN"
 
 
@@ -430,12 +436,16 @@ class MicrosoftStoreCollector(BaseCollector):
         publisherName, images, display version). Fields are read from the
         window following "productId":"<pid>" so unrelated page state (also
         featured apps, tracking blobs) cannot leak in.
+
+        The page may embed productId several times — our own blob, but also
+        recommendation cards for OTHER products. Each occurrence of THIS pid
+        anchors one candidate window whose right edge stops at the next
+        foreign productId, fields are extracted per window (never spliced
+        across windows), and windows that disagree on the title reject the
+        whole page instead of pinning a foreign product's fields onto this
+        row. Any rejection raises, so the row stays unverified and retries.
         """
         pid = base.store_item_id
-        match = re.search(rf'"productId":"{re.escape(pid)}"', html, re.I)
-        if not match:
-            raise CollectorError(f"microsoft detail page has no product state: {detail_url}")
-        window = html[match.start() : match.start() + _DETAIL_STATE_WINDOW]
 
         def grab(pattern: str, limit: int = 0) -> str | None:
             found = re.search(pattern, window)
@@ -444,22 +454,66 @@ class MicrosoftStoreCollector(BaseCollector):
             value = _unescape_json_string(found.group(1))
             return (value[:limit] if limit else value) or None
 
-        # Escape-aware captures: (?:[^"\\]|\\.)* keeps an escaped quote
-        # inside the value instead of stopping the match at the quote and
-        # feeding a dangling backslash into _unescape_json_string.
-        title = grab(r'"title":"((?:[^"\\]|\\.){1,300}?)"')
-        publisher = grab(r'"publisherName":"((?:[^"\\]|\\.){1,300}?)"')
-        description = grab(r'"description":"((?:[^"\\]|\\.){1,4000}?)"', 1200)
-        icon = grab(r'"imageType":"[Ll]ogo"\s*,\s*"url":"((?:[^"\\]|\\.){1,500}?)"')
-        if not icon:
-            icon = grab(r'"imageType":"[Bb]ox[Aa]?[Rr]t"\s*,\s*"url":"((?:[^"\\]|\\.){1,500}?)"')
-        version = _coerce_version(grab(r'"version":"([0-9][\w.+-]{0,39})"'))
-        if not (title or publisher or description or icon or version):
-            # An anchor with zero readable fields is not evidence the page
-            # really describes this product (recommendation cards can carry
-            # the productId). Treat as a failure so the row stays unverified
-            # and retries instead of announcing workbook data as verified.
+        # Step 1: anchors. Only occurrences of THIS pid may anchor a field
+        # window; foreign productIds merely act as window boundaries below.
+        marks = list(re.finditer(r'"productId":"([^"]{1,64})"', html, re.I))
+        anchors = [m for m in marks if m.group(1).casefold() == pid.casefold()][:_DETAIL_MAX_ANCHORS]
+        if not anchors:
+            raise CollectorError(f"microsoft detail page has no product state: {detail_url}")
+        foreign_starts = sorted(m.start() for m in marks if m.group(1).casefold() != pid.casefold())
+
+        # Step 2: one candidate per anchor; every field comes from the same
+        # window, never spliced across windows.
+        candidates: list[tuple[int, dict[str, str | None]]] = []
+        for anchor in anchors:
+            right = anchor.start() + _DETAIL_STATE_WINDOW
+            # The window's right edge stops at the next FOREIGN productId:
+            # a recommendation card embeds its own productId exactly where
+            # its fields begin, so without this cut the 12KB window would
+            # swallow the card's title/publisherName/version and pin them
+            # onto this row. The card's id sits behind our blob's fields,
+            # so cutting there trims exactly the foreign fields, never ours.
+            next_foreign = next((start for start in foreign_starts if start > anchor.start()), None)
+            if next_foreign is not None:
+                right = min(right, next_foreign)
+            window = html[anchor.start() : right]
+            # Escape-aware captures: (?:[^"\\]|\\.)* keeps an escaped quote
+            # inside the value instead of stopping the match at the quote and
+            # feeding a dangling backslash into _unescape_json_string.
+            title = grab(r'"title":"((?:[^"\\]|\\.){1,300}?)"')
+            publisher = grab(r'"publisherName":"((?:[^"\\]|\\.){1,300}?)"')
+            description = grab(r'"description":"((?:[^"\\]|\\.){1,4000}?)"', 1200)
+            icon = grab(r'"imageType":"[Ll]ogo"\s*,\s*"url":"((?:[^"\\]|\\.){1,500}?)"')
+            if not icon:
+                icon = grab(r'"imageType":"[Bb]ox[Aa]?[Rr]t"\s*,\s*"url":"((?:[^"\\]|\\.){1,500}?)"')
+            version = _coerce_version(grab(r'"version":"([0-9][\w.+-]{0,39})"'))
+            fields = {"title": title, "publisher": publisher, "description": description, "icon": icon, "version": version}
+            field_count = sum(1 for value in fields.values() if value)
+            # An anchor window with zero readable fields is not evidence the
+            # page really describes this product (recommendation cards can
+            # carry the productId too); it simply yields no candidate.
+            if field_count:
+                candidates.append((field_count, fields))
+
+        # Step 3: acceptance. No candidate at all means no window actually
+        # described this product — treat as a failure so the row stays
+        # unverified and retries instead of announcing workbook data as
+        # verified. Conflicting titles across windows mean the page carries
+        # more than one product's state (e.g. two id mentions, one stale);
+        # fail closed rather than guess which window is the real blob.
+        if not candidates:
             raise CollectorError(f"microsoft detail page state blob unreadable: {detail_url}")
+        titles = {fields["title"].casefold() for _, fields in candidates if fields["title"]}
+        if len(titles) > 1:
+            raise CollectorError(f"microsoft detail page ambiguous product state: {detail_url}")
+        # Richest window wins (ties: the earliest anchor); fields are taken
+        # from that single window only.
+        fields = max(candidates, key=lambda entry: entry[0])[1]
+        title = fields["title"]
+        publisher = fields["publisher"]
+        description = fields["description"]
+        icon = fields["icon"]
+        version = fields["version"]
         if title:
             base.name = title
         if publisher:
@@ -629,6 +683,19 @@ class MicrosoftStoreCollector(BaseCollector):
         # such failures recur) keep the source baseline open forever, which
         # suppresses all notifications. Enrichment health is reported in
         # enrich_failed; failed batches self-heal via the poll rotation.
+        # Structured enrichment diagnosis for the runner's health escalation
+        # (see collector_runner._enrichment_escalation). Precedence follows the
+        # failure surface: full outage > partial batch failure > fallback-only
+        # failure. completed stays unconditionally True — the degradation only
+        # travels as a diagnosis, never as walk completeness.
+        if all_batches_failed:
+            enrich_failed_reason = "displaycatalog_outage"
+        elif failed_batches:
+            enrich_failed_reason = "batches_failed"
+        elif fallback_failures:
+            enrich_failed_reason = "detail_fallback_failed"
+        else:
+            enrich_failed_reason = None
         self.walk_report = {
             "completed": True,
             "pages": page_count,
@@ -637,6 +704,8 @@ class MicrosoftStoreCollector(BaseCollector):
             "new": len(unknown_ids),
             "detail_fallback": len(unresolved),
             "enrich_failed": bool(failed_batches) or bool(fallback_failures),
+            "enrich_failed_reason": enrich_failed_reason,
+            "batches_total": total_batches,
             "fallback_deferred": deferred_fallback,
             "failed_batches": failed_batches[:20],
             "failed_fallback": fallback_failures[:20],
