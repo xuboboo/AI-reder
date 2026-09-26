@@ -10,6 +10,11 @@ Usage:
     python scripts/import_baoku_manifest.py --xlsx "PATH.xlsx"            # dry-run preview
     python scripts/import_baoku_manifest.py --xlsx PATH.xlsx --apply       # upsert catalog rows
     python scripts/import_baoku_manifest.py --xlsx PATH.xlsx --apply --enrich --limit 500
+    python scripts/import_baoku_manifest.py --json q360_snapshot_*.json --apply   # snapshot capture
+
+Excluded sids (source_exclusions) and nameless rows are filtered before the
+upsert — the runner drops exclusions pre-upsert, but this script drives
+_upsert_item directly.
 
 Writes under the qihoo360 source (upsert with the same _upsert_item pipeline
 as crawl runs, so dedup/version events/baseline guards all apply). detail_verified
@@ -21,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import sys
 from pathlib import Path
@@ -58,6 +64,23 @@ def load_manifest(path: Path) -> list[tuple[str, str, str, str]]:
     return rows
 
 
+def load_snapshot(path: Path) -> list[tuple[str, str, str, str]]:
+    """Load a q360_snapshot_*.json capture (scripts/qihoo360_full_audit.py).
+
+    Returns the same (category_name, sid, name, detail_url) rows as
+    load_manifest. Rows without a captured name are dropped by the caller —
+    an empty name would overwrite the stored one during upsert.
+    """
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rows: list[tuple[str, str, str, str]] = []
+    for sid, entry in (data.get("sids") or {}).items():
+        slug = str((entry or {}).get("slug") or "xtgj")
+        category = str((entry or {}).get("category") or CATEGORY_NAMES.get(slug, slug))
+        name = str((entry or {}).get("name") or "").strip()
+        rows.append((category, sid, name, f"https://baoku.360.cn/{slug}/{sid}.html"))
+    return rows
+
+
 def summarize(rows: list[tuple[str, str, str, str]]) -> None:
     by_cat: dict[str, int] = {}
     sids: set[str] = set()
@@ -71,13 +94,43 @@ def summarize(rows: list[tuple[str, str, str, str]]) -> None:
 
 async def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--xlsx", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--xlsx", type=Path)
+    source.add_argument("--json", type=Path, dest="json_path",
+                        help="q360_snapshot_*.json from scripts/qihoo360_full_audit.py --capture")
     parser.add_argument("--apply", action="store_true", help="write into the catalog")
     parser.add_argument("--enrich", action="store_true", help="fetch detail pages for versions")
     parser.add_argument("--limit", type=int, default=0, help="stop after N rows (0 = all)")
     args = parser.parse_args()
 
-    rows = load_manifest(args.xlsx)
+    rows = load_manifest(args.xlsx) if args.xlsx else load_snapshot(args.json_path)
+    # Empty names must not reach the upsert: _item_payload would overwrite the
+    # stored name with "" (None-means-unobserved does not apply to "").
+    named = [row for row in rows if row[2]]
+    empty_named = len(rows) - len(named)
+    rows = named
+
+    # Never resurrect excluded sids: the runner drops exclusions BEFORE
+    # upsert, but this script calls _upsert_item directly, so the filter has
+    # to happen here (placeholder/榜单-only entries live in source_exclusions).
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.models import SourceExclusion
+
+    async with SessionLocal() as session:
+        excluded = set(
+            (
+                await session.execute(
+                    select(SourceExclusion.store_item_id).where(SourceExclusion.source == "qihoo360")
+                )
+            ).scalars().all()
+        )
+    skipped_excluded = sum(1 for row in rows if row[1] in excluded)
+    rows = [row for row in rows if row[1] not in excluded]
+
+    if empty_named or skipped_excluded:
+        logger.info("filtered: %d row(s) without name, %d excluded sid(s)", empty_named, skipped_excluded)
     summarize(rows)
     if not args.apply:
         print("dry-run: no changes (add --apply to import)")

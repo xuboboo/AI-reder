@@ -56,11 +56,17 @@ def _flip_category(pg, slug: str, name: str, total: int, catalog: dict) -> int:
     last_keys: set[str] = set()
     stalls = 0
     while guard < total + 120:
-        sids = pg.eval_on_selector_all(
+        rows = pg.eval_on_selector_all(
             "ul.mainList a",
-            "els => els.map(a => (a.getAttribute('href')||'').match(/\\/([a-z0-9]{4,8})\\/(\\d+)\\.html/)?.[2]).filter(Boolean)",
+            """els => els.map(a => {
+                const m = (a.getAttribute('href') || '').match(/\\/([a-z0-9]{4,8})\\/(\\d+)\\.html/);
+                if (!m) return null;
+                const h = a.querySelector('h3[title]') || a.querySelector('h3') || a.querySelector('h1');
+                const raw = (h ? (h.getAttribute('title') || h.textContent) : (a.getAttribute('title') || a.textContent)) || '';
+                return [m[2], raw.replace(/\\s+/g, ' ').trim()];
+            }).filter(Boolean)""",
         )
-        keys = set(sids)
+        keys = {sid for sid, _nm in rows}
         if keys and keys == last_keys:
             stalls += 1
             if stalls >= 3:  # stuck on a page (blocked / end reached)
@@ -68,9 +74,13 @@ def _flip_category(pg, slug: str, name: str, total: int, catalog: dict) -> int:
         else:
             stalls = 0
         last_keys = keys
-        for sid in sids:
-            catalog.setdefault(sid, {"slug": slug, "category": name})
-        collected += len(sids)
+        for sid, row_name in rows:
+            entry = catalog.setdefault(sid, {"slug": slug, "category": name})
+            # A sid may appear in several categories (duplicate tail pages);
+            # keep the first non-empty name ever seen.
+            if row_name and not entry.get("name"):
+                entry["name"] = row_name
+        collected += len(rows)
         if total and collected >= total:
             break
         try:
