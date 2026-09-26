@@ -290,8 +290,12 @@ class StoreListing(Base):
     # Version-bump confirmation window: {"candidate": "2.1.1.9", "old": "2.1.1.8",
     # "first_seen_at": iso}. A single observation of a higher version may be a
     # store-side publish-then-rollback; the update is only announced after a
-    # second poll still sees the candidate (anti-flap).
-    pending_version_bump: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    # second poll still sees the candidate (anti-flap). none_as_null=True: the
+    # JSON default binds None as jsonb 'null', so every rollback/consume left a
+    # SQL-non-null ghost row and IS NOT NULL stats overcounted pending bumps.
+    pending_version_bump: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
     download_reference: Mapped[str | None] = mapped_column(Text, nullable=True)
     icon_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     os_claimed: Mapped[str | None] = mapped_column(String(500), nullable=True)
