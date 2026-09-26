@@ -6,9 +6,11 @@ forever, repeated pages sum straight up to the reported data-total and the
 walk reports completed=True over a frozen catalog — silently missing
 everything past the clamp and closing the notification baseline.
 
-Now progress is judged by unique ids: two consecutive all-duplicate pages
-stop the walk with failed_pages / interrupted_reason="deep_pagination_clamped",
-and completion requires len(unique ids) >= the reported total.
+Now progress is judged by unique ids: a short duplicate streak only starts a
+bounded tail confirmation, because real tails can contain repeated pages before
+later pages reveal more rows. Eight consecutive all-duplicate pages stop the
+walk with failed_pages / interrupted_reason="deep_pagination_clamped", and
+completion requires len(unique ids) >= the reported total.
 """
 from __future__ import annotations
 
@@ -102,7 +104,7 @@ async def test_clamped_pages_stop_walk_with_failure() -> None:
     tenth of the catalog."""
     same_page = _sids(1, 10)
     collector = _AggregateCollector(
-        pages={1: same_page, 2: same_page, 3: same_page, 4: same_page},
+        pages={page: same_page for page in range(1, 10)},
         total=100,
     )
     items = await collector.collect()
@@ -113,6 +115,62 @@ async def test_clamped_pages_stop_walk_with_failure() -> None:
     assert any("aggregate stalled" in page for page in report["failed_pages"])
     assert report["items_seen"] == 10
     assert len(items) == 10
+
+
+async def test_duplicate_tail_probe_continues_when_later_page_has_new_ids() -> None:
+    """A short duplicate streak can occur before the server exposes more rows;
+    it must not be treated as a clamp immediately."""
+    first = _sids(1, 10)
+    collector = _AggregateCollector(
+        pages={
+            1: first,
+            2: first,
+            3: first,
+            4: _sids(11, 10),
+            5: _sids(21, 10),
+        },
+        total=30,
+    )
+    items = await collector.collect()
+
+    report = collector.walk_report
+    assert report["completed"] is True
+    assert report["interrupted_reason"] is None
+    assert report["failed_pages"] == []
+    assert report["items_seen"] == 30
+    assert len(items) == 30
+
+
+async def test_unknown_total_duplicate_tail_reaches_empty_end() -> None:
+    """The live aggregate has no usable total and can repeat rows on pages
+    443/444 before revealing more rows, then end with five empty pages."""
+    class _UnknownTotalCollector(_AggregateCollector):
+        async def fetch(self, url: str):
+            if "soft/list" not in url:
+                raise CollectorError(f"offline detail fetch: {url}")
+            self.list_calls.append(url)
+            page = int(url.split("page=")[1])
+            return _FakeResponse(_legacy_html(self._pages.get(page, [])), url)
+
+    collector = _UnknownTotalCollector(
+        pages={
+            1: [1, 2],
+            2: [1],
+            3: [2],
+            4: [3],
+            5: [3],
+        },
+        total=0,
+    )
+    items = await collector.collect()
+
+    report = collector.walk_report
+    assert report["completed"] is True
+    assert report["interrupted_reason"] is None
+    assert report["failed_pages"] == []
+    assert report["items_seen"] == 3
+    assert report["pages"] == 10
+    assert len(items) == 3
 
 
 async def test_fresh_ids_every_page_walk_to_total_completes() -> None:

@@ -62,9 +62,12 @@ EMPTY_STOP = 5
 # the same rows forever, so page count grows while the unique-id set is frozen.
 # Counting "rows received" used to sum repeated pages straight up to the
 # reported total → completed=True over a partial catalog. Judge progress by
-# unique ids instead: CLAMP_STALL_PAGES consecutive all-duplicate pages stop
-# the walk with an explicit failure.
+# unique ids instead. A short duplicate streak is not enough to stop: the real
+# tail can contain duplicate pages before later pages reveal more rows. Keep a
+# bounded confirmation window so a genuine clamp is still rejected without
+# mistaking a sparse tail for a server failure.
 CLAMP_STALL_PAGES = 2
+CLAMP_CONFIRM_PAGES = 8
 # MainList sids are numeric of any length — short sids (e.g. "25" 腾讯视频, "202"
 # K-Lite) are real software with working detail pages. Generate detail_url for
 # every numeric sid; dead links are cleaned later by maintenance's link
@@ -226,7 +229,14 @@ class Qihoo360Collector(BaseCollector):
                     cat_ids |= page_ids
                     if not new_ids:
                         stalled_pages += 1
-                        if stalled_pages >= CLAMP_STALL_PAGES:
+                        if stalled_pages == CLAMP_STALL_PAGES:
+                            logger.warning(
+                                "baoku aggregate duplicate streak page=%d unique=%d; "
+                                "continuing tail confirmation",
+                                page,
+                                len(cat_ids),
+                            )
+                        if stalled_pages >= CLAMP_CONFIRM_PAGES:
                             failed_pages.append(
                                 f"aggregate stalled: total={cat_total} unique={len(cat_ids)} page={page}"
                             )
