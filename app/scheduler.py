@@ -3,14 +3,30 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import signal
+from datetime import datetime, timezone
 from pathlib import Path
 
+from sqlalchemy import select
+
 from app.config import get_settings
-from app.db import init_db
-from app.services.collector_runner import recheck_hot_source, recheck_watch_source, run_collector
+from app.db import SessionLocal, init_db
+from app.models import CrawlRun, CrawlStatus, SourceState
+from app.services.collector_runner import (
+    make_lease_owner,
+    recheck_hot_source,
+    recheck_watch_source,
+    run_collector,
+)
 from app.services.heartbeat import heartbeat_context
 
 logger = logging.getLogger(__name__)
+
+# Operator stop protocol: restart tooling creates this file, the loop drains
+# (leases released, owned RUNNING runs closed) and exits cleanly. Signals are
+# the in-process alternative; the file works for detached Windows processes
+# that share no console.
+STOP_FILE = Path(__file__).resolve().parent.parent / "data" / "scheduler.stop"
 
 # Guard against duplicate scheduler instances. The launch environment may
 # start the same command twice (two interpreter copies in one job object);
@@ -140,6 +156,72 @@ def release_instance_lock() -> None:
     INSTANCE_LOCK.unlink(missing_ok=True)
 
 
+async def _stop_watcher(stop_event: asyncio.Event) -> None:
+    """Poll the operator stop-file; scripts restart via file, not signals."""
+    while not stop_event.is_set():
+        if STOP_FILE.exists():
+            logger.info("stop file detected: %s", STOP_FILE)
+            stop_event.set()
+            return
+        await asyncio.sleep(2.0)
+
+
+def _install_stop_signal_handlers(stop_event: asyncio.Event) -> None:
+    """Best-effort SIGINT/SIGBREAK -> stop_event.
+
+    asyncio does not implement add_signal_handler on Windows (Proactor), so
+    the plain signal module is used; SIGBREAK is what taskkill-less restarts
+    and closed consoles deliver. SIGINT replaces the default KeyboardInterrupt
+    with the same cooperative stop, so Ctrl+C now drains instead of stranding
+    the in-flight crawl as an orphan row.
+    """
+    loop = asyncio.get_running_loop()
+
+    def _request_stop(signum, frame) -> None:  # noqa: ARG001 (signal ABI)
+        loop.call_soon_threadsafe(stop_event.set)
+
+    for sig in (signal.SIGINT, getattr(signal, "SIGBREAK", None)):
+        if sig is None:
+            continue
+        try:
+            signal.signal(sig, _request_stop)
+        except (OSError, ValueError):  # not the main thread / unsupported
+            logger.warning("could not install stop handler for signal %s", sig)
+
+
+async def _graceful_drain(owner: str) -> int:
+    """Release the leases and close the RUNNING runs THIS process owns.
+
+    A force-killed scheduler leaves both behind: the lease blocks the next
+    scheduled run until expiry, and the RUNNING CrawlRun is only reclaimed as
+    an orphan after lease+10min (the 2026-09-24 restart stranded a lenovo run
+    row for ~2.6h and a dead scheduler once stalled discovery for ~21h). A
+    graceful stop cleans both in one pass keyed on the owner id, so restart
+    tooling that waits for a graceful exit never leaves orphans behind.
+    """
+    released = 0
+    async with SessionLocal() as session:
+        states = list(
+            (await session.scalars(select(SourceState).where(SourceState.lease_owner == owner))).all()
+        )
+        for state in states:
+            state.lease_owner = None
+            state.lease_expires_at = None
+        now = datetime.now(timezone.utc)
+        runs = list(
+            (await session.scalars(select(CrawlRun).where(CrawlRun.status == CrawlStatus.RUNNING))).all()
+        )
+        for run in runs:
+            if (run.metadata_json or {}).get("lease_owner") != owner:
+                continue
+            run.status = CrawlStatus.FAILED
+            run.finished_at = now
+            run.message = "scheduler graceful shutdown"
+            released += 1
+        await session.commit()
+    return released
+
+
 async def _run_source(source: str) -> tuple[str, object]:
     try:
         result = await run_collector(source)
@@ -235,67 +317,115 @@ async def scheduler_loop() -> None:
     # mismatch warning belongs in its log too (the API logs it at boot as well).
     for warning in settings.detail_poll_budget_warnings():
         logger.warning("configuration warning: %s", warning)
-    async with heartbeat_context("collector-scheduler", lane="catalog"):
-        while True:
-            now = loop.time()
-            # Fast-lane: re-check hot lists between full rounds so popular
-            # software build-level updates surface within ~1h, not ~4h. All
-            # sources share one cadence but keep independent candidate sets.
-            if (
-                enabled["tencent"]
-                or enabled["qihoo360"]
-                or enabled["lenovo"]
-                or enabled["microsoft"]
-            ) and now >= next_hot_recheck:
-                if settings.hot_recheck_background:
-                    # Backgrounded like the watch lane: a 3×300-detail pass
-                    # (minutes at request pacing) must not freeze due full
-                    # crawls and watch starts. The schedule flips immediately
-                    # instead of after all three passes finish, so the period
-                    # stays stable (interval, not interval + pass time);
-                    # single-source re-entry is debounced by hot_running.
-                    next_hot_recheck = now + hot_recheck_seconds
-                    for hot_source in ("tencent", "qihoo360", "lenovo"):
-                        if not enabled.get(hot_source) or hot_running[hot_source]:
+    stop_event = asyncio.Event()
+    _install_stop_signal_handlers(stop_event)
+    owner = make_lease_owner()
+    stop_watcher = asyncio.create_task(_stop_watcher(stop_event))
+    try:
+        async with heartbeat_context("collector-scheduler", lane="catalog"):
+            while not stop_event.is_set():
+                now = loop.time()
+                # Fast-lane: re-check hot lists between full rounds so popular
+                # software build-level updates surface within ~1h, not ~4h. All
+                # sources share one cadence but keep independent candidate sets.
+                if (
+                    enabled["tencent"]
+                    or enabled["qihoo360"]
+                    or enabled["lenovo"]
+                    or enabled["microsoft"]
+                ) and now >= next_hot_recheck:
+                    if settings.hot_recheck_background:
+                        # Backgrounded like the watch lane: a 3×300-detail pass
+                        # (minutes at request pacing) must not freeze due full
+                        # crawls and watch starts. The schedule flips immediately
+                        # instead of after all three passes finish, so the period
+                        # stays stable (interval, not interval + pass time);
+                        # single-source re-entry is debounced by hot_running.
+                        next_hot_recheck = now + hot_recheck_seconds
+                        for hot_source in ("tencent", "qihoo360", "lenovo"):
+                            if not enabled.get(hot_source) or hot_running[hot_source]:
+                                continue
+                            hot_running[hot_source] = True
+                            task = asyncio.create_task(_hot_worker(hot_source))
+                            hot_tasks.add(task)
+                            task.add_done_callback(hot_tasks.discard)
+                    else:
+                        # Legacy inline path: sequential awaits keep strict
+                        # ordering but block the loop; kept verbatim behind the
+                        # switch as a one-flip rollback.
+                        for hot_source in ("tencent", "qihoo360", "lenovo"):
+                            if not enabled.get(hot_source):
+                                continue
+                            try:
+                                stats = await recheck_hot_source(hot_source, settings)
+                                logger.info("hot recheck %s %s", hot_source, stats)
+                            except Exception:
+                                logger.exception("hot recheck failed %s", hot_source)
+                        next_hot_recheck = loop.time() + hot_recheck_seconds
+                # Watch lane: fire per source as an independent task so a long
+                # watch run never delays hot rechecks or full crawls.
+                if watch_recheck_seconds > 0:
+                    for w_source in ("tencent", "qihoo360", "lenovo", "microsoft"):
+                        if not enabled.get(w_source):
                             continue
-                        hot_running[hot_source] = True
-                        task = asyncio.create_task(_hot_worker(hot_source))
-                        hot_tasks.add(task)
-                        task.add_done_callback(hot_tasks.discard)
+                        if now >= next_watch[w_source] and not watch_running[w_source]:
+                            watch_running[w_source] = True
+                            task = asyncio.create_task(_watch_worker(w_source))
+                            watch_tasks.add(task)
+                            task.add_done_callback(watch_tasks.discard)
+                            next_watch[w_source] = loop.time() + watch_recheck_seconds
+                due = [source for source in intervals if enabled[source] and now >= next_run[source]]
+                if due:
+                    crawl = asyncio.create_task(
+                        asyncio.gather(*(_run_source(source) for source in due))
+                    )
+                    stop_wait = asyncio.create_task(stop_event.wait())
+                    done, _pending = await asyncio.wait(
+                        {crawl, stop_wait}, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if crawl in done:
+                        # The round finished before the stop request: process it
+                        # normally, then let the loop top see the stop flag.
+                        stop_wait.cancel()
+                        results = crawl.result()
+                        for source, result in results:
+                            # Avoid hammering a failing source while still recovering automatically.
+                            failures = getattr(result, "error_count", 1) if not isinstance(result, Exception) else 1
+                            multiplier = 2 if failures else 1
+                            next_run[source] = loop.time() + min(intervals[source] * multiplier, intervals[source] * 6)
+                    else:
+                        # Stop requested mid-round: cancelling propagates into
+                        # run_collector; the drain below releases the leases and
+                        # closes the stranded RUNNING rows keyed on our owner id
+                        # instead of waiting out the lease+orphan windows.
+                        logger.info("stop requested mid-round; cancelling due runs %s", due)
+                        crawl.cancel()
+                        await asyncio.gather(crawl, return_exceptions=True)
+                        break
                 else:
-                    # Legacy inline path: sequential awaits keep strict
-                    # ordering but block the loop; kept verbatim behind the
-                    # switch as a one-flip rollback.
-                    for hot_source in ("tencent", "qihoo360", "lenovo"):
-                        if not enabled.get(hot_source):
-                            continue
-                        try:
-                            stats = await recheck_hot_source(hot_source, settings)
-                            logger.info("hot recheck %s %s", hot_source, stats)
-                        except Exception:
-                            logger.exception("hot recheck failed %s", hot_source)
-                    next_hot_recheck = loop.time() + hot_recheck_seconds
-            # Watch lane: fire per source as an independent task so a long
-            # watch run never delays hot rechecks or full crawls.
-            if watch_recheck_seconds > 0:
-                for w_source in ("tencent", "qihoo360", "lenovo", "microsoft"):
-                    if not enabled.get(w_source):
-                        continue
-                    if now >= next_watch[w_source] and not watch_running[w_source]:
-                        watch_running[w_source] = True
-                        task = asyncio.create_task(_watch_worker(w_source))
-                        watch_tasks.add(task)
-                        task.add_done_callback(watch_tasks.discard)
-                        next_watch[w_source] = loop.time() + watch_recheck_seconds
-            due = [source for source in intervals if enabled[source] and now >= next_run[source]]
-            if due:
-                results = await asyncio.gather(*(_run_source(source) for source in due))
-                for source, result in results:
-                    # Avoid hammering a failing source while still recovering automatically.
-                    failures = getattr(result, "error_count", 1) if not isinstance(result, Exception) else 1
-                    multiplier = 2 if failures else 1
-                    next_run[source] = loop.time() + min(intervals[source] * multiplier, intervals[source] * 6)
-            await asyncio.sleep(15)
+                    # Polite idle wait that wakes instantly on a stop request.
+                    try:
+                        await asyncio.wait_for(stop_event.wait(), timeout=15)
+                        break
+                    except asyncio.TimeoutError:
+                        pass
+    finally:
+        stop_watcher.cancel()
+        lane_tasks = [task for task in (*hot_tasks, *watch_tasks) if not task.done()]
+        for task in lane_tasks:
+            task.cancel()
+        if lane_tasks:
+            await asyncio.gather(*lane_tasks, return_exceptions=True)
+        # The stop file must go even on a hard cancellation path, or the next
+        # boot would read it as a stop request and exit immediately.
+        STOP_FILE.unlink(missing_ok=True)
+        try:
+            released = await asyncio.shield(_graceful_drain(owner))
+            logger.info("scheduler stopped gracefully; released_runs=%d", released)
+        except asyncio.CancelledError:
+            logger.warning("graceful drain interrupted; maintenance worker will reclaim")
+        except Exception:
+            logger.exception("graceful drain failed; maintenance worker will reclaim")
 
 
 if __name__ == "__main__":

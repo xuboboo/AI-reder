@@ -1,10 +1,27 @@
 # restart-scheduler.ps1 - graceful scheduler restart on Windows.
-# Kills every app.scheduler process, clears the stale lock, removes phantom
-# heartbeat rows for the dead pids, starts a fresh instance, updates
-# logs\pids.json and waits for the startup log line.
+# Asks the running scheduler to drain via data\scheduler.stop (leases released,
+# owned RUNNING runs closed), waits up to 150s, force-kills only what remains,
+# clears the stale lock, removes phantom heartbeat rows for the dead pids,
+# starts a fresh instance, updates logs\pids.json and waits for the startup
+# log line.
 # Usage: powershell -File scripts\restart-scheduler.ps1
 $ErrorActionPreference = "Continue"
 Set-Location (Split-Path $PSScriptRoot -Parent)
+
+# ---------- 0. request graceful drain and wait for exit ----------
+$stopFile = "data\scheduler.stop"
+New-Item -ItemType File -Path $stopFile -Force | Out-Null
+Write-Output "[step0] stop-file written; waiting up to 150s for graceful drain"
+$deadline = (Get-Date).AddSeconds(150)
+while ((Get-Date) -lt $deadline) {
+    $alive = @(Get-CimInstance Win32_Process -Filter "Name like '%python%'" |
+        Where-Object { $_.CommandLine -match 'app\.scheduler' })
+    if ($alive.Count -eq 0) {
+        Write-Output "[step0] scheduler exited gracefully"
+        break
+    }
+    Start-Sleep -Seconds 5
+}
 
 # ---------- 1. find and kill every scheduler process ----------
 $schedulers = @(Get-CimInstance Win32_Process -Filter "Name like '%python%'" |
@@ -34,6 +51,10 @@ if ($killedPids.Count -gt 0) {
     $py = (Resolve-Path ".venv\Scripts\python.exe").Path
     & $py "scripts\cleanup_stale_heartbeats.py" $killedPids
 }
+
+# ---------- 3b. remove the stop request before the fresh boot ----------
+Remove-Item "data\scheduler.stop" -Force -ErrorAction SilentlyContinue
+Write-Output "[step3b] stop-file removed"
 
 # ---------- 4. start a fresh detached scheduler ----------
 $python = (Resolve-Path ".venv\Scripts\python.exe").Path
