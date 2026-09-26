@@ -376,9 +376,10 @@ async def scheduler_loop() -> None:
                             next_watch[w_source] = loop.time() + watch_recheck_seconds
                 due = [source for source in intervals if enabled[source] and now >= next_run[source]]
                 if due:
-                    crawl = asyncio.create_task(
-                        asyncio.gather(*(_run_source(source) for source in due))
-                    )
+                    # gather() returns a Future (not a coroutine), so it joins
+                    # asyncio.wait directly; create_task(gather(...)) would
+                    # raise "a coroutine was expected, got <_GatheringFuture>".
+                    crawl = asyncio.gather(*(_run_source(source) for source in due))
                     stop_wait = asyncio.create_task(stop_event.wait())
                     done, _pending = await asyncio.wait(
                         {crawl, stop_wait}, return_when=asyncio.FIRST_COMPLETED
