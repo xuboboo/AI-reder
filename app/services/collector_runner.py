@@ -130,15 +130,21 @@ def _poll_rotation_ordering(source: str, update_counts):
     re-win slots every round — measured 8,835 distinct verifications out of
     ~19k daily detail slots, starving 52% of the catalog >72h.
 
-    tencent_poll_strict_fifo / qihoo360_poll_strict_fifo: pure
-    longest-unverified rotation. Same request volume and pacing, roughly
-    double the distinct coverage per day; the hot recheck and watch lanes
-    stay the fast paths for priority apps. (qihoo360 measured 2026-09-26:
-    the legacy keys stretched full-catalog re-verification to ~3 days over
-    the ~10k URL catalog — 43% of rows <24h, 52% 1-3d.)
+    tencent_poll_strict_fifo / qihoo360_poll_strict_fifo /
+    microsoft_poll_strict_fifo: pure longest-unverified rotation. Same
+    request volume and pacing, roughly double the distinct coverage per day;
+    the hot recheck and watch lanes stay the fast paths for priority apps.
+    (qihoo360 measured 2026-09-26: the legacy keys stretched full-catalog
+    re-verification to ~3 days over the ~10k URL catalog — 43% of rows <24h,
+    52% 1-3d.) (microsoft measured 2026-09-26: the legacy keys additionally
+    pinned ~1.6k null-version rows at the head via the short-version
+    boolean's NULLS FIRST sort, so two fixed classes consumed ~99% of the
+    budget and the tail rotated on a ~2-week cadence.)
     """
-    if (source == "tencent" and settings.tencent_poll_strict_fifo) or (
-        source == "qihoo360" and settings.qihoo360_poll_strict_fifo
+    if (
+        (source == "tencent" and settings.tencent_poll_strict_fifo)
+        or (source == "qihoo360" and settings.qihoo360_poll_strict_fifo)
+        or (source == "microsoft" and settings.microsoft_poll_strict_fifo)
     ):
         return (
             StoreListing.detail_verified_at.asc().nullsfirst(),
@@ -1884,6 +1890,21 @@ async def _persistence_first_seen(
     return await _deferred_first_seen(session, listing, snapshot)
 
 
+def _restore_rotation_stamp_after_bump_clear(listing: StoreListing, now: datetime, verified: bool) -> None:
+    """Un-pin the rotation head when a held bump is consumed without re-arming.
+
+    Arming a candidate pins the row at the head of the detail rotation
+    (DETAIL_RECHECK_ASAP) so the next poll confirms it fast. When the candidate
+    is instead cancelled/expired/rolled back and this pass carried no detail
+    proof, the pin outlives its purpose: the row keeps winning poll slots long
+    after the bump is gone. A verified pass already stamped `now` further up,
+    and the re-arm path re-pins deliberately — both are no-ops here.
+    """
+    if verified or ensure_utc(listing.detail_verified_at) != DETAIL_RECHECK_ASAP:
+        return
+    listing.detail_verified_at = now
+
+
 async def _upsert_item(
     session: AsyncSession,
     item: CollectedItem,
@@ -2191,6 +2212,7 @@ async def _upsert_item(
         observed_version = payload["version_claimed"]
         if bump_here and observed_version and observed_version == bump_here.get("old"):
             listing.pending_version_bump = None
+            _restore_rotation_stamp_after_bump_clear(listing, now, verified)
         await session.flush()
         return UpsertOutcome("unchanged")
 
@@ -2386,6 +2408,9 @@ async def _upsert_item(
             session, listing.id, old_version, listing.version_claimed
         )
     )
+    # Detail-proof flag for the bump block below: consumption paths restore
+    # the rotation pin only when this pass carried no verification of its own.
+    verified_pass = bool(item.raw_metadata.get("detail_verified"))
     # ------------------------------------------------------------------
     # Version-bump confirmation window (anti-flap).
     #
@@ -2412,6 +2437,7 @@ async def _upsert_item(
         if bump_age is not None and bump_age > VERSION_BUMP_WINDOW:
             listing.pending_version_bump = None
             bump = {}
+            _restore_rotation_stamp_after_bump_clear(listing, now, verified_pass)
     if version_changed and bump.get("candidate") == listing.version_claimed:
         # Second sighting of the same candidate: announced now, with the
         # original pre-bump build as the event's `old_version`.
@@ -2424,6 +2450,7 @@ async def _upsert_item(
         # pages carry none) leaves the stored value untouched and must not be
         # mistaken for a rollback.
         listing.pending_version_bump = None
+        _restore_rotation_stamp_after_bump_clear(listing, now, verified_pass)
         await session.flush()
         return UpsertOutcome("changed")
     elif bump and payload["version_claimed"]:
@@ -2432,6 +2459,7 @@ async def _upsert_item(
         # A run that observed no version at all keeps the candidate on the
         # shelf instead of discarding evidence it never looked at.
         listing.pending_version_bump = None
+        _restore_rotation_stamp_after_bump_clear(listing, now, verified_pass)
     if version_changed and bump.get("candidate") != listing.version_claimed:
         # First sighting: hold on the shelf until the next poll confirms.
         # Roll the stored version/fingerprint BACK to the trusted build so a

@@ -188,6 +188,16 @@ class Settings(BaseSettings):
     microsoft_detail_concurrency: int = 2
     microsoft_detail_budget: int = 3000
     microsoft_detail_poll_budget: int = 3000
+    # Strict rotation for the known-id detail poll: order purely by oldest
+    # detail_verified_at (tencent_poll_strict_fifo precedent). The legacy
+    # ordering pinned ~99% of the budget on two fixed head classes —
+    # ever-updated rows (all-time version-event count, no recency window) and
+    # null-version rows (the short-version boolean key sorts NULLS FIRST on
+    # PostgreSQL) — measured 2026-09-26: ~7,900 enrichments across 3 runs
+    # covered only 3,381 distinct rows, with 34% of the catalog >7d stale.
+    # FIFO rotates the full catalog in ~1.4 days; hot-list names keep their
+    # priority slot and the watch lane remains the fast path for priority apps.
+    microsoft_poll_strict_fifo: bool = True
     microsoft_request_delay_seconds: float = 1.0
     # Extra per-request pacing for the detail-page fallback (apps.microsoft.com
     # bot protection starts answering 403 after ~900 rapid sequential page

@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.collectors.base import CollectedItem
 from app.models import Base, DiscoveryEvent, EventType, StoreListing
-from app.services.collector_runner import _upsert_item
+from app.services import collector_runner as cr
+from app.services.collector_runner import DETAIL_RECHECK_ASAP, _upsert_item
 
 
 @pytest.fixture()
@@ -193,3 +194,44 @@ async def test_versionless_observation_keeps_held_bump(session) -> None:
     await _commit_upsert(session, versionless)
     await session.refresh(listing)
     assert listing.pending_version_bump == held
+
+
+async def test_rollback_unpins_rotation_stamp_on_fast_path(session) -> None:
+    """Consuming a held candidate must release the rotation head pin.
+
+    Arming pins the row at the head of the FIFO detail rotation
+    (DETAIL_RECHECK_ASAP) so the next poll confirms the candidate fast. When
+    the candidate is consumed as a rollback on the fast path (identical
+    coarse payload), the pin must be released even though the pass carried
+    no detail proof — otherwise the row keeps winning poll slots forever.
+    """
+    await _commit_upsert(session, _coarse_item("2.1.1.8"))
+    listing = await session.scalar(select(StoreListing).where(StoreListing.source == "tencent"))
+    await _commit_upsert(session, _coarse_item("2.1.1.9"))
+    await session.refresh(listing)
+    assert listing.pending_version_bump is not None
+    assert cr.ensure_utc(listing.detail_verified_at) == DETAIL_RECHECK_ASAP
+
+    await _commit_upsert(session, _coarse_item("2.1.1.8"))
+    await session.refresh(listing)
+    assert listing.pending_version_bump is None
+    assert cr.ensure_utc(listing.detail_verified_at) != DETAIL_RECHECK_ASAP
+
+
+async def test_rollback_unpins_rotation_stamp_on_changed_path(session) -> None:
+    """Same un-pin when the rollback arrives alongside an unrelated coarse
+    field change: the fingerprint mismatch routes the pass through the
+    changed path, whose rollback consumption site must also un-pin."""
+    await _commit_upsert(session, _coarse_item("2.1.1.8"))
+    listing = await session.scalar(select(StoreListing).where(StoreListing.source == "tencent"))
+    await _commit_upsert(session, _coarse_item("2.1.1.9"))
+    await session.refresh(listing)
+    assert listing.pending_version_bump is not None
+    assert cr.ensure_utc(listing.detail_verified_at) == DETAIL_RECHECK_ASAP
+
+    rolled_back = _coarse_item("2.1.1.8")
+    rolled_back.category = "9"
+    await _commit_upsert(session, rolled_back)
+    await session.refresh(listing)
+    assert listing.pending_version_bump is None
+    assert cr.ensure_utc(listing.detail_verified_at) != DETAIL_RECHECK_ASAP
