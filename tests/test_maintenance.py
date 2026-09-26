@@ -66,6 +66,25 @@ async def insert_state_and_run(db_factory, *, source: str, owner: str | None, ex
         await session.commit()
 
 
+async def insert_state_and_run_with_run_owner(
+    db_factory, *, source: str, state_owner: str, run_owner: str,
+    expires: datetime, run_started: datetime,
+) -> None:
+    """租约由一个活 owner 持有、RUNNING 行属于另一个（已死）owner 的组合：
+    调度器重启后新进程接管租约、死进程运行行滞留的真实形态。"""
+    async with db_factory() as session:
+        session.add(SourceState(source=source, lease_owner=state_owner, lease_expires_at=expires))
+        session.add(
+            CrawlRun(
+                source=source,
+                status=CrawlStatus.RUNNING,
+                started_at=run_started,
+                metadata_json={"lease_owner": run_owner},
+            )
+        )
+        await session.commit()
+
+
 async def fetch_lease(db_factory, source: str) -> tuple[str | None, datetime | None]:
     async with db_factory() as session:
         state = await session.get(SourceState, source)
@@ -359,3 +378,45 @@ async def test_recover_dead_detail_links_skips_404_redirect(db_factory, monkeypa
     restored = await maintenance.recover_dead_detail_links()
     assert restored == 0
     assert await _fetch_detail_url(db_factory, "104939") is None
+
+
+@pytest.mark.asyncio
+async def test_dead_run_owner_reclaimed_even_when_lease_taken_over(
+    db_factory, monkeypatch, fixed_now
+) -> None:
+    """运行行自己的 owner 已死、但源租约被新活进程接管：行立即回收，
+    新持有者的租约分毫不动（2026-09-26 重启实测滞留 160min 的缺口）。"""
+    monkeypatch.setattr(maintenance, "SessionLocal", db_factory)
+    monkeypatch.setattr(maintenance, "_lease_owner_alive", lambda owner: owner == "live-owner")
+    await insert_state_and_run_with_run_owner(
+        db_factory,
+        source="lenovo",
+        state_owner="live-owner",
+        run_owner="DESKTOP-X:999:1790431323.5:deadbeef",
+        expires=NOW + timedelta(minutes=120),
+        run_started=NOW - timedelta(minutes=30),
+    )
+    recovered = await maintenance.recover_source_leases()
+    assert recovered == 1
+    owner, expires = await fetch_lease(db_factory, "lenovo")
+    assert owner == "live-owner"
+    assert expires == NOW + timedelta(minutes=120)
+    assert await fetch_run_status(db_factory, "lenovo") == "failed"
+
+
+@pytest.mark.asyncio
+async def test_live_run_owner_row_untouched(db_factory, monkeypatch, fixed_now) -> None:
+    """运行行 owner 存活且未超兜底：不动。"""
+    monkeypatch.setattr(maintenance, "SessionLocal", db_factory)
+    monkeypatch.setattr(maintenance, "_lease_owner_alive", lambda owner: owner == "live-owner")
+    await insert_state_and_run_with_run_owner(
+        db_factory,
+        source="lenovo",
+        state_owner="live-owner",
+        run_owner="live-owner",
+        expires=NOW + timedelta(minutes=120),
+        run_started=NOW - timedelta(minutes=5),
+    )
+    recovered = await maintenance.recover_source_leases()
+    assert recovered == 0
+    assert await fetch_run_status(db_factory, "lenovo") == "running"

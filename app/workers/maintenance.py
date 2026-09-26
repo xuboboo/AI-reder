@@ -253,6 +253,19 @@ async def recover_source_leases() -> int:
                 run.message = "orphaned run reclaimed by maintenance worker"
                 recovered += 1
                 continue
+            # The run's OWN owner may be verifiably dead even though the
+            # source lease has since been taken over by a live process (the
+            # 2026-09-26 restart: the killed scheduler's RUNNING row waited
+            # out the full 160-min backstop because its source lease had a
+            # new, live holder). The crawl died with its process — reclaim
+            # immediately instead of letting the row masquerade as progress.
+            run_owner = (run.metadata_json or {}).get("lease_owner")
+            if run_owner and _lease_owner_alive(str(run_owner)) is False:
+                run.status = CrawlStatus.FAILED
+                run.finished_at = now
+                run.message = "orphaned run reclaimed by maintenance worker"
+                recovered += 1
+                continue
             started = ensure_utc(run.started_at) if run.started_at else None
             if started and started < orphan_before:
                 run.status = CrawlStatus.FAILED
