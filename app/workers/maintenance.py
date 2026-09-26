@@ -347,18 +347,29 @@ async def cleanup_history() -> dict[str, int]:
         # 900s (~20x the stale window, ~60 missed heartbeat periods) tolerates a
         # stall without ever hiding a genuinely dead process for long.
         heartbeat_stale_before = now - timedelta(seconds=settings.service_heartbeat_delete_after_seconds)
-        # No IS NULL branch on purpose: last_seen_at is NOT NULL by schema
-        # (model default + create_all everywhere; prod PG verified
-        # is_nullable=NO, zero null rows), so a null-residue row cannot exist
-        # and the branch inherited from the pre-v11 code was dead.
-        # test_heartbeat_cleanup_v11 guards the premise.
+        # Tombstone instead of delete: a dead (or restart-replaced) process's
+        # row keeps its start/stop window queryable for outage forensics — the
+        # 2026-09-24 scheduler outage was invisible because the v11 hard
+        # DELETE erased every row within 900s of its last heartbeat. Live-view
+        # queries filter exited_at IS NULL, so tombstoned rows never surface
+        # as stale instances or alert pollution; the 7d retention sweep below
+        # still hard-deletes ancient rows. The 900s threshold itself remains
+        # the "tolerate a congested-DB write stall" guard it was in v11.
         heartbeat_result = await session.execute(
-            delete(ServiceHeartbeat).where(
-                or_(
-                    ServiceHeartbeat.last_seen_at < heartbeat_before,
-                    ServiceHeartbeat.last_seen_at < heartbeat_stale_before,
-                )
+            update(ServiceHeartbeat)
+            .where(
+                # Tombstone only rows still inside the retention window; rows
+                # past the 7d horizon go straight to the hard delete below, so
+                # the tombstone count means "rows entering the tombstone state
+                # this pass" instead of double-counting the retention sweep.
+                ServiceHeartbeat.last_seen_at >= heartbeat_before,
+                ServiceHeartbeat.last_seen_at < heartbeat_stale_before,
+                ServiceHeartbeat.exited_at.is_(None),
             )
+            .values(exited_at=now)
+        )
+        heartbeat_retention_result = await session.execute(
+            delete(ServiceHeartbeat).where(ServiceHeartbeat.last_seen_at < heartbeat_before)
         )
         source_sample_result = await session.execute(
             delete(SourceHealthSample).where(SourceHealthSample.created_at < source_sample_before)
@@ -377,6 +388,7 @@ async def cleanup_history() -> dict[str, int]:
             "search_requests": int(search_result.rowcount or 0),
             "tasks": int(task_result.rowcount or 0),
             "service_heartbeats": int(heartbeat_result.rowcount or 0),
+            "service_heartbeats_deleted": int(heartbeat_retention_result.rowcount or 0),
             "source_health_samples": int(source_sample_result.rowcount or 0),
             "source_health_events": int(source_event_result.rowcount or 0),
             "login_attempts": int(login_attempt_result.rowcount or 0),

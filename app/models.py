@@ -163,6 +163,11 @@ class ServiceHeartbeat(Base):
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    # Tombstone set by maintenance when the process stopped heartbeating: the
+    # row stays queryable for outage forensics (start/stop window) while every
+    # live-view query filters exited_at IS NULL. Replaces the v11 hard DELETE
+    # at 900s staleness, which erased all outage history.
+    exited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Workspace(Base):

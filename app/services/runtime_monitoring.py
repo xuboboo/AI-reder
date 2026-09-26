@@ -101,7 +101,9 @@ def _oldest_age(values: Iterable[datetime | None], now: datetime) -> float:
 async def collect_service_health(session: AsyncSession, settings: Settings) -> dict[str, Any]:
     now = utcnow()
     cutoff = now - timedelta(seconds=settings.service_heartbeat_stale_seconds)
-    rows = list((await session.scalars(select(ServiceHeartbeat).order_by(ServiceHeartbeat.service_name, ServiceHeartbeat.last_seen_at.desc()).limit(2000))).all())
+    # exited_at IS NULL: tombstoned (dead/replaced) instances stay in the DB
+    # for outage forensics but must not surface as stale instances here.
+    rows = list((await session.scalars(select(ServiceHeartbeat).where(ServiceHeartbeat.exited_at.is_(None)).order_by(ServiceHeartbeat.service_name, ServiceHeartbeat.last_seen_at.desc()).limit(2000))).all())
     instances: list[dict[str, Any]] = []
     healthy_by_service: Counter[str] = Counter()
     stale_by_service: Counter[str] = Counter()

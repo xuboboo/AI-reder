@@ -1643,7 +1643,10 @@ async def system_runtime_health(
     rows = list(
         (
             await session.scalars(
+                # exited_at IS NULL: tombstoned (dead/replaced) instances are
+                # forensic history, not live runtime-health rows.
                 select(ServiceHeartbeat)
+                .where(ServiceHeartbeat.exited_at.is_(None))
                 .order_by(ServiceHeartbeat.service_name, ServiceHeartbeat.last_seen_at.desc())
                 .limit(1000)
             )

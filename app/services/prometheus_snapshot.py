@@ -108,7 +108,11 @@ async def render_database_metrics(session: AsyncSession, *, stale_after_seconds:
         "# TYPE radar_db_service_instances gauge",
     ]
     heartbeat_rows = await session.execute(
-        select(ServiceHeartbeat.service_name, ServiceHeartbeat.last_seen_at)
+        # exited_at IS NULL: tombstoned instances are forensic history, not
+        # live gauge samples (the stale state bucket is for stalled writers).
+        select(ServiceHeartbeat.service_name, ServiceHeartbeat.last_seen_at).where(
+            ServiceHeartbeat.exited_at.is_(None)
+        )
     )
     service_counts: dict[tuple[str, str], int] = {}
     for service_name, last_seen_at in heartbeat_rows.all():
