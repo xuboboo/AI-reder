@@ -142,6 +142,13 @@ class Settings(BaseSettings):
     qihoo360_detail_budget: int = 1600
     qihoo360_detail_poll_budget: int = 1600
     qihoo360_request_delay_seconds: float = 1.0
+    # Pure longest-unverified detail-poll rotation for qihoo360, mirroring
+    # tencent_poll_strict_fifo: the legacy priority classes (frequently-updated
+    # first, then short-version strings) let the same head apps re-win slots
+    # every round, stretching full-catalog re-verification to ~3 days over a
+    # ~10k URL catalog. FIFO maximizes distinct coverage per round; the hot
+    # lane (30min) and watch lane remain the fast paths for priority apps.
+    qihoo360_poll_strict_fifo: bool = True
 
     # Lenovo App Store (lestore.lenovo.com). The SPA talks to a private JSON
     # API whose POST bodies are AES-128-CBC encrypted (key == iv, Pkcs7) and
