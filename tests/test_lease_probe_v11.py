@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import os
 import socket
+import subprocess
+import sys
 
 import pytest
 from sqlalchemy import select
@@ -220,8 +222,24 @@ async def test_verified_dead_still_reclaims_early(db_factory, lease_patches, mon
 
 
 # ---------------------------------------------------------------------------
-# ⑧ Windows 真实冒烟：自进程可探测；不存在 pid 归"无法判定"
+# ⑧ Windows 真实冒烟：自进程可探测；退出但仍持有句柄的子进程
+# 必须判死；不存在 pid 的创建时间探测返回 None。
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows process handle probe")
+def test_windows_exited_process_with_open_handle_is_dead() -> None:
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    try:
+        assert proc.wait(timeout=10) == 0
+        # Popen still owns the kernel process handle after wait(). OpenProcess
+        # succeeds for this PID, but GetExitCodeProcess must report it exited.
+        assert collector_runner._pid_alive(proc.pid) is False
+        assert _lease_owner_alive(v2_owner(_pid_start_epoch(proc.pid) or EPOCH, proc.pid)) is False
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=10)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows OpenProcess/GetProcessTimes probe")

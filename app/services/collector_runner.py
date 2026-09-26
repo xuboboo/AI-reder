@@ -194,15 +194,32 @@ def utcnow() -> datetime:
 
 def _pid_alive(pid: int) -> bool:
     if os.name == "nt":
-        # os.kill(pid, 0) terminates processes on Windows; probe via OpenProcess instead.
+        # OpenProcess can succeed for an exited process while another handle
+        # keeps its process object around. Check the exit code too, otherwise a
+        # dead scheduler retains the source lease until its full expiry.
+        # os.kill(pid, 0) is unsafe on Windows (it terminates the process).
         import ctypes
+        from ctypes import wintypes
 
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-        handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        STILL_ACTIVE = 259
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not handle:
-            return False
-        ctypes.windll.kernel32.CloseHandle(handle)
-        return True
+            # Access denied is inconclusive: don't reclaim a possibly live owner.
+            return ctypes.get_last_error() != 87  # ERROR_INVALID_PARAMETER: PID absent
+        try:
+            exit_code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return True  # probe failed; preserve the lease
+            return exit_code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
         return True
