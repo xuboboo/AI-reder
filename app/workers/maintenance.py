@@ -453,30 +453,39 @@ async def recover_dead_detail_links() -> int:
 
     Walks a bounded batch of the oldest-touched listings per interval so the
     dead pool is re-checked over several rounds instead of one burst against
-    the source site.
+    the source site. Per-source candidate URL builders: the runner nulls
+    detail_url on content-verified dead links (qihoo360 soft-404 shells,
+    tencent 200+<title>404</title> shells), and the store-side list payloads
+    must not resurrect them — only a live probe here can.
     """
     settings = get_settings()
     now = utcnow()
     window = now - timedelta(days=settings.source_link_verify_window_days)
+    rows: list[tuple[str, str, str]] = []  # (listing_id, source, store_item_id)
     async with SessionLocal() as session:
-        rows = list(
-            (
-                await session.execute(
-                    select(StoreListing.id, StoreListing.store_item_id)
-                    .where(
-                        StoreListing.source == "qihoo360",
-                        or_(StoreListing.detail_url.is_(None), StoreListing.detail_url == ""),
-                        StoreListing.last_seen_at >= window,
+        for source in ("qihoo360", "tencent"):
+            rows.extend(
+                (
+                    await session.execute(
+                        select(StoreListing.id, StoreListing.source, StoreListing.store_item_id)
+                        .where(
+                            StoreListing.source == source,
+                            or_(StoreListing.detail_url.is_(None), StoreListing.detail_url == ""),
+                            StoreListing.last_seen_at >= window,
+                        )
+                        .order_by(StoreListing.last_seen_at.asc())
+                        .limit(settings.source_link_recover_batch)
                     )
-                    .order_by(StoreListing.last_seen_at.asc())
-                    .limit(settings.source_link_recover_batch)
-                )
-            ).all()
-        )
+                ).all()
+            )
     # Placeholder sids (short featured-slot ids) never had a public detail
-    # page and have no candidate URL to probe; only well-formed appids do.
-    rows = [(rid, sid) for rid, sid in rows if APPID_RE.fullmatch(sid)]
-    if not rows:
+    # page and have no candidate URL to probe; only well-formed ids do.
+    candidates: list[tuple[str, str, str, str]] = []  # (listing_id, source, sid, url)
+    for rid, source, sid in rows:
+        url = _recover_candidate_url(source, sid)
+        if url is not None:
+            candidates.append((rid, source, sid, url))
+    if not candidates:
         return 0
 
     sem = asyncio.Semaphore(settings.source_link_verify_concurrency)
@@ -491,23 +500,38 @@ async def recover_dead_detail_links() -> int:
         ),
     )
 
-    async def check(rid: str, sid: str) -> None:
+    async def check(rid: str, source: str, sid: str, url: str) -> None:
         async with sem:
-            # /xtgj/{sid}.html is the live mainList detail route; the legacy
-            # /soft/show/appid/ form was retired upstream and 302s to 404.html
-            # for most products, which would never "recover" anything.
-            url = f"https://baoku.360.cn/xtgj/{sid}.html"
             try:
                 response = await client.get(url)
-                final = str(response.url)
-                alive = response.status_code == 200 and "404.html" not in final and "404.htm" not in final
+                if source == "qihoo360":
+                    # /xtgj/{sid}.html is the live mainList detail route; the
+                    # legacy /soft/show/appid/ form was retired upstream and
+                    # 302s to 404.html for most products, which would never
+                    # "recover" anything.
+                    final = str(response.url)
+                    alive = (
+                        response.status_code == 200
+                        and "404.html" not in final
+                        and "404.htm" not in final
+                    )
+                else:
+                    # pc.qq.com answers dead ids with HTTP 200 + a tiny error
+                    # shell; only a page that no longer renders that shell is
+                    # genuinely back.
+                    body = response.text
+                    alive = (
+                        response.status_code == 200
+                        and "<title>404</title>" not in body
+                        and "页面不存在" not in body
+                    )
             except Exception:
                 alive = False  # transient failure; retry on a later round
             if alive:
                 restored.append((rid, url))
 
     try:
-        await asyncio.gather(*(check(rid, sid) for rid, sid in rows))
+        await asyncio.gather(*(check(rid, source, sid, url) for rid, source, sid, url in candidates))
     finally:
         await client.aclose()
     if restored:
@@ -517,8 +541,26 @@ async def recover_dead_detail_links() -> int:
                     update(StoreListing).where(StoreListing.id == rid).values(detail_url=url)
                 )
             await session.commit()
-        logger.info("source link recover restored %d detail urls (probed %d)", len(restored), len(rows))
+        logger.info("source link recover restored %d detail urls (probed %d)", len(restored), len(candidates))
     return len(restored)
+
+
+def _recover_candidate_url(source: str, sid: str) -> str | None:
+    """Candidate detail URL for a row whose link was cleared as dead, or None
+    when the sid shape cannot have one.
+
+    tencent pc.qq.com shards detail pages by sid % 20 — verified 37,599/37,599
+    catalog rows on 2026-09-26 (detail/{sid%20}/detail_{sid}.html).
+    """
+    if source == "qihoo360":
+        return f"https://baoku.360.cn/xtgj/{sid}.html" if APPID_RE.fullmatch(sid) else None
+    if source == "tencent":
+        return (
+            f"https://pc.qq.com/detail/{int(sid) % 20}/detail_{sid}.html"
+            if sid.isdigit()
+            else None
+        )
+    return None
 
 
 async def deactivate_duplicate_copies() -> int:

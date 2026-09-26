@@ -491,8 +491,15 @@ class TencentCollector(BaseCollector):
                     # source-health cooling handle the throttled source.
                     item = apply_list_fallback(item)
                     item.raw_metadata["detail_error"] = str(exc)
-                except CollectorError:
+                except CollectorError as exc:
                     item = apply_list_fallback(item)
+                    if "soft-404" in str(exc):
+                        # Content-verified dead link: pc.qq.com serves the error
+                        # shell with HTTP 200 + <title>404</title>. 落戳供
+                        # runner 做两轮确认（对齐 qihoo360 口径），连续两轮
+                        # 软 404 才置空 detail_url——死 id 永远不会 verify，
+                        # 否则每轮都霸占 nulls-first 轮转头部重烧预算。
+                        item.raw_metadata["tencent_dead_detail"] = datetime.now(timezone.utc).isoformat()
                 return item
 
         # Stream enrichment completions instead of waiting for the whole batch:

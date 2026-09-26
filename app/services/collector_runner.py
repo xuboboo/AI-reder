@@ -2006,6 +2006,7 @@ async def _upsert_item(
     # dead-link two-round confirmation both key on the stored side.
     previous_msstore_404 = (listing.raw_metadata or {}).get("msstore_404")
     previous_qihoo360_dead_link = (listing.raw_metadata or {}).get("qihoo360_dead_link")
+    previous_tencent_dead_detail = (listing.raw_metadata or {}).get("tencent_dead_detail")
     # Control stamps (detail_error / msstore_404 / detail_verified) are
     # fingerprint-excluded; persist them BEFORE the fast path so a blanked
     # pass that changes nothing still records the stamp the delisting
@@ -2058,6 +2059,19 @@ async def _upsert_item(
         and listing.detail_url
     ):
         listing.detail_url = None
+    # Dead detail (tencent flow): pc.qq.com answers dead ids with an HTTP 200
+    # shell (<title>404</title>), so those rows never verify and — sitting at
+    # the nulls-first head of the strict-FIFO detail rotation — were re-fetched
+    # EVERY run forever (1,104 rows measured 2026-09-26, ~46% of the per-run
+    # detail budget burned on the same 158-byte error pages). 软 404 需连续两轮
+    # 才置空（对齐 qihoo360 口径），单轮只落戳；行本身保留，页面恢复由
+    # recover_dead_detail_links 重探还原，新鲜验证也会在快路径清掉旧戳。
+    if (
+        item.raw_metadata.get("tencent_dead_detail")
+        and previous_tencent_dead_detail
+        and listing.detail_url
+    ):
+        listing.detail_url = None
     # Soft-404 guard for ghost rows: a listing previously deactivated via a
     # verified 404 must not resurrect on list-page evidence alone. It stays
     # dormant until a real detail fetch (detail_verified) confirms the page is
@@ -2070,15 +2084,20 @@ async def _upsert_item(
         verified = bool(item.raw_metadata.get("detail_verified"))
         if verified:
             listing.detail_verified_at = now
-            # 新鲜验证即证明旧戳过期：健康的验证轮必须抹掉历史
-            # qihoo360_dead_link 戳，否则"陈旧戳 + 之后一次瞬时软 404"会被
+            # 新鲜验证即证明旧戳过期：健康的验证轮必须抹掉历史死链戳
+            # （qihoo360/tencent），否则"陈旧戳 + 之后一次瞬时软 404"会被
             # 误读成连续两轮而错误置空。JSON 列原地 pop 不会被标记 dirty，
             # 必须整体重赋值才会落库。
-            if listing.raw_metadata and "qihoo360_dead_link" in listing.raw_metadata:
+            stale_dead_stamps = {
+                key
+                for key in ("qihoo360_dead_link", "tencent_dead_detail")
+                if listing.raw_metadata and key in listing.raw_metadata
+            }
+            if stale_dead_stamps:
                 listing.raw_metadata = {
                     key: value
                     for key, value in listing.raw_metadata.items()
-                    if key != "qihoo360_dead_link"
+                    if key not in stale_dead_stamps
                 }
         if item.raw_metadata.get(BACKOFF_MARKER) or verified:
             # 403 this run on an otherwise-unchanged row escalates even on
@@ -2156,6 +2175,20 @@ async def _upsert_item(
                 if stored_name != new_value:
                     listing.name = new_value
                 continue
+        # Description coarse-guard (same evidence hierarchy as the version
+        # guards below): a pass WITHOUT detail proof must never overwrite a
+        # detail-verified description. The list API's short blurb (luban `fe`
+        # vs the detail page's full prose) used to flip the field on every
+        # alternating pass — ~1.2k STORE_METADATA_CHANGED/day on tencent,
+        # 99.6% of its metadata events, capped only by the 48h anti-flap.
+        # The prose refreshes on the row's next detail poll; a genuine detail
+        # pass (detail_verified) still flows through normally.
+        if (
+            field == "description"
+            and not item.raw_metadata.get("detail_verified")
+            and listing.detail_verified_at is not None
+        ):
+            continue
         # Version precision guard: the store list page may report a shorthand
         # form (12.4) of a full build we already have (12.4.12.4000, e.g. from
         # detail-page backfill). Never shrink precision — only allow upgrades.
