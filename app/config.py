@@ -112,6 +112,16 @@ class Settings(BaseSettings):
     # top hot software detail pages (bypassing the ~4h full-round cadence) so
     # build-level updates on popular software surface within ~1h.
     tencent_hot_recheck_minutes: int = 30
+    # List-persistence first-seen evidence (tencent only): a row born without
+    # detail proof (pc.qq.com answers soft-404 shells; the dead-link flow
+    # nulls its detail_url after two rounds) used to sit unannounced forever,
+    # real products among them (扣子 61599, 豆包工作 62065). When the row is
+    # STILL on the luban list this many hours after first_seen, the walk
+    # itself is the evidence: announce STORE_FIRST_SEEN on list data. Junk
+    # that slips through is removable via source exclusions. 0 disables.
+    # Init-tail rows (born inside the baseline walk, anchor-pinned at
+    # creation) never qualify — the 1,104-row backlog stays silent.
+    tencent_first_seen_list_persistence_hours: int = 9
     # Auto hot-list size: the first N entries of the luban default ordering
     # (Tencent's recommendation order) get top detail-poll priority, refreshed
     # automatically every run into data/hot_luban_top.txt.

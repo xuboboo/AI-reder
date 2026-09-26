@@ -1831,6 +1831,54 @@ async def _deferred_first_seen(
     return True, await enqueue_event_notifications(session, first_seen, listing, settings)
 
 
+async def _persistence_first_seen(
+    session: AsyncSession,
+    listing: StoreListing,
+    snapshot: EvidenceSnapshot | None,
+) -> tuple[bool, int]:
+    """tencent list-persistence first-seen evidence (P3, 2026-09-26 audit).
+
+    A row born without detail proof (pc.qq.com answers soft-404 shells, and
+    the dead-link flow nulls its link after two rounds) used to sit
+    unannounced forever — real products (扣子, 豆包工作) among them. A row
+    that is STILL on Tencent's own luban list `hours` after first_seen has
+    survived the stray-id filter by construction: the walk itself is the
+    evidence, so announce on list data. Everything expensive gates behind
+    flag/timestamp checks with zero queries; rows that pass reach
+    _deferred_first_seen, which re-validates the announce flag, the
+    init-tail anchor, the existing-event check and the flood cap before
+    creating anything. Junk that slips through is removable via
+    SourceExclusion (excluded ids count as known and never re-enter).
+    """
+    hours = settings.tencent_first_seen_list_persistence_hours
+    if listing.source != "tencent" or hours <= 0:
+        return False, 0
+    meta = listing.raw_metadata or {}
+    if meta.get("first_seen_announced") or meta.get("first_seen_window_deferred"):
+        return False, 0
+    if listing.first_seen_at is None:
+        return False, 0
+    if utcnow() - ensure_utc(listing.first_seen_at) < timedelta(hours=hours):
+        return False, 0
+    # Init-tail rows (born inside the baseline walk) stay silent: their
+    # creation-time anchor classifies them as catalog bulk, not new
+    # software — re-offering the 1,104-row backlog would be a flood, not a
+    # feature. The check mirrors _deferred_first_seen's birth comparison so
+    # the delegation below can only ever reach the announce path.
+    anchor = meta.get("first_seen_baseline")
+    if anchor:
+        try:
+            effective = datetime.fromisoformat(str(anchor))
+        except ValueError:
+            effective = None
+        if (
+            effective is not None
+            and ensure_utc(listing.first_seen_at) <= ensure_utc(effective) + FIRST_SEEN_INIT_TAIL_WINDOW
+        ):
+            return False, 0
+    return await _deferred_first_seen(session, listing, snapshot)
+
+
 async def _upsert_item(
     session: AsyncSession,
     item: CollectedItem,
@@ -1950,6 +1998,12 @@ async def _upsert_item(
         if not item.raw_metadata.get("detail_verified"):
             listing.is_active = True
             listing.detail_verified_at = None
+            # Stamp the row as a first-seen CANDIDATE instead of leaving it
+            # flag-less limbo: hold rows are the only population the
+            # list-persistence re-offer (tencent) and the detail-verified
+            # re-offer (_deferred_first_seen) ever consider, so the extra
+            # announce bookkeeping never touches the healthy catalog.
+            listing.raw_metadata = {**listing.raw_metadata, "first_seen_hold": True}
             await session.flush()
             return UpsertOutcome("new")
         # Initialization-tail guard (mirrors _deferred_first_seen): a row first
@@ -2109,6 +2163,14 @@ async def _upsert_item(
         # (only the `verified` healing above stays on this fast path).
         if verified:
             announced, announced_notifications = await _deferred_first_seen(session, listing, snapshot)
+            if announced:
+                await session.flush()
+                return UpsertOutcome("new", announced_notifications)
+        else:
+            # tencent list-persistence: a held row still on the luban list
+            # past the persistence window announces on list evidence (see
+            # _persistence_first_seen for the zero-query gate).
+            announced, announced_notifications = await _persistence_first_seen(session, listing, snapshot)
             if announced:
                 await session.flush()
                 return UpsertOutcome("new", announced_notifications)
@@ -2283,6 +2345,13 @@ async def _upsert_item(
     # announcement never depends on pure list-page evidence.
     if item.raw_metadata.get("detail_verified"):
         announced, announced_notifications = await _deferred_first_seen(session, listing, snapshot)
+        if announced:
+            await session.flush()
+            return UpsertOutcome("new", announced_notifications)
+    else:
+        # Same re-offer on the changed path: a held row whose list payload
+        # changed still counts as persisting on the list.
+        announced, announced_notifications = await _persistence_first_seen(session, listing, snapshot)
         if announced:
             await session.flush()
             return UpsertOutcome("new", announced_notifications)
