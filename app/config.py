@@ -168,6 +168,16 @@ class Settings(BaseSettings):
     lenovo_detail_budget: int = 1200
     lenovo_detail_poll_budget: int = 1200
     lenovo_request_delay_seconds: float = 1.0
+    # Walk-miss delisting: a row absent from N consecutive COMPLETED full walks
+    # (class pages + homepage channel) is a delisting candidate, but the detail
+    # API must agree before STORE_DISAPPEARED fires — a live detail page means
+    # the walk merely rotated the row between category/homepage slots (reset
+    # the counter instead), and a challenge/blocked response is inconclusive
+    # (hold). Dry-run only logs candidates; flip it off after a few days of
+    # clean observation.
+    lenovo_delist_dry_run: bool = True
+    lenovo_delist_miss_runs: int = 6
+    lenovo_delist_min_age_days: int = 14
 
     # Microsoft Store (apps.microsoft.com). The discovery universe is the
     # operator-curated Excel workbook (microsoft_list_file; template columns

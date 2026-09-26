@@ -826,6 +826,187 @@ async def _reap_producer(producer_task: asyncio.Task, queue: asyncio.Queue) -> N
             pass
 
 
+async def _lenovo_walk_detail_verdict(listing: StoreListing, *, collector: Any | None = None) -> str:
+    """'alive' | 'dead' | 'inconclusive' for a walk-miss delisting candidate.
+
+    Dead means the encrypted detail API answered but the id no longer resolves
+    to a product (business-envelope error, missing softID, HTTP 4xx). A live
+    detail page means the walk merely rotated the row between category and
+    homepage slots — that is the dominant false-positive source, since ~300
+    catalog rows legitimately trail the class-page walk on any given round.
+    Challenge-style responses (blocked / rate-limit / robots), transient 5xx
+    and timeouts are inconclusive: the same soft-404 evidence discipline the
+    tencent dead-detail gate applies — one round of weak evidence decides
+    nothing.
+    """
+    if collector is None:
+        async with COLLECTOR_TYPES["lenovo"](settings=get_settings()) as owned:
+            return await _lenovo_walk_detail_verdict(listing, collector=owned)
+    try:
+        _response, parsed = await collector.fetch_detail_for_recheck(listing)
+    except SourceHTTPError as exc:
+        if exc.kind in {"blocked", "rate_limit", "robots", "timeout", "server_error"}:
+            return "inconclusive"
+        return "dead"
+    except CollectorError:
+        return "dead"
+    except Exception:
+        return "inconclusive"
+    if not parsed.name and not parsed.version_claimed:
+        return "dead"
+    return "alive"
+
+
+async def _scan_lenovo_walk_misses(
+    session: AsyncSession,
+    *,
+    known_ids: set[str],
+    seen_ids: set[str],
+    excluded_ids: set[str],
+    notify: bool,
+    settings: Settings | None = None,
+) -> dict[str, int]:
+    """Walk-miss delisting for lenovo — flag-gated, evidence-confirmed.
+
+    Runs only after a COMPLETED full walk (all categories paged to their
+    reported count, no clamps, no page-cap). A catalog row absent from that
+    walk is a delisting candidate; the counter (`walk_miss_count` in
+    raw_metadata) must reach `lenovo_delist_miss_runs` consecutive complete
+    walks AND the detail API must confirm the id is really gone before the
+    row is deactivated with a STORE_DISAPPEARED event (notify baseline gate
+    applies, mirroring the microsoft 404x2 semantics). A live detail page at
+    any point resets the counter and stamps a 7-day alive exemption, so the
+    ~300 rows that legitimately rotate between slots never accumulate misses;
+    inconclusive verdicts hold the counter instead of counting weak evidence.
+
+    lenovo_delist_dry_run=True (default) only logs the confirmed-dead
+    candidates, so the counters can be observed for a few days before the
+    flag is flipped off in .env.
+    """
+    settings = settings or get_settings()
+    now = utcnow()
+    threshold = max(2, settings.lenovo_delist_miss_runs)
+    min_age = timedelta(days=max(1, settings.lenovo_delist_min_age_days))
+    alive_exempt = timedelta(days=7)
+    stats = {
+        "missing": 0,
+        "detail_checks": 0,
+        "incremented": 0,
+        "reset": 0,
+        "confirmed_dead": 0,
+        "delisted": 0,
+        "notifications": 0,
+    }
+    missing = [sid for sid in known_ids if sid not in seen_ids and sid not in excluded_ids]
+    stats["missing"] = len(missing)
+    if not missing:
+        return stats
+
+    rows: list[StoreListing] = []
+    for start in range(0, len(missing), 500):
+        rows.extend(
+            (
+                await session.scalars(
+                    select(StoreListing).where(
+                        StoreListing.source == "lenovo",
+                        StoreListing.store_item_id.in_(missing[start : start + 500]),
+                    )
+                )
+            ).all()
+        )
+
+    candidates: list[StoreListing] = []
+    for listing in rows:
+        if not listing.is_active:
+            # Already dormant: the walk re-sighting + detail-verified pass
+            # resurrects it; counting further misses is noise.
+            continue
+        if listing.first_seen_at is None or ensure_utc(listing.first_seen_at) > now - min_age:
+            # Young rows legitimately trail the walk tail (init-tail window).
+            continue
+        meta = dict(listing.raw_metadata or {})
+        alive_stamp = meta.get("walk_miss_alive_at")
+        if alive_stamp:
+            try:
+                if now - ensure_utc(datetime.fromisoformat(str(alive_stamp))) < alive_exempt:
+                    continue
+            except ValueError:
+                pass
+        count = int(meta.get("walk_miss_count") or 0)
+        if count == 0:
+            # First complete-walk absence: demand the detail API's verdict
+            # before counting anything at all.
+            verdict = await _lenovo_walk_detail_verdict(listing)
+            stats["detail_checks"] += 1
+            if verdict == "alive":
+                meta["walk_miss_alive_at"] = ensure_utc(now).isoformat()
+                listing.raw_metadata = meta
+                stats["reset"] += 1
+                continue
+            if verdict == "inconclusive":
+                continue
+        meta["walk_miss_count"] = count + 1
+        meta["walk_last_miss_at"] = ensure_utc(now).isoformat()
+        listing.raw_metadata = meta
+        stats["incremented"] += 1
+        if count + 1 >= threshold:
+            candidates.append(listing)
+
+    if candidates:
+        async with COLLECTOR_TYPES["lenovo"](settings=settings) as collector:
+            for listing in candidates:
+                verdict = await _lenovo_walk_detail_verdict(listing, collector=collector)
+                stats["detail_checks"] += 1
+                meta = dict(listing.raw_metadata or {})
+                if verdict == "alive":
+                    meta.pop("walk_miss_count", None)
+                    meta.pop("walk_last_miss_at", None)
+                    meta["walk_miss_alive_at"] = ensure_utc(now).isoformat()
+                    listing.raw_metadata = meta
+                    stats["reset"] += 1
+                    continue
+                if verdict == "inconclusive":
+                    continue
+                stats["confirmed_dead"] += 1
+                if settings.lenovo_delist_dry_run:
+                    logger.warning(
+                        "lenovo delist dry-run candidate %s:%s (%s) misses>=%d verdict=dead",
+                        listing.source,
+                        listing.store_item_id,
+                        listing.name,
+                        threshold,
+                    )
+                    continue
+                meta.pop("walk_miss_count", None)
+                meta.pop("walk_last_miss_at", None)
+                listing.raw_metadata = meta
+                listing.is_active = False
+                listing.pending_version_bump = None
+                notification_count = 0
+                if notify:
+                    event = DiscoveryEvent(
+                        listing_id=listing.id,
+                        event_type=EventType.STORE_DISAPPEARED,
+                        old_version=listing.version_claimed,
+                        new_version=listing.version_claimed,
+                        changed_fields=["is_active"],
+                    )
+                    session.add(event)
+                    await session.flush()
+                    notification_count = await enqueue_event_notifications(session, event, listing, settings)
+                stats["delisted"] += 1
+                stats["notifications"] += notification_count
+                logger.info(
+                    "lenovo walk-miss delisting %s:%s (%s) after %d missed walks",
+                    listing.source,
+                    listing.store_item_id,
+                    listing.name,
+                    threshold,
+                )
+    await session.flush()
+    return stats
+
+
 async def run_collector(source: str) -> CrawlRun:
     collector_type = COLLECTOR_TYPES.get(source)
     if not collector_type:
@@ -1000,6 +1181,10 @@ async def run_collector(source: str) -> CrawlRun:
 
         producer_task = asyncio.create_task(_produce())
         total_seen = 0
+        # Every id that streamed through the queue this run (excluded or not):
+        # the lenovo walk-miss delisting scan diffs this against the pre-crawl
+        # catalog, so its fidelity matters more than upsert success.
+        seen_ids: set[str] = set()
         # Triggered-confirmation client: one-off detail fetches when a coarse
         # list version changes. Direct connection only (trust_env=False) and
         # serialized so bursts stay polite.
@@ -1028,6 +1213,7 @@ async def run_collector(source: str) -> CrawlRun:
                     if item is None:
                         break
                     total_seen += 1
+                    seen_ids.add(item.store_item_id)
                     run.fetched_count = total_seen
                     if item.store_item_id in excluded_ids:
                         skipped_excluded += 1
@@ -1210,10 +1396,26 @@ async def run_collector(source: str) -> CrawlRun:
                 state.baseline_completed_at = completed_at
                 baseline_created = True
 
+            # Walk-miss delisting (lenovo only, complete walks only): the scan
+            # is evidence-gated (detail API verdict + miss counter) and logs
+            # dry-run candidates by default; see _scan_lenovo_walk_misses.
+            delist_stats: dict[str, int] | None = None
+            if source == "lenovo" and walk_report is not None and walk_report.get("completed"):
+                delist_stats = await _scan_lenovo_walk_misses(
+                    session,
+                    known_ids=known_ids,
+                    seen_ids=seen_ids,
+                    excluded_ids=excluded_ids,
+                    notify=baseline_ready,
+                )
+                notification_count += delist_stats.get("notifications", 0)
+
             metadata = dict(run.metadata_json or {})
             if walk_report is not None:
                 metadata["list_walk"] = walk_report
             metadata["notification_count"] = notification_count
+            if delist_stats is not None:
+                metadata["delist_scan"] = delist_stats
             metadata["excluded_count"] = skipped_excluded
             metadata["baseline_created"] = baseline_created
             metadata["health_status_at_end"] = state.health_status.value
