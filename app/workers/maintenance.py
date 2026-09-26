@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, or_, select, update
 from app.collectors.qihoo360 import APPID_RE
 from app.config import get_settings
 from app.db import SessionLocal, init_db
-from app.models import ArtifactVerification, CrawlRun, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, MonitoringCheck, NotificationOutbox, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
+from app.models import ArtifactVerification, CrawlRun, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, MonitoringCheck, NotificationOutbox, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceExclusion, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
 from app.services.collector_runner import _lease_owner_alive
 from app.services.heartbeat import heartbeat_context
 from app.services.runtime_monitoring import ensure_utc
@@ -464,20 +464,34 @@ async def recover_dead_detail_links() -> int:
     rows: list[tuple[str, str, str]] = []  # (listing_id, source, store_item_id)
     async with SessionLocal() as session:
         for source in ("qihoo360", "tencent"):
-            rows.extend(
-                (
+            # Excluded sids are catalog-remove decisions (placeholders,
+            # ranking-only entries): the bounded recovery batch must not burn
+            # its probes re-offering them — with ~9.8k excluded URL-less rows
+            # on qihoo360 they would squat at the oldest-touched head of the
+            # pool for weeks and starve real products out of the batch.
+            excluded_ids = {
+                row[0]
+                for row in (
                     await session.execute(
-                        select(StoreListing.id, StoreListing.source, StoreListing.store_item_id)
-                        .where(
-                            StoreListing.source == source,
-                            or_(StoreListing.detail_url.is_(None), StoreListing.detail_url == ""),
-                            StoreListing.last_seen_at >= window,
+                        select(SourceExclusion.store_item_id).where(
+                            SourceExclusion.source == source
                         )
-                        .order_by(StoreListing.last_seen_at.asc())
-                        .limit(settings.source_link_recover_batch)
                     )
                 ).all()
+            }
+            stmt = (
+                select(StoreListing.id, StoreListing.source, StoreListing.store_item_id)
+                .where(
+                    StoreListing.source == source,
+                    or_(StoreListing.detail_url.is_(None), StoreListing.detail_url == ""),
+                    StoreListing.last_seen_at >= window,
+                )
+                .order_by(StoreListing.last_seen_at.asc())
+                .limit(settings.source_link_recover_batch)
             )
+            if excluded_ids:
+                stmt = stmt.where(StoreListing.store_item_id.not_in(excluded_ids))
+            rows.extend((await session.execute(stmt)).all())
     # Placeholder sids (short featured-slot ids) never had a public detail
     # page and have no candidate URL to probe; only well-formed ids do.
     candidates: list[tuple[str, str, str, str]] = []  # (listing_id, source, sid, url)
