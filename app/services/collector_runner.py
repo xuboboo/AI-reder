@@ -130,11 +130,16 @@ def _poll_rotation_ordering(source: str, update_counts):
     re-win slots every round — measured 8,835 distinct verifications out of
     ~19k daily detail slots, starving 52% of the catalog >72h.
 
-    tencent_poll_strict_fifo: pure longest-unverified rotation. Same request
-    volume and pacing, roughly double the distinct coverage per day; the
-    hot recheck and watch lanes stay the fast paths for priority apps.
+    tencent_poll_strict_fifo / qihoo360_poll_strict_fifo: pure
+    longest-unverified rotation. Same request volume and pacing, roughly
+    double the distinct coverage per day; the hot recheck and watch lanes
+    stay the fast paths for priority apps. (qihoo360 measured 2026-09-26:
+    the legacy keys stretched full-catalog re-verification to ~3 days over
+    the ~10k URL catalog — 43% of rows <24h, 52% 1-3d.)
     """
-    if source == "tencent" and settings.tencent_poll_strict_fifo:
+    if (source == "tencent" and settings.tencent_poll_strict_fifo) or (
+        source == "qihoo360" and settings.qihoo360_poll_strict_fifo
+    ):
         return (
             StoreListing.detail_verified_at.asc().nullsfirst(),
             StoreListing.last_seen_at.desc(),
