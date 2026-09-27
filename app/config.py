@@ -149,6 +149,23 @@ class Settings(BaseSettings):
     # ~10k URL catalog. FIFO maximizes distinct coverage per round; the hot
     # lane (30min) and watch lane remain the fast paths for priority apps.
     qihoo360_poll_strict_fifo: bool = True
+    # Snapshot-miss delisting (weekly Playwright capture via
+    # scripts/qihoo360-weekly.ps1 -> qihoo360_full_audit --compare). The
+    # aggregate list crawl sees only ~19k rows, so ONLY the full-catalog
+    # snapshot may drive delisting — a crawl-based scan would mass-flag the
+    # ~11k category-only rows. A row absent from N consecutive COMPLETE
+    # snapshots counts a miss; the first miss demands a detail verdict
+    # (client-error 4xx / soft-404 = dead; 5xx/challenge/timeout =
+    # inconclusive and counts nothing — the 09-08 baoku outage killed 92% of
+    # detail pages while list pages stayed green). Storm breakers: >3% of the
+    # active catalog missing in one scan (>3% and >50 rows), or >=20
+    # first-miss probes with >50% dead, write nothing and log CRITICAL.
+    # Dry-run only logs
+    # threshold candidates; flip off in .env after two clean weekly scans.
+    qihoo360_delist_dry_run: bool = True
+    qihoo360_delist_miss_runs: int = 3
+    qihoo360_delist_min_age_days: int = 14
+    qihoo360_delist_probe_budget: int = 200
 
     # Lenovo App Store (lestore.lenovo.com). The SPA talks to a private JSON
     # API whose POST bodies are AES-128-CBC encrypted (key == iv, Pkcs7) and

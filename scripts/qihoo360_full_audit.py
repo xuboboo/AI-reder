@@ -13,6 +13,7 @@ platform-neutral (Windows / Linux / Docker).
 Usage:
     python scripts/qihoo360_full_audit.py --capture     # flip pages -> snapshot json
     python scripts/qihoo360_full_audit.py --compare     # snapshot vs catalog -> report
+    python scripts/qihoo360_full_audit.py --verify [PATH]  # integrity gate, exit 0/2
 """
 from __future__ import annotations
 
@@ -142,7 +143,7 @@ def compare(snapshot_path: Path | None = None) -> int:
 
     from app.config import get_settings
     from app.db import SessionLocal
-    from app.models import SourceExclusion, StoreListing
+    from app.models import SourceExclusion, SourceState, StoreListing
     from sqlalchemy import select
 
     snapshot_path = snapshot_path or _latest_snapshot()
@@ -157,7 +158,7 @@ def compare(snapshot_path: Path | None = None) -> int:
         from app.collectors.base import CollectedItem
         from app.collectors.qihoo360 import Qihoo360Collector
         from app.config import get_settings
-        from app.services.collector_runner import _upsert_item
+        from app.services.collector_runner import _scan_qihoo360_snapshot_misses, _upsert_item
 
         settings = get_settings()
         async with SessionLocal() as session:
@@ -221,7 +222,86 @@ def compare(snapshot_path: Path | None = None) -> int:
                         logger.warning("new-slot %s failed: %s", sid, exc)
                         await session.rollback()
 
+        # Snapshot-miss delisting: only a COMPLETE capture may drive it — a
+        # partial walk must never look like mass absence. The scan carries
+        # its own storm breakers; the dry-run default lives in settings.
+        if not _categories_complete(data):
+            print("walk INCOMPLETE (a category missed its data-total) — delist scan skipped")
+            return
+        async with SessionLocal() as session:
+            baseline_ready = (
+                await session.scalar(
+                    select(SourceState.baseline_completed_at).where(SourceState.source == "qihoo360")
+                )
+            ) is not None
+            delist_stats = await _scan_qihoo360_snapshot_misses(
+                session,
+                snapshot_sids=snapshot_sids,
+                excluded_ids=excluded,
+                slug_by_category={name: slug for slug, name in CATEGORIES},
+                notify=baseline_ready,
+            )
+            await session.commit()
+        print("delist scan:", delist_stats)
+
     asyncio.run(_run())
+    return 0
+
+
+def _categories_complete(data: dict) -> bool:
+    """Every captured category reached its server-reported data-total.
+
+    A partial walk must never look like mass absence downstream: both the
+    delist scan and the import step depend on the capture having paged
+    every category to its end.
+    """
+    cat_stats = data.get("categories") or {}
+    return bool(cat_stats) and all(
+        (st or {}).get("data_total", 0) > 0
+        and (st or {}).get("collected", 0) >= (st or {}).get("data_total", 0)
+        for st in cat_stats.values()
+    )
+
+
+def verify_snapshot(snapshot_path: Path | None = None) -> int:
+    """Integrity gate for automation (--verify): exit 0 = safe to import.
+
+    Fails (exit 2) when the capture is incomplete or the sid count collapsed
+    versus the previous complete snapshot — a partial capture or a store-side
+    catalog incident must stop the weekly chain before import/delisting ever
+    consume the file.
+    """
+    snapshot_path = snapshot_path or _latest_snapshot()
+    if not snapshot_path or not snapshot_path.exists():
+        print("VERIFY FAIL: no snapshot found")
+        return 2
+    data = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    if not _categories_complete(data):
+        bad = {
+            slug: {"data_total": (st or {}).get("data_total"), "collected": (st or {}).get("collected")}
+            for slug, st in (data.get("categories") or {}).items()
+            if not (
+                (st or {}).get("data_total", 0) > 0
+                and (st or {}).get("collected", 0) >= (st or {}).get("data_total", 0)
+            )
+        }
+        print(f"VERIFY FAIL: incomplete categories: {bad}")
+        return 2
+    sids = len(data.get("sids") or {})
+    floor = 25000
+    prev = None
+    for candidate in reversed(sorted(AUDIT_DIR.glob("q360_snapshot_*.json"))):
+        if candidate != snapshot_path:
+            prev = candidate
+            break
+    if prev is not None:
+        pdata = json.loads(prev.read_text(encoding="utf-8"))
+        if _categories_complete(pdata):
+            floor = max(floor, int(0.85 * len(pdata.get("sids") or {})))
+    if sids < floor:
+        print(f"VERIFY FAIL: {sids} sids below floor {floor} (prev complete: {prev.name if prev else None})")
+        return 2
+    print(f"VERIFY PASS: {snapshot_path.name} sids={sids} floor={floor}")
     return 0
 
 
@@ -230,7 +310,16 @@ def main() -> int:
     parser.add_argument("--capture", action="store_true")
     parser.add_argument("--compare", action="store_true")
     parser.add_argument("--cats", default="", help="comma slug list to limit capture (dev)")
+    parser.add_argument(
+        "--verify",
+        nargs="?",
+        const="latest",
+        default=None,
+        help="integrity-gate a snapshot (optional path; default latest); exit 0 = safe to import, 2 = abort",
+    )
     args = parser.parse_args()
+    if args.verify is not None:
+        return verify_snapshot(None if args.verify == "latest" else Path(args.verify))
     selected = None
     if args.cats:
         slugs = {s for s in args.cats.split(",") if s}

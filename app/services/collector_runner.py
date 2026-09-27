@@ -17,7 +17,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.collectors import COLLECTOR_TYPES
-from app.collectors.base import CollectedItem, CollectorError
+from app.collectors.base import CollectedItem, CollectorError, SourceHTTPError
 from app.config import Settings, get_settings
 from app.db import SessionLocal
 from app.models import (
@@ -1003,6 +1003,281 @@ async def _scan_lenovo_walk_misses(
                     listing.name,
                     threshold,
                 )
+    await session.flush()
+    return stats
+
+
+_QIHOO360_DELIST_BREAKER_MISSING_SHARE = 0.03  # >3% of active catalog absent in one snapshot
+_QIHOO360_DELIST_BREAKER_MISSING_ABS = 50      # absolute floor: tiny catalogs never trip on churn
+_QIHOO360_DELIST_BREAKER_DEAD_MIN = 20         # first-miss probes before a dead-rate verdict
+_QIHOO360_DELIST_BREAKER_DEAD_RATE = 0.5       # >50% dead among them
+
+
+async def _qihoo360_snapshot_detail_verdict(
+    listing: StoreListing, url: str, *, collector: Any | None = None
+) -> str:
+    """'alive' | 'dead' | 'inconclusive' for a snapshot-miss delisting probe.
+
+    Dead demands definitive evidence only: an HTTP client-error 4xx (baoku
+    serves dead appids as 404 / 404.html) or the collector's own soft-404
+    parse gate. Everything storm-shaped — 5xx, challenge/blocked, rate
+    limit, timeout, oversized pages, a 200 shell without a name — is
+    inconclusive: the 2026-09-08 baoku incident killed 92% of detail pages
+    for about an hour while list pages stayed green, and a weekly scan must
+    never read that as delisting evidence.
+    """
+    if collector is None:
+        async with COLLECTOR_TYPES["qihoo360"](settings=get_settings()) as owned:
+            return await _qihoo360_snapshot_detail_verdict(listing, url, collector=owned)
+    try:
+        response = await collector.fetch(url)
+    except SourceHTTPError as exc:
+        return "dead" if exc.kind == "client_error" else "inconclusive"
+    except CollectorError:
+        return "inconclusive"
+    except Exception:
+        return "inconclusive"
+    final_url = str(response.url)
+    if response.status_code == 404 or final_url.rstrip("/").endswith("/404.html"):
+        return "dead"
+    if response.status_code != 200:
+        return "inconclusive"
+    probe = CollectedItem(source="qihoo360", store_item_id=listing.store_item_id, name="")
+    try:
+        parsed = collector.parse_detail_page(response.text, final_url, probe)
+    except CollectorError as exc:
+        return "dead" if "soft-404" in str(exc) else "inconclusive"
+    except Exception:
+        return "inconclusive"
+    return "alive" if parsed.name else "inconclusive"
+
+
+async def _scan_qihoo360_snapshot_misses(
+    session: AsyncSession,
+    *,
+    snapshot_sids: set[str],
+    excluded_ids: set[str],
+    slug_by_category: dict[str, str] | None = None,
+    notify: bool,
+    settings: Settings | None = None,
+) -> dict[str, int]:
+    """Snapshot-miss delisting for qihoo360 — flag-gated, evidence-confirmed.
+
+    Runs from qihoo360_full_audit --compare after a COMPLETE capture (the
+    per-category data-total gate lives there). The aggregate list crawl only
+    sees ~19k rows, so the weekly Playwright snapshot is the ONLY valid walk
+    evidence: a crawl-based scan would mass-flag the ~11k category-only rows.
+
+    Semantics mirror the lenovo walk-miss scan: first absence demands a
+    detail verdict before counting anything; alive resets the counter and
+    stamps a 7-day exemption; inconclusive holds; rows absent from
+    qihoo360_delist_miss_runs consecutive snapshots get a fresh final
+    verdict and are deactivated with a STORE_DISAPPEARED event when it
+    agrees (dry-run logs candidates instead — the default). Storm breakers
+    refuse to write anything when the round looks like an incident: >3% of
+    the active catalog (absolute floor 50 rows) missing from one snapshot,
+    or >=20 first-miss probes with >50% dead (the 09-08 detail-channel
+    signature). The probe budget
+    bounds per-round detail fetches; deterministic sid order still drains
+    the pool week over week because delistings leave it.
+    """
+    settings = settings or get_settings()
+    now = utcnow()
+    threshold = max(2, settings.qihoo360_delist_miss_runs)
+    min_age = timedelta(days=max(1, settings.qihoo360_delist_min_age_days))
+    alive_exempt = timedelta(days=7)
+    stats = {
+        "missing": 0,
+        "no_url": 0,
+        "probes": 0,
+        "probe_skipped": 0,
+        "incremented": 0,
+        "reset": 0,
+        "confirmed_dead": 0,
+        "delisted": 0,
+        "notifications": 0,
+        "breaker_tripped": 0,
+    }
+
+    known_rows = (
+        await session.scalars(select(StoreListing).where(StoreListing.source == "qihoo360"))
+    ).all()
+    active_known = [
+        row for row in known_rows
+        if row.is_active and row.store_item_id not in excluded_ids
+    ]
+    missing_rows = [row for row in active_known if row.store_item_id not in snapshot_sids]
+    stats["missing"] = len(missing_rows)
+    if not missing_rows:
+        return stats
+    # Breaker (a): mass absence is a capture/store incident, not churn. The
+    # absolute floor keeps small catalogs from tripping on ordinary churn.
+    if len(active_known) and len(missing_rows) > max(
+        _QIHOO360_DELIST_BREAKER_MISSING_SHARE * len(active_known),
+        float(_QIHOO360_DELIST_BREAKER_MISSING_ABS),
+    ):
+        logger.warning(
+            "qihoo360 delist breaker: %d/%d active rows absent from snapshot (>%.0f%% and >%d) — nothing written",
+            len(missing_rows),
+            len(active_known),
+            _QIHOO360_DELIST_BREAKER_MISSING_SHARE * 100,
+            _QIHOO360_DELIST_BREAKER_MISSING_ABS,
+        )
+        stats["breaker_tripped"] = 1
+        return stats
+
+    def _probe_url(listing: StoreListing) -> str | None:
+        if listing.detail_url:
+            return listing.detail_url
+        slug = (slug_by_category or {}).get(listing.category or "")
+        return f"https://baoku.360.cn/{slug}/{listing.store_item_id}.html" if slug else None
+
+    first_miss: list[StoreListing] = []
+    counting: list[tuple[StoreListing, int]] = []
+    for listing in missing_rows:
+        if listing.first_seen_at is None or ensure_utc(listing.first_seen_at) > now - min_age:
+            # Young rows legitimately trail the first-seen flood cap window.
+            continue
+        meta = dict(listing.raw_metadata or {})
+        alive_stamp = meta.get("snap_miss_alive_at")
+        if alive_stamp:
+            try:
+                if now - ensure_utc(datetime.fromisoformat(str(alive_stamp))) < alive_exempt:
+                    continue
+            except ValueError:
+                pass
+        count = int(meta.get("snap_miss_count") or 0)
+        if count == 0:
+            first_miss.append(listing)
+        else:
+            counting.append((listing, count))
+
+    candidates = [(listing, count) for listing, count in counting if count + 1 >= threshold]
+
+    # Phase 1 — probe without writing. Deterministic sid order under the
+    # budget; threshold candidates get a fresh final verdict each round.
+    budget = max(0, settings.qihoo360_delist_probe_budget)
+    fm_plan: list[tuple[StoreListing, str]] = []
+    skipped_first_miss = 0
+    for listing in sorted(first_miss, key=lambda row: row.store_item_id):
+        if len(fm_plan) >= budget:
+            skipped_first_miss += 1
+            continue
+        url = _probe_url(listing)
+        if url is None:
+            stats["no_url"] += 1
+            continue
+        fm_plan.append((listing, url))
+    cand_plan: list[tuple[StoreListing, str]] = []
+    for listing, _count in sorted(candidates, key=lambda pair: pair[0].store_item_id):
+        if len(cand_plan) >= budget:
+            continue
+        url = _probe_url(listing)
+        if url is None:
+            stats["no_url"] += 1
+            continue
+        cand_plan.append((listing, url))
+    stats["probe_skipped"] = skipped_first_miss
+
+    verdicts: dict[str, str] = {}
+    if fm_plan or cand_plan:
+        async with COLLECTOR_TYPES["qihoo360"](settings=settings) as collector:
+            for listing, url in (*fm_plan, *cand_plan):
+                verdicts[listing.store_item_id] = await _qihoo360_snapshot_detail_verdict(
+                    listing, url, collector=collector
+                )
+                stats["probes"] += 1
+
+    # Breaker (b): fresh absences dying en masse = 09-08-style detail storm.
+    fm_dead = sum(1 for listing, _url in fm_plan if verdicts.get(listing.store_item_id) == "dead")
+    if (
+        len(fm_plan) >= _QIHOO360_DELIST_BREAKER_DEAD_MIN
+        and fm_dead >= _QIHOO360_DELIST_BREAKER_DEAD_MIN
+        and fm_dead / len(fm_plan) > _QIHOO360_DELIST_BREAKER_DEAD_RATE
+    ):
+        logger.warning(
+            "qihoo360 delist breaker: %d/%d first-miss probes dead — detail-channel storm assumed, nothing written",
+            fm_dead,
+            len(fm_plan),
+        )
+        stats["breaker_tripped"] = 1
+        return stats
+
+    # Phase 2 — apply. Only reached on a quiet round.
+    for listing in first_miss:
+        verdict = verdicts.get(listing.store_item_id)
+        if verdict is None:
+            continue  # budget-skipped or no url: nothing counted this round
+        meta = dict(listing.raw_metadata or {})
+        if verdict == "alive":
+            meta["snap_miss_alive_at"] = ensure_utc(now).isoformat()
+            listing.raw_metadata = meta
+            stats["reset"] += 1
+        elif verdict == "dead":
+            meta["snap_miss_count"] = 1
+            meta["snap_last_miss_at"] = ensure_utc(now).isoformat()
+            listing.raw_metadata = meta
+            stats["incremented"] += 1
+        # inconclusive: weak evidence counts nothing and exempts nothing
+
+    for listing, count in counting:
+        if listing.store_item_id not in verdicts:
+            # Plain counting row below threshold: absence alone increments.
+            meta = dict(listing.raw_metadata or {})
+            meta["snap_miss_count"] = count + 1
+            meta["snap_last_miss_at"] = ensure_utc(now).isoformat()
+            listing.raw_metadata = meta
+            stats["incremented"] += 1
+            continue
+        # Threshold candidate: the fresh final verdict decides.
+        verdict = verdicts[listing.store_item_id]
+        meta = dict(listing.raw_metadata or {})
+        if verdict == "alive":
+            meta.pop("snap_miss_count", None)
+            meta.pop("snap_last_miss_at", None)
+            meta["snap_miss_alive_at"] = ensure_utc(now).isoformat()
+            listing.raw_metadata = meta
+            stats["reset"] += 1
+            continue
+        if verdict == "inconclusive":
+            continue
+        stats["confirmed_dead"] += 1
+        meta.pop("snap_miss_count", None)
+        meta.pop("snap_last_miss_at", None)
+        listing.raw_metadata = meta
+        if settings.qihoo360_delist_dry_run:
+            logger.warning(
+                "qihoo360 delist dry-run candidate %s:%s (%s) misses>=%d verdict=dead",
+                listing.source,
+                listing.store_item_id,
+                listing.name,
+                threshold,
+            )
+            continue
+        listing.is_active = False
+        listing.pending_version_bump = None
+        notification_count = 0
+        if notify:
+            event = DiscoveryEvent(
+                listing_id=listing.id,
+                event_type=EventType.STORE_DISAPPEARED,
+                old_version=listing.version_claimed,
+                new_version=listing.version_claimed,
+                changed_fields=["is_active"],
+            )
+            session.add(event)
+            await session.flush()
+            notification_count = await enqueue_event_notifications(session, event, listing, settings)
+        stats["delisted"] += 1
+        stats["notifications"] += notification_count
+        logger.info(
+            "qihoo360 snapshot-miss delisting %s:%s (%s) after %d missed snapshots",
+            listing.source,
+            listing.store_item_id,
+            listing.name,
+            count + 1,
+        )
+
     await session.flush()
     return stats
 
