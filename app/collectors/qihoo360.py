@@ -12,9 +12,12 @@ baseline export of the same pages.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import re
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -25,6 +28,32 @@ from app.collectors.base import BaseCollector, CollectedItem, CollectorError, So
 from app.services.normalization import clean_text, has_cjk
 
 logger = logging.getLogger(__name__)
+
+# region agent log
+_DEBUG_LOG_PATH = Path(r"C:\Users\YDSD\Desktop\ai-reader\AI-reder\.cursor\debug-552ec0.log")
+_DEBUG_SESSION_ID = "552ec0"
+
+
+def _debug_write(run_id: str, hypothesis_id: str, location: str, message: str, data: dict[str, Any]) -> None:
+    if not run_id:
+        return
+    timestamp = int(datetime.now(timezone.utc).timestamp() * 1000)
+    payload = {
+        "sessionId": _DEBUG_SESSION_ID,
+        "runId": run_id,
+        "hypothesisId": hypothesis_id,
+        "location": location,
+        "message": message,
+        "data": data,
+        "timestamp": timestamp,
+        "id": f"log_{timestamp}_{hypothesis_id}",
+    }
+    try:
+        with _DEBUG_LOG_PATH.open("a", encoding="utf-8") as debug_file:
+            debug_file.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    except OSError:
+        logger.warning("debug instrumentation could not write its session log", exc_info=True)
+# endregion
 
 # Official product categories (slug, 中文名). Summary/rank slots (rmph 热门,
 # zjbb 装机必备, qbfl 全部) are deliberately excluded: they are top-N slices
@@ -73,6 +102,124 @@ CLAMP_CONFIRM_PAGES = 8
 # every numeric sid; dead links are cleaned later by maintenance's link
 # verification, so no structural filter is needed here.
 APPID_RE = re.compile(r"(?:[0-9a-f]{32}|\d+)")
+
+
+def _snapshot_is_complete(data: dict[str, Any]) -> bool:
+    if not isinstance(data, dict):
+        return False
+    categories = data.get("categories")
+    if not isinstance(categories, dict) or not categories:
+        return False
+    try:
+        requested = data.get("categories_requested")
+        if requested is not None and set(categories) != set(requested):
+            return False
+        expected = data.get("expected_pages")
+        if isinstance(expected, dict):
+            if set(expected) != set(categories):
+                return False
+            for slug, urls in expected.items():
+                if not isinstance(urls, list) or not urls:
+                    return False
+                stats = categories.get(slug)
+                if (
+                    not isinstance(stats, dict)
+                    or int(stats.get("pages_expected") or 0) != len(urls)
+                    or int(stats.get("pages_captured") or 0) != len(urls)
+                ):
+                    return False
+            if data.get("page_errors"):
+                return False
+            return True
+        return all(
+            isinstance(stats, dict)
+            and (
+                (
+                    int(stats.get("pages_expected") or 0) <= 0
+                    and int(stats.get("data_total") or 0) > 0
+                    and int(stats.get("collected") or 0) >= int(stats.get("data_total") or 0)
+                )
+                or (
+                    int(stats.get("pages_expected") or 0) > 0
+                    and int(stats.get("pages_captured") or 0) == int(stats.get("pages_expected") or 0)
+                )
+            )
+            for stats in categories.values()
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def _latest_complete_snapshot(
+    audit_dir: Path | None = None,
+    *,
+    debug_run_id: str = "",
+) -> dict[str, dict[str, Any]]:
+    """Load the newest integrity-checked full-catalog snapshot, if available.
+
+    The standard HTML list endpoint only exposes about 19k entries. The
+    Playwright audit captures the category-only tail; using only complete
+    snapshots here lets that tail participate in the same bounded detail
+    rotation without treating a partial capture as catalog evidence.
+    """
+    directory = audit_dir or Path(os.environ.get("Q360_AUDIT_DIR", r"E:\\radar-qihoo360\\snapshots"))
+    try:
+        candidates = sorted(directory.glob("q360_snapshot_*.json"), reverse=True)
+    except OSError:
+        candidates = []
+    for path in candidates:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            logger.warning("qihoo360 snapshot unreadable %s: %s", path, exc)
+            continue
+        sids = data.get("sids") if isinstance(data, dict) else None
+        if _snapshot_is_complete(data) and isinstance(sids, dict):
+            try:
+                modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+                age_hours = round((datetime.now(timezone.utc) - modified).total_seconds() / 3600, 2)
+            except OSError:
+                age_hours = None
+            # region agent log
+            _debug_write(
+                debug_run_id,
+                "H4",
+                "app/collectors/qihoo360.py:_latest_complete_snapshot",
+                "selected complete catalog snapshot",
+                {
+                    "snapshot_file": path.name,
+                    "snapshot_age_hours": age_hours,
+                    "snapshot_sids": len(sids),
+                    "categories": len(data.get("categories") or {}),
+                    "integrity_complete": True,
+                },
+            )
+            # endregion
+            # region agent log
+            _debug_write(
+                debug_run_id,
+                "H7",
+                "app/collectors/qihoo360.py:_latest_complete_snapshot",
+                "snapshot selection path and candidate inventory",
+                {
+                    "selected_snapshot_path": str(path),
+                    "reader_audit_directory": str(directory),
+                    "candidate_snapshot_files": len(candidates),
+                },
+            )
+            # endregion
+            return sids
+        logger.warning("qihoo360 snapshot incomplete; ignoring %s", path)
+    # region agent log
+    _debug_write(
+        debug_run_id,
+        "H4",
+        "app/collectors/qihoo360.py:_latest_complete_snapshot",
+        "no complete catalog snapshot available",
+        {"directory_exists": directory.is_dir(), "candidate_files": len(candidates)},
+    )
+    # endregion
+    return {}
 
 
 class Qihoo360Collector(BaseCollector):
@@ -165,7 +312,75 @@ class Qihoo360Collector(BaseCollector):
         match = MAINLIST_TOTAL_RE.search(html)
         return int(match.group(1)) if match else None
 
+    def _snapshot_poll_candidates(self, already_collected: set[str]) -> dict[str, CollectedItem]:
+        """Add full-snapshot listings selected by the runner's detail rotation.
+
+        These ids are absent from the normal aggregate walk, so without this
+        bridge their detail URLs can exist in the database but never reach the
+        collector for version verification.
+        """
+        debug_run_id = getattr(self, "_debug_run_id", "")
+        snapshot = _latest_complete_snapshot(debug_run_id=debug_run_id)
+        snapshot_ids = set(snapshot)
+        ordered_poll_ids = sorted(self.poll_ids, key=lambda value: self.poll_rank.get(value, 1 << 30))
+        result: dict[str, CollectedItem] = {}
+        missing_name = 0
+        invalid_id = 0
+        for sid in ordered_poll_ids:
+            if sid in already_collected:
+                continue
+            entry = snapshot.get(sid)
+            if not isinstance(entry, dict):
+                continue
+            name = clean_text(str(entry.get("name") or ""))
+            if not name:
+                missing_name += 1
+                continue
+            if not sid.isdigit():
+                invalid_id += 1
+                continue
+            slug = str(entry.get("slug") or "xtgj")
+            if slug not in BAOKU_CATS:
+                slug = "xtgj"
+            detail_url = f"https://baoku.360.cn/{slug}/{sid}.html"
+            result[sid] = CollectedItem(
+                source=self.source,
+                store_item_id=sid,
+                name=name,
+                category=clean_text(str(entry.get("category") or "")) or None,
+                detail_url=detail_url,
+                raw_metadata={"full_catalog_snapshot": True},
+                evidence_url=detail_url,
+            )
+        # region agent log
+        _debug_write(
+            debug_run_id,
+            "H1",
+            "app/collectors/qihoo360.py:_snapshot_poll_candidates",
+            "full snapshot membership versus catalog and poll queue",
+            {
+                "snapshot_ids": len(snapshot_ids),
+                "known_snapshot_ids": len(snapshot_ids & self.known_ids),
+                "new_snapshot_ids_not_in_catalog": len(snapshot_ids - self.known_ids),
+                "runner_poll_ids": len(self.poll_ids),
+                "snapshot_ids_in_runner_poll": len(snapshot_ids & self.poll_ids),
+                "snapshot_ids_already_in_aggregate_walk": len(snapshot_ids & already_collected),
+                "snapshot_tail_candidates_selected": len(result),
+                "new_snapshot_ids_selected": sum(sid not in self.known_ids for sid in result),
+                "known_snapshot_ids_outside_poll_and_walk": len(
+                    (snapshot_ids & self.known_ids) - self.poll_ids - already_collected
+                ),
+                "snapshot_candidates_missing_name": missing_name,
+                "snapshot_candidates_invalid_id": invalid_id,
+            },
+        )
+        # endregion
+        return result
+
     async def collect_iter(self):
+        self._debug_run_id = getattr(self, "_debug_run_id", "") or (
+            f"qihoo360-{int(datetime.now(timezone.utc).timestamp() * 1000)}"
+        )
         sem = asyncio.Semaphore(self.effective_concurrency(min(3, self.settings.qihoo360_detail_concurrency)))
         collected: dict[str, CollectedItem] = {}
         page_count = 0
@@ -270,6 +485,15 @@ class Qihoo360Collector(BaseCollector):
             "interrupted_reason": interrupted_reason,
         }
 
+        # Bridge the full-catalog snapshot's category-only tail into this
+        # source run's normal, leased detail-poll budget. These rows then use
+        # the same rate limits, version parser, anti-flap window, and upsert
+        # path as listings found by the aggregate walk.
+        snapshot_candidates = self._snapshot_poll_candidates(set(collected))
+        collected.update(snapshot_candidates)
+        if snapshot_candidates:
+            logger.info("baoku full-snapshot poll candidates=%d", len(snapshot_candidates))
+
         # Enrichment: baoku list pages carry no version; fetch detail pages for
         # genuinely new ids and the runner's poll rotation so versions land in
         # the same run instead of waiting for the slow detail-poll cycle. New
@@ -290,12 +514,49 @@ class Qihoo360Collector(BaseCollector):
             len({sid for sid in collected if sid in self.poll_ids}),
         )
 
+        detail_stats = {
+            "snapshot_candidates_planned": sum(sid in enrich_ids for sid in snapshot_candidates),
+            "detail_budget": budget,
+            "aggregate_unknown_ids": len(unknown_ids),
+            "snapshot_tail_seen": len(snapshot_candidates),
+            "snapshot_tail_selected_after_budget": sum(sid in enrich_ids for sid in snapshot_candidates),
+            "attempted": 0,
+            "detail_verified": 0,
+            "version_found": 0,
+            "verified_without_version": 0,
+            "source_http_failure": 0,
+            "parse_or_payload_failure": 0,
+            "soft_404": 0,
+            "http_status_counts": {},
+        }
+        unlinked_poll_ids = set(getattr(self, "_debug_unlinked_poll_ids", set()))
+        unlinked_stats = {
+            "selected": len(unlinked_poll_ids),
+            "attempted": 0,
+            "detail_verified": 0,
+            "version_found": 0,
+            "verified_without_version": 0,
+            "source_http_failure": 0,
+            "parse_or_payload_failure": 0,
+        }
+
         async def enrich(item: CollectedItem) -> CollectedItem:
             if not item.detail_url or item.store_item_id not in enrich_ids:
                 return item
+            is_snapshot_candidate = bool((item.raw_metadata or {}).get("full_catalog_snapshot"))
+            is_unlinked_candidate = item.store_item_id in unlinked_poll_ids
+            if is_snapshot_candidate:
+                detail_stats["attempted"] += 1
+            if is_unlinked_candidate:
+                unlinked_stats["attempted"] += 1
             async with sem:
                 try:
                     response = await self.fetch(item.detail_url)
+                    if is_snapshot_candidate:
+                        status_key = str(response.status_code)
+                        detail_stats["http_status_counts"][status_key] = (
+                            detail_stats["http_status_counts"].get(status_key, 0) + 1
+                        )
                     if len(response.content) > self.settings.resolver_max_response_bytes:
                         raise CollectorError("detail page exceeds size limit")
                     item = self.parse_detail_page(response.text, str(response.url), item)
@@ -304,7 +565,35 @@ class Qihoo360Collector(BaseCollector):
                     item.evidence_content_type = response.headers.get("content-type")
                     item.evidence_headers = dict(response.headers)
                     item.raw_metadata["detail_verified"] = True
+                    if is_snapshot_candidate:
+                        detail_stats["detail_verified"] += 1
+                        if item.version_claimed:
+                            detail_stats["version_found"] += 1
+                        else:
+                            detail_stats["verified_without_version"] += 1
+                    if is_unlinked_candidate:
+                        unlinked_stats["detail_verified"] += 1
+                        if item.version_claimed:
+                            unlinked_stats["version_found"] += 1
+                        else:
+                            unlinked_stats["verified_without_version"] += 1
                 except (SourceHTTPError, CollectorError) as exc:
+                    if is_snapshot_candidate:
+                        if isinstance(exc, SourceHTTPError):
+                            detail_stats["source_http_failure"] += 1
+                            status_key = str(exc.status_code or exc.kind)
+                            detail_stats["http_status_counts"][status_key] = (
+                                detail_stats["http_status_counts"].get(status_key, 0) + 1
+                            )
+                        else:
+                            detail_stats["parse_or_payload_failure"] += 1
+                        if "soft-404" in str(exc):
+                            detail_stats["soft_404"] += 1
+                    if is_unlinked_candidate:
+                        if isinstance(exc, SourceHTTPError):
+                            unlinked_stats["source_http_failure"] += 1
+                        else:
+                            unlinked_stats["parse_or_payload_failure"] += 1
                     # A dead or throttled detail page must not drop the item:
                     # fall back to list data and let maintenance cleanup handle it.
                     item.raw_metadata["detail_error"] = str(exc)
@@ -320,6 +609,24 @@ class Qihoo360Collector(BaseCollector):
         tasks = [asyncio.create_task(enrich(item)) for item in collected.values()]
         for fut in asyncio.as_completed(tasks):
             yield await fut
+        # region agent log
+        _debug_write(
+            self._debug_run_id,
+            "H3",
+            "app/collectors/qihoo360.py:collect_iter",
+            "full snapshot detail fetch and version parse outcomes",
+            detail_stats,
+        )
+        # endregion
+        # region agent log
+        _debug_write(
+            self._debug_run_id,
+            "H2",
+            "app/collectors/qihoo360.py:collect_iter",
+            "version verification outcomes for unlinked snapshot members",
+            unlinked_stats,
+        )
+        # endregion
 
     async def collect(self) -> list[CollectedItem]:
         return [item async for item in self.collect_iter()]

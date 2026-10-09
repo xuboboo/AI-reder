@@ -81,6 +81,46 @@ async def test_strict_fifo_orders_by_longest_unverified(session, monkeypatch) ->
     assert await _poll_order(session, monkeypatch, strict=True) == ["300", "200", "100"]
 
 
+async def test_complete_snapshot_can_rotate_confirmed_unlinked_ids_with_budget(session, monkeypatch) -> None:
+    head, old_tail, never = await _seed(session)
+    old_tail.detail_url = None
+    unlinked_unknown = _listing("400", "UnlinkedUnknown", 30, "1.0.0")
+    unlinked_unknown.detail_url = None
+    session.add(unlinked_unknown)
+    await session.flush()
+    monkeypatch.setattr(cr.settings, "qihoo360_poll_strict_fifo", True)
+    update_counts = (
+        select(DiscoveryEvent.listing_id, func.count().label("cnt"))
+        .where(DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED)
+        .group_by(DiscoveryEvent.listing_id)
+        .subquery()
+    )
+    stmt = cr._detail_poll_query(
+        "qihoo360",
+        update_counts,
+        hot_names=set(),
+        auto_hot_sids=set(),
+        excluded_ids=set(),
+        include_unlinked_ids={"200"},
+        limit=3,
+    )
+    selected = [row[0] for row in (await session.execute(stmt))]
+    assert selected == ["300", "200", "100"]
+    assert "400" not in selected  # arbitrary NULL-link rows stay out
+
+    excluded_stmt = cr._detail_poll_query(
+        "qihoo360",
+        update_counts,
+        hot_names=set(),
+        auto_hot_sids=set(),
+        excluded_ids={"200"},
+        include_unlinked_ids={"200"},
+        limit=3,
+    )
+    excluded_selected = [row[0] for row in (await session.execute(excluded_stmt))]
+    assert "200" not in excluded_selected
+
+
 async def test_legacy_keeps_priority_ordering(session, monkeypatch) -> None:
     await _seed(session)
     assert await _poll_order(session, monkeypatch, strict=False) == ["100", "300", "200"]

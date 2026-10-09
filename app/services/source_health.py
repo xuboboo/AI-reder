@@ -17,7 +17,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.collectors import COLLECTOR_TYPES
-from app.collectors.base import CollectorError, SourceHTTPError
+from app.collectors.base import CollectedItem, CollectorError, SourceHTTPError
 from app.config import Settings, get_settings
 from app.metrics import SOURCE_COOLDOWN_SECONDS, SOURCE_HEALTH_SCORE, SOURCE_PROBES
 from app.models import (
@@ -53,6 +53,8 @@ class ProbeResult:
     parsed_records: int
     error: str | None
     next_probe_at: datetime | None
+    detail_channel_success: bool | None = None
+    detail_channel_error: str | None = None
 
 
 def utcnow() -> datetime:
@@ -400,20 +402,41 @@ async def record_source_success(
     state.last_probe_success_at = now
     state.last_http_status = http_status
     state.last_latency_ms = latency_ms
-    state.last_error = None
+    detail_degraded = bool(metadata and metadata.get("detail_channel_success") is False)
+    if detail_degraded:
+        state.last_error = str(metadata.get("detail_channel_error") or "微软详情通道探测失败")[:2000]
+        state.parser_available = False
+        state.consecutive_successes = 0
+        state.recovery_stage = 0
+        state.next_probe_at = now + timedelta(seconds=settings.source_health_degraded_probe_seconds)
+        await transition_source(
+            session,
+            state,
+            SourceHealthStatus.DEGRADED,
+            f"主目录接口可用，但详情通道失败：{state.last_error[:300]}",
+            settings=settings,
+            metadata=metadata,
+        )
+    else:
+        state.last_error = None
+        state.parser_available = parser_available
+        state.consecutive_successes = int(state.consecutive_successes or 0) + 1
     state.http_available = True
-    state.parser_available = parser_available
     state.last_probe_records = parsed_records
     state.consecutive_failures = 0
     state.consecutive_rate_limits = 0
-    state.consecutive_successes = int(state.consecutive_successes or 0) + 1
     state.retry_after_raw = None
     state.cooldown_started_at = None
     state.cooldown_until = None
     state.cooldown_reason = None
 
     threshold = int((state.policy_json or {}).get("success_threshold") or settings.source_health_success_threshold)
-    if previous == SourceHealthStatus.UNKNOWN:
+    if detail_degraded:
+        state.health_status = SourceHealthStatus.DEGRADED
+        state.status_changed_at = now
+        state.last_transition_reason = f"主目录接口可用，但详情通道失败：{state.last_error[:300]}"
+        _apply_rate_for_status(state, settings)
+    elif previous == SourceHealthStatus.UNKNOWN:
         await transition_source(session, state, SourceHealthStatus.HEALTHY, "首次可用性检测成功", settings=settings)
     elif previous in {SourceHealthStatus.COOLDOWN, SourceHealthStatus.BLOCKED}:
         state.recovery_stage = 0
@@ -437,17 +460,21 @@ async def record_source_success(
         state.recovery_stage = len(settings.source_health_recovery_ratios) - 1
         _apply_rate_for_status(state, settings)
 
-    state.health_score = health_score_for(state.health_status, http_available=state.http_available, parser_available=state.parser_available)
+    state.health_score = health_score_for(
+        state.health_status,
+        http_available=True,
+        parser_available=not detail_degraded and parser_available,
+    )
     state.next_probe_at = _next_probe_for_status(state, settings, now)
     await _append_sample(
         session,
         state,
         probe_type=probe_type,
-        success=True,
+        success=not detail_degraded,
         http_status=http_status,
         latency_ms=latency_ms,
         parsed_records=parsed_records,
-        error=None,
+        error=state.last_error if detail_degraded else None,
         metadata=metadata,
     )
 
@@ -640,8 +667,9 @@ async def update_source_policy(
     return state
 
 
-async def _probe_once(source: str, traffic_policy: dict[str, Any], settings: Settings) -> tuple[int | None, int, float]:
+async def _probe_once(source: str, traffic_policy: dict[str, Any], settings: Settings) -> tuple[int | None, int, float, dict[str, Any]]:
     collector_type = COLLECTOR_TYPES[source]
+    probe_meta: dict[str, Any] = {}
     async with collector_type(settings=settings, traffic_policy=traffic_policy) as collector:
         if source == "tencent":
             response = await collector.fetch(settings.tencent_list_urls[0])
@@ -675,6 +703,32 @@ async def _probe_once(source: str, traffic_policy: dict[str, Any], settings: Set
                 raise CollectorError("microsoft probe has no sample ids configured")
             response = await collector.fetch(collector.products_url(probe_ids))
             merged = collector.parse_products_payload(response.text, str(response.url))
+            detail_errors: list[str] = []
+            detail_verified = False
+            for probe_id in probe_ids:
+                detail_url = f"https://apps.microsoft.com/detail/{probe_id}?hl=zh-CN&gl=CN"
+                try:
+                    detail_response = await collector.fetch(detail_url)
+                    collector.parse_detail_page(
+                        detail_response.text,
+                        str(detail_response.url),
+                        CollectedItem(source="microsoft", store_item_id=probe_id, name="", detail_url=detail_url),
+                    )
+                    probe_meta = {"detail_channel_success": True, "detail_channel_error": None}
+                    detail_verified = True
+                    break
+                except SourceHTTPError as exc:
+                    detail_errors.append(str(exc))
+                    if exc.status_code == 404:
+                        continue
+                    break
+                except CollectorError as exc:
+                    detail_errors.append(str(exc))
+            if not detail_verified:
+                probe_meta = {
+                    "detail_channel_success": False,
+                    "detail_channel_error": "; ".join(detail_errors[-2:]),
+                }
             items = list(merged.values())
             status = response.status_code
         else:
@@ -689,7 +743,7 @@ async def _probe_once(source: str, traffic_policy: dict[str, Any], settings: Set
         # healthy API (both sample ids can legitimately vanish from the
         # catalog); malformed payloads already raised in the branch above.
         raise CollectorError("business probe parsed no software records")
-    return status, len(items), latency_ms
+    return status, len(items), latency_ms, probe_meta
 
 
 async def run_source_probe(source: str, *, manual: bool = False) -> ProbeResult:
@@ -722,7 +776,7 @@ async def run_source_probe(source: str, *, manual: bool = False) -> ProbeResult:
 
     latency_ms: float | None = None
     try:
-        status_code, records, latency_ms = await asyncio.wait_for(
+        status_code, records, latency_ms, probe_meta = await asyncio.wait_for(
             _probe_once(source, traffic_policy, settings), timeout=settings.source_health_probe_timeout_seconds
         )
         async with SessionLocal() as session:
@@ -734,14 +788,25 @@ async def run_source_probe(source: str, *, manual: bool = False) -> ProbeResult:
                 http_status=status_code,
                 latency_ms=latency_ms,
                 parsed_records=records,
-                parser_available=True,
+                parser_available=not (source == "microsoft" and probe_meta.get("detail_channel_success") is False),
                 settings=settings,
-                metadata={"manual": manual},
+                metadata={"manual": manual, **probe_meta},
             )
             state.probe_lease_owner = None
             state.probe_lease_expires_at = None
             await session.commit()
-            return ProbeResult(source, True, state.health_status.value, status_code, latency_ms, records, None, state.next_probe_at)
+            return ProbeResult(
+                source,
+                True,
+                state.health_status.value,
+                status_code,
+                latency_ms,
+                records,
+                None,
+                state.next_probe_at,
+                detail_channel_success=probe_meta.get("detail_channel_success"),
+                detail_channel_error=probe_meta.get("detail_channel_error"),
+            )
     except Exception as exc:
         if latency_ms is None:
             latency_ms = None

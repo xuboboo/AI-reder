@@ -156,6 +156,35 @@ async def test_single_stall_page_recovering_with_fresh_ids_still_completes() -> 
     assert report["items_seen"] == 300
 
 
+@pytest.mark.parametrize(
+    "bad_payload",
+    [
+        {"code": 503, "message": "temporarily unavailable"},
+        {"total": 500, "list": "not-an-array"},
+        {"total": 500, "list": [None]},
+        {"total": "invalid", "list": []},
+        [],
+    ],
+)
+async def test_malformed_payload_is_not_treated_as_an_empty_catalog_tail(bad_payload) -> None:
+    class _MalformedCollector(_WalkCollector):
+        async def fetch(self, url: str):
+            offset = int(url.split("offset=")[1].split("&")[0])
+            self.calls.append(offset)
+            if offset == 0:
+                return _FakeResponse(_page(_sids(1, 100), 500))
+            return _FakeResponse(bad_payload)
+
+    collector = _MalformedCollector(pages={}, total=500)
+    items = await collector.collect()
+
+    assert collector.walk_report["completed"] is False
+    assert collector.walk_report["interrupted_reason"] == "malformed_response"
+    assert collector.walk_report["interrupted_at_offset"] == 100
+    assert collector.walk_report["items_seen"] == 100
+    assert len(items) == 100
+
+
 async def test_healthy_walk_with_full_unique_ids_not_disqualified() -> None:
     """A walk that genuinely covers the catalog passes the completion guard:
     items_seen == total leaves ample slack (max(10, 1%))."""

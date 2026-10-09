@@ -94,6 +94,10 @@ async def run_scan(
     excluded: set[str] | None = None,
     notify: bool = True,
 ) -> dict:
+    # 扫描内部用真实 utcnow() 判断 init-tail 年龄，而 NOW 是硬编码锚点：
+    # 不钉时钟，用例写完 14 天后 young 行自然"长大"越阈（2026-10-09 12:00 UTC
+    # 实际发生过），沦为定时炸弹。扫描时钟必须跟随 NOW。
+    monkeypatch.setattr(runner, "utcnow", lambda: NOW)
     async with db_factory() as session:
         stats = await runner._scan_qihoo360_snapshot_misses(
             session,

@@ -61,6 +61,11 @@ _DETAIL_STATE_WINDOW = 12000
 _DETAIL_MAX_ANCHORS = 5
 
 DETAIL_URL_TEMPLATE = "https://apps.microsoft.com/detail/{pid}?hl=zh-CN&gl=CN"
+# A burst of consecutive 403s means the store detail host is blocking the
+# fallback channel, not that each individual product is independently bad.
+# Stop that run's remaining HTML fallbacks after a small confirmation window;
+# per-id backoff still allows polite retries in later rounds.
+DETAIL_403_CIRCUIT_THRESHOLD = 5
 
 
 def _unescape_json_string(raw: str) -> str:
@@ -612,10 +617,26 @@ class MicrosoftStoreCollector(BaseCollector):
             sid for sid in enrich_ids if not collected[sid].raw_metadata.get("detail_verified")
         ]
         fallback_failures: list[str] = []
+        fallback_403_total = 0
+        fallback_403_streak = 0
+        fallback_circuit_skipped = 0
+        fallback_circuit_open = asyncio.Event()
+        fallback_state_lock = asyncio.Lock()
 
         async def enrich_detail_page(sid: str) -> None:
+            nonlocal fallback_403_total, fallback_403_streak, fallback_circuit_skipped
             async with sem:
                 item = collected[sid]
+                if fallback_circuit_open.is_set():
+                    # Stop sending requests after the host has confirmed a
+                    # block; defer the rest with per-id backoff for a later run.
+                    item.raw_metadata["detail_error"] = (
+                        "detail fallback deferred after repeated HTTP 403 responses"
+                    )
+                    item.raw_metadata["msstore_blocked_403"] = True
+                    fallback_circuit_skipped += 1
+                    fallback_failures.append(f"{sid} (detail fallback circuit open after HTTP 403)")
+                    return
                 detail_url = item.detail_url or DETAIL_URL_TEMPLATE.format(pid=sid)
                 try:
                     response = await self.fetch(detail_url)
@@ -630,6 +651,8 @@ class MicrosoftStoreCollector(BaseCollector):
                     # fallback just succeeded, so the error no longer applies.
                     collected[sid].raw_metadata.pop("detail_error", None)
                     enriched_ok.add(sid)
+                    async with fallback_state_lock:
+                        fallback_403_streak = 0
                 except (SourceHTTPError, CollectorError) as exc:
                     logger.info("microsoft detail fallback failed %s: %s", sid, exc)
                     item.raw_metadata["detail_error"] = str(exc)
@@ -640,11 +663,27 @@ class MicrosoftStoreCollector(BaseCollector):
                         # delisting when the stamp persists across runs.
                         item.raw_metadata["msstore_404"] = datetime.now(timezone.utc).isoformat()
                     elif isinstance(exc, SourceHTTPError) and exc.status_code == 403:
-                        # Structured marker for the runner's upsert: escalate
-                        # this listing's per-id detail backoff so it leaves
-                        # the poll rotation instead of re-hitting the 403
-                        # wall every round.
+                        # Per-id backoff keeps directly blocked products out
+                        # of the next poll rotation.
                         item.raw_metadata["msstore_blocked_403"] = True
+                        async with fallback_state_lock:
+                            fallback_403_total += 1
+                            fallback_403_streak += 1
+                            if (
+                                fallback_403_streak >= DETAIL_403_CIRCUIT_THRESHOLD
+                                and not fallback_circuit_open.is_set()
+                            ):
+                                fallback_circuit_open.set()
+                                logger.warning(
+                                    "microsoft detail fallback circuit opened after %d consecutive HTTP 403s; "
+                                    "remaining ids will be deferred",
+                                    fallback_403_streak,
+                                )
+                    else:
+                        # A healthy HTTP response with an unparseable page, or
+                        # another non-403 status, breaks the 403 streak.
+                        async with fallback_state_lock:
+                            fallback_403_streak = 0
                     fallback_failures.append(f"{sid} ({exc})")
 
         # Cap per-run detail fetches: with 2s pacing ~1500 pages is the safe
@@ -676,6 +715,7 @@ class MicrosoftStoreCollector(BaseCollector):
         if unresolved:
             logger.info("microsoft detail fallback: %d ids not in displaycatalog", len(unresolved))
             await asyncio.gather(*(asyncio.create_task(enrich_detail_page(sid)) for sid in unresolved))
+        deferred_fallback += fallback_circuit_skipped
 
         # The list walk itself is the local workbook and cannot truncate —
         # completion must NOT depend on enrichment health, otherwise one
@@ -702,11 +742,15 @@ class MicrosoftStoreCollector(BaseCollector):
             "items_seen": len(collected),
             "enriched": len(enriched_ok),
             "new": len(unknown_ids),
-            "detail_fallback": len(unresolved),
+            "detail_fallback": len(unresolved) - fallback_circuit_skipped,
+            "detail_fallback_planned": len(unresolved),
             "enrich_failed": bool(failed_batches) or bool(fallback_failures),
             "enrich_failed_reason": enrich_failed_reason,
             "batches_total": total_batches,
             "fallback_deferred": deferred_fallback,
+            "fallback_403_count": fallback_403_total,
+            "fallback_circuit_open": fallback_circuit_open.is_set(),
+            "fallback_circuit_skipped": fallback_circuit_skipped,
             "failed_batches": failed_batches[:20],
             "failed_fallback": fallback_failures[:20],
             "interrupted_reason": "batch_failed" if failed_batches else None,

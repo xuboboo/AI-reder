@@ -257,6 +257,9 @@ async def scheduler_loop() -> None:
         "microsoft": settings.microsoft_enabled,
     }
     next_run = {source: 0.0 for source in intervals}
+    independent_schedule = bool(getattr(settings, "collector_independent_schedule", False))
+    running_sources: set[str] = set()
+    scheduled_tasks: set[asyncio.Task] = set()
     hot_recheck_seconds = max(settings.tencent_hot_recheck_minutes, 10) * 60
     next_hot_recheck = 0.0
     # Hot lane mirrors the watch lane: one background task per source, with
@@ -312,7 +315,40 @@ async def scheduler_loop() -> None:
         finally:
             hot_running[source] = False
 
-    logger.info("scheduler started; enabled=%s", [source for source, value in enabled.items() if value])
+    async def _scheduled_source_worker(source: str) -> None:
+        started_at = datetime.now(timezone.utc)
+        started_monotonic = loop.time()
+        due_monotonic = next_run[source]
+        logger.info(
+            "collector scheduled start source=%s due_monotonic=%.3f started_at=%s lag_seconds=%.1f",
+            source, due_monotonic, started_at.isoformat(), max(0.0, started_monotonic - due_monotonic),
+        )
+        try:
+            _source, result = await _run_source(source)
+            failures = getattr(result, "error_count", 1) if not isinstance(result, Exception) else 1
+            multiplier = 2 if failures else 1
+            # The configured period is a start-to-start cadence. If a crawl
+            # runs longer than its period, the next loop launches immediately
+            # after the lease is released rather than adding another period.
+            next_run[source] = started_monotonic + intervals[source] * multiplier
+            logger.info(
+                "collector scheduled finish source=%s next_due_monotonic=%.3f duration_seconds=%.1f",
+                source, next_run[source], (datetime.now(timezone.utc) - started_at).total_seconds(),
+            )
+        finally:
+            running_sources.discard(source)
+
+    async def _launch_independent_due() -> None:
+        if not independent_schedule:
+            return
+        now = loop.time()
+        due = [source for source in intervals if enabled[source] and source not in running_sources and now >= next_run[source]]
+        for source in due:
+            running_sources.add(source)
+            task = asyncio.create_task(_scheduled_source_worker(source))
+            scheduled_tasks.add(task)
+            task.add_done_callback(scheduled_tasks.discard)
+
     # This is the process the detail-poll budget actually applies to, so the
     # mismatch warning belongs in its log too (the API logs it at boot as well).
     for warning in settings.detail_poll_budget_warnings():
@@ -324,6 +360,7 @@ async def scheduler_loop() -> None:
     try:
         async with heartbeat_context("collector-scheduler", lane="catalog"):
             while not stop_event.is_set():
+                await _launch_independent_due()
                 now = loop.time()
                 # Fast-lane: re-check hot lists between full rounds so popular
                 # software build-level updates surface within ~1h, not ~4h. All
@@ -374,6 +411,12 @@ async def scheduler_loop() -> None:
                             watch_tasks.add(task)
                             task.add_done_callback(watch_tasks.discard)
                             next_watch[w_source] = loop.time() + watch_recheck_seconds
+                if independent_schedule:
+                    try:
+                        await asyncio.wait_for(stop_event.wait(), timeout=5)
+                        break
+                    except asyncio.TimeoutError:
+                        continue
                 due = [source for source in intervals if enabled[source] and now >= next_run[source]]
                 if due:
                     # gather() returns a Future (not a coroutine), so it joins

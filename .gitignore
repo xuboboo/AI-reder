@@ -36,3 +36,9 @@ tools/nats-server/
 # operator-curated store workbooks (live operational data, not source)
 data/*.xlsx*
 data/*.xlsm*
+
+# local secrets backups & agent tooling (never commit)
+.env.bak*
+.mimosa/
+.zcode/
+.zcodeignore

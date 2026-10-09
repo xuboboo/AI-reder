@@ -862,6 +862,8 @@ async def probe_source_now(
         "source": result.source, "success": result.success, "state": result.state,
         "http_status": result.http_status, "latency_ms": result.latency_ms,
         "parsed_records": result.parsed_records, "error": result.error,
+        "detail_channel_success": result.detail_channel_success,
+        "detail_channel_error": result.detail_channel_error,
         "next_probe_at": result.next_probe_at.isoformat() if result.next_probe_at else None,
     }
 

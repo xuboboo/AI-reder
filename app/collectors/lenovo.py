@@ -218,6 +218,11 @@ class LenovoCollector(BaseCollector):
         data = payload.get("data")
         if not isinstance(data, dict) or not data.get("softID"):
             raise CollectorError(f"lenovo detail payload missing data: {detail_url}")
+        reported_sid = str(data.get("softID") or "").strip()
+        if reported_sid.casefold() != str(base.store_item_id).strip().casefold():
+            raise CollectorError(
+                f"lenovo detail id mismatch: requested={base.store_item_id} returned={reported_sid}"
+            )
         name = clean_text(str(data.get("softName") or "")) or base.name
         if not name:
             raise CollectorError(f"lenovo detail page has no name: {detail_url}")

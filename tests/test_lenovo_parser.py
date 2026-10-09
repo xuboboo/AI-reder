@@ -45,6 +45,21 @@ def test_detail_payload_parses_precise_version_and_date() -> None:
     assert item.icon_url.startswith("https://lsw-fast.lenovo.com.cn/appstore/normal/apps/")
     assert item.raw_metadata.get("detail_verified") is None or "detail" in str(item.raw_metadata)
 
+def test_detail_payload_rejects_a_different_software_id() -> None:
+    collector = _collector()
+    base = CollectedItem(
+        source="lenovo", store_item_id="11488", name="Requested app", version_claimed="4.1.13.6"
+    )
+    payload = {
+        "status": 0,
+        "data": {"softID": "99999", "softName": "Unrelated app", "version": "9.9.9.9"},
+    }
+    with pytest.raises(CollectorError, match="id mismatch"):
+        collector.parse_detail(payload, "https://lestore.lenovo.com/api/webstorecontents/app/details", base)
+    assert base.name == "Requested app"
+    assert base.version_claimed == "4.1.13.6"
+
+
 def test_class_list_is_parsed_by_probe_entry() -> None:
     payload = json.loads((FIXTURES / "lenovo_class_list.json").read_text(encoding="utf-8"))
     # class_list itself is NOT an app bucket; parse_list_page of it yields []

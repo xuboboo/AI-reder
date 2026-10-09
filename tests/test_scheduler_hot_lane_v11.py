@@ -205,7 +205,13 @@ async def test_hot_running_debounces_same_source(fast_loop, monkeypatch) -> None
 
 
 async def test_legacy_inline_mode_still_blocks_loop(fast_loop, monkeypatch) -> None:
-    settings = Settings(_env_file=None, hot_recheck_background=False)
+    settings = Settings(
+        _env_file=None,
+        hot_recheck_background=False,
+        # 独立调度默认把全量爬后台化，会淹没本测试钉住的旧行为；这里显式
+        # 关掉，钉的是"顺序 await 热车道阻塞主循环"这一回退开关的组合。
+        collector_independent_schedule=False,
+    )
     probe = LaneProbe(hot_block={"tencent", "qihoo360", "lenovo"})
     wire(monkeypatch, probe, settings)
     async with running_scheduler():

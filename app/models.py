@@ -334,6 +334,13 @@ class DiscoveryEvent(Base):
     evidence_snapshot_id: Mapped[str | None] = mapped_column(
         ForeignKey("evidence_snapshots.id"), nullable=True, index=True
     )
+    # New Tencent strict-mode events link to the candidate whose multi-run
+    # evidence satisfied the release decision. Historical events stay NULL.
+    # Plain string, NOT a ForeignKey: ALTER TABLE ADD CONSTRAINT is impossible
+    # on SQLite and the CI schema-parity gate runs the full migration chain
+    # there; the reference is informational (same style as the candidate's
+    # first/last_observation_id columns).
+    version_candidate_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
 
     listing: Mapped[StoreListing] = relationship(back_populates="events")
 
@@ -356,6 +363,75 @@ class EvidenceSnapshot(Base):
     response_headers: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
     listing: Mapped[StoreListing | None] = relationship(back_populates="snapshots")
+
+
+class TencentVersionObservation(Base):
+    """An auditable Tencent list/detail version observation."""
+
+    __tablename__ = "tencent_version_observations"
+    __table_args__ = (
+        Index("ix_tencent_version_observation_listing_seen", "listing_id", "observed_at"),
+        Index("ix_tencent_version_observation_source_seen", "source", "observed_at"),
+        Index("ix_tencent_version_observation_candidate", "candidate_id", "observed_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    source: Mapped[str] = mapped_column(String(32), index=True)
+    listing_id: Mapped[str] = mapped_column(ForeignKey("store_listings.id", ondelete="CASCADE"), index=True)
+    software_id: Mapped[str | None] = mapped_column(
+        ForeignKey("software_entities.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    crawl_run_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    channel: Mapped[str] = mapped_column(String(32), index=True)  # list / detail
+    observed_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    evidence_snapshot_id: Mapped[str | None] = mapped_column(
+        ForeignKey("evidence_snapshots.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    parser_available: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    candidate_id: Mapped[str | None] = mapped_column(
+        ForeignKey("version_change_candidates.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+
+class VersionChangeCandidate(Base):
+    """Strict-mode release candidate awaiting independent confirmation."""
+
+    __tablename__ = "version_change_candidates"
+    __table_args__ = (
+        Index("ix_version_candidate_active", "source", "listing_id", "status"),
+        Index("ix_version_candidate_entity", "source", "software_id", "candidate_version", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    source: Mapped[str] = mapped_column(String(32), index=True)
+    listing_id: Mapped[str] = mapped_column(ForeignKey("store_listings.id", ondelete="CASCADE"), index=True)
+    software_id: Mapped[str | None] = mapped_column(
+        ForeignKey("software_entities.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    old_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    candidate_version: Mapped[str] = mapped_column(String(200), index=True)
+    status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
+    first_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    last_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    first_crawl_run_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    last_crawl_run_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    observation_count: Mapped[int] = mapped_column(Integer, default=0)
+    detail_observation_count: Mapped[int] = mapped_column(Integer, default=0)
+    matching_detail_count: Mapped[int] = mapped_column(Integer, default=0)
+    first_matching_detail_run_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    last_matching_detail_run_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    pending_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    conflict_count: Mapped[int] = mapped_column(Integer, default=0)
+    first_observation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    last_observation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    confirmation_observation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
 
 class WatchedItem(Base):

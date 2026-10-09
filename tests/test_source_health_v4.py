@@ -5,10 +5,12 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
-from app.collectors.base import BaseCollector, SourceHTTPError
+from app.collectors.base import BaseCollector, CollectedItem, SourceHTTPError
 from app.config import Settings
 from app.models import SourceHealthStatus, SourceProbeType, SourceState
+from app.services import source_health
 from app.services.source_health import (
+    _probe_once,
     format_source_error,
     parse_retry_after,
     prepare_source_run,
@@ -137,7 +139,57 @@ async def test_half_open_success_moves_to_gradual_recovery():
     assert 0 < state.current_rpm_limit < state.base_rpm_limit
 
 
-def test_format_source_error_keeps_empty_message_identifiable():
+@pytest.mark.asyncio
+async def test_microsoft_detail_channel_failure_is_exposed_without_main_api_failure(monkeypatch):
+    settings = Settings(
+        respect_robots=False,
+        microsoft_probe_ids="aaaaaaaaaaaa,bbbbbbbbbbbb",
+        microsoft_request_delay_seconds=0,
+    )
+    requested: list[str] = []
+
+    class _Collector:
+        def __init__(self, **kwargs):
+            self.network_time_seconds = 0.01
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def products_url(self, ids):
+            return "https://displaycatalog.test/products?bigIds=" + ",".join(ids)
+
+        async def fetch(self, url):
+            requested.append(url)
+            if "displaycatalog.test" in url:
+                return type("Response", (), {"status_code": 200, "text": '{"Products":[]}', "url": url})()
+            raise SourceHTTPError(
+                "HTTP 403 from apps.microsoft.com",
+                kind="blocked",
+                url=url,
+                status_code=403,
+            )
+
+        def parse_products_payload(self, text, page_url):
+            return {}
+
+        def parse_detail_page(self, html, detail_url, base):
+            raise AssertionError("403 detail response must not reach parser")
+
+    monkeypatch.setattr(source_health, "COLLECTOR_TYPES", {"microsoft": _Collector})
+    status, records, latency, meta = await _probe_once("microsoft", {}, settings)
+
+    assert status == 200
+    assert records == 0
+    assert latency == pytest.approx(10)
+    assert meta["detail_channel_success"] is False
+    assert "403" in meta["detail_channel_error"]
+    assert requested[0].startswith("https://displaycatalog.test/products")
+    assert requested[1].startswith("https://apps.microsoft.com/detail/")
+
+
     assert format_source_error(TimeoutError()) == "TimeoutError"
     assert format_source_error(httpx.ConnectError("")) == "ConnectError"
     assert format_source_error(httpx.ReadTimeout("timed out")) == "ReadTimeout: timed out"

@@ -13,8 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from packaging.version import InvalidVersion, Version
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+
+import httpx
 
 from app.collectors import COLLECTOR_TYPES
 from app.collectors.base import CollectedItem, CollectorError, SourceHTTPError
@@ -31,6 +33,8 @@ from app.models import (
     SourceState,
     SourceProbeType,
     StoreListing,
+    VersionChangeCandidate,
+    TencentVersionObservation,
     WatchedItem,
 )
 from app.algorithms.versions import (
@@ -50,9 +54,7 @@ from app.services.source_health import (
     record_source_failure,
     record_source_success,
 )
-from urllib.parse import urlparse
 
-import httpx
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -120,6 +122,47 @@ FIRST_SEEN_CONTROL_KEYS = (
 # _backoff_rotation_filter().
 BACKOFF_KEYS = ("detail_backoff_until", "detail_backoff_count")
 BACKOFF_MARKER = "msstore_blocked_403"
+
+
+def _detail_poll_query(
+    source: str,
+    update_counts,
+    *,
+    hot_names: set[str],
+    auto_hot_sids: set[str],
+    excluded_ids: set[str],
+    limit: int,
+    include_unlinked_ids: set[str] | None = None,
+):
+    """Build the bounded known-id detail rotation.
+
+    Exclusions are applied before LIMIT so deleted or permanently rejected
+    listings cannot consume slots that should verify other software versions.
+    `include_unlinked_ids` is reserved for active 360 listings confirmed in a
+    complete official snapshot: it lets the collector reconstruct their detail
+    URL from that snapshot without admitting arbitrary null-link rows.
+    """
+    link_eligible = and_(StoreListing.detail_url.is_not(None), StoreListing.detail_url != "")
+    if include_unlinked_ids:
+        link_eligible = or_(link_eligible, StoreListing.store_item_id.in_(include_unlinked_ids))
+    stmt = (
+        select(StoreListing.store_item_id)
+        .where(
+            StoreListing.source == source,
+            link_eligible,
+            _backoff_rotation_filter(),
+        )
+        .outerjoin(update_counts, update_counts.c.listing_id == StoreListing.id)
+    )
+    if excluded_ids:
+        stmt = stmt.where(StoreListing.store_item_id.not_in(excluded_ids))
+    auto_hot_match = StoreListing.store_item_id.in_(auto_hot_sids) if auto_hot_sids else None
+    hot_match = StoreListing.name.in_(hot_names) if hot_names else None
+    if auto_hot_match is not None:
+        stmt = stmt.order_by(auto_hot_match.desc())
+    if hot_match is not None:
+        stmt = stmt.order_by(hot_match.desc())
+    return stmt.order_by(*_poll_rotation_ordering(source, update_counts)).limit(limit)
 
 
 def _poll_rotation_ordering(source: str, update_counts):
@@ -589,6 +632,14 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
                     # mark it so the rotation timestamp (detail_verified_at)
                     # and watch last_checked_at stay coherent across lanes.
                     item.raw_metadata["detail_verified"] = True
+                    if source == "tencent":
+                        item.raw_metadata["tencent_detail_observed"] = True
+                        item.raw_metadata["tencent_detail_version"] = clean_version(parsed.version_claimed)
+                        item.evidence_body = response.content
+                        item.evidence_status = response.status_code
+                        item.evidence_content_type = response.headers.get("content-type")
+                        item.evidence_headers = dict(response.headers)
+                        item.evidence_url = str(response.url)
                 except CollectorError:
                     stats["skipped"] += 1
                     continue
@@ -599,6 +650,7 @@ async def recheck_hot_source(source: str, settings: Settings | None = None) -> d
                     outcome = await _upsert_item(
                         session, item, notify=baseline_ready,
                         confirm_client=None, collector=collector,
+                        crawl_run_id=f"recheck:{source}:{int(now.timestamp())}",
                     )
                     if sid in watched_sids:
                         stamp = await session.scalar(
@@ -768,6 +820,14 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
                         continue
                     item.version_claimed = parsed.version_claimed
                     item.raw_metadata["detail_verified"] = True
+                    if source == "tencent":
+                        item.raw_metadata["tencent_detail_observed"] = True
+                        item.raw_metadata["tencent_detail_version"] = clean_version(parsed.version_claimed)
+                        item.evidence_body = response.content
+                        item.evidence_status = response.status_code
+                        item.evidence_content_type = response.headers.get("content-type")
+                        item.evidence_headers = dict(response.headers)
+                        item.evidence_url = str(response.url)
                     # A stale error from a failed full-crawl batch no longer
                     # applies once this detail fetch succeeded.
                     item.raw_metadata.pop("detail_error", None)
@@ -787,6 +847,7 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
                     outcome = await _upsert_item(
                         session, item, notify=baseline_ready,
                         confirm_client=None, collector=collector,
+                        crawl_run_id=f"recheck:{source}:{int(now.timestamp())}",
                     )
                     stamp = await session.scalar(
                         select(WatchedItem).where(
@@ -1357,17 +1418,31 @@ async def run_collector(source: str) -> CrawlRun:
         # Catalog ids for this source let collectors focus incremental discovery
         # (e.g. sitemap backfill) on items that are genuinely new.
         async with SessionLocal() as session:
+            snapshot_ids: set[str] = set()
+            snapshot_missing_url_ids: set[str] = set()
+            if source == "qihoo360":
+                from app.collectors.qihoo360 import _latest_complete_snapshot
+
+                snapshot_ids = set(_latest_complete_snapshot(debug_run_id=run_id))
+                missing_url_rows = await session.execute(
+                    select(StoreListing.store_item_id).where(
+                        StoreListing.source == source,
+                        StoreListing.is_active.is_(True),
+                        or_(StoreListing.detail_url.is_(None), StoreListing.detail_url == ""),
+                    )
+                )
+                snapshot_missing_url_ids = snapshot_ids & set(missing_url_rows.scalars().all())
             existing_rows = await session.execute(
                 select(StoreListing.store_item_id).where(StoreListing.source == source)
             )
             known_ids = {row[0] for row in existing_rows}
-            # Detail-poll rotation: pick the listings whose detail page was
-            # verified longest ago (NULL = never), so the full catalog is
-            # re-checked against store detail pages over a rolling window.
-            # Priority: hot-list software (data/hot_software.txt, user
-            # maintainable) first, then frequently-updating software, then
-            # coarse-version rows (upgradable by the detail page), then
-            # oldest-verified.
+            known_listing_ids = set(known_ids)
+            # Permanently excluded items must be removed BEFORE LIMIT so they
+            # cannot consume detail-poll slots or starve version verification.
+            exclusion_rows = await session.execute(
+                select(SourceExclusion.store_item_id).where(SourceExclusion.source == source)
+            )
+            excluded_ids = {row[0] for row in exclusion_rows}
             hot_names = _hot_name_variants(_load_hot_software())
             auto_hot_sids = _load_auto_hot_sids()
             update_counts = (
@@ -1376,49 +1451,62 @@ async def run_collector(source: str) -> CrawlRun:
                 .group_by(DiscoveryEvent.listing_id)
                 .subquery()
             )
-            poll_stmt = (
-                select(StoreListing.store_item_id)
-                .where(
-                    StoreListing.source == source,
-                    StoreListing.detail_url.is_not(None),
-                    StoreListing.detail_url != "",
-                    # Microsoft 403-backoff: doomed ids skip this rotation
-                    # entirely so they burn no budget and no 403 requests.
-                    _backoff_rotation_filter(),
-                )
-                .outerjoin(update_counts, update_counts.c.listing_id == StoreListing.id)
-            )
-            hot_match = StoreListing.name.in_(hot_names) if hot_names else None
-            auto_hot_match = StoreListing.store_item_id.in_(auto_hot_sids) if auto_hot_sids else None
-            if auto_hot_match is not None:
-                poll_stmt = poll_stmt.order_by(auto_hot_match.desc())
-            if hot_match is not None:
-                poll_stmt = poll_stmt.order_by(hot_match.desc())
-            poll_stmt = poll_stmt.order_by(
-                *_poll_rotation_ordering(source, update_counts)
-            ).limit(
-                {
+            poll_stmt = _detail_poll_query(
+                source,
+                update_counts,
+                hot_names=hot_names,
+                auto_hot_sids=auto_hot_sids,
+                excluded_ids=excluded_ids,
+                limit={
                     "tencent": settings.tencent_detail_poll_budget,
                     "qihoo360": settings.qihoo360_detail_poll_budget,
                     "lenovo": settings.lenovo_detail_poll_budget,
                     "microsoft": settings.microsoft_detail_poll_budget,
-                }.get(source, 200)
+                }.get(source, 200),
+                include_unlinked_ids=(snapshot_missing_url_ids if source == "qihoo360" else set()),
             )
             poll_rows = await session.execute(poll_stmt)
             # Ordered: the collector trims this batch to its own enrichment
             # budget and must drop the lowest-priority tail, not a random slice.
             poll_ids = [row[0] for row in poll_rows]
-            # Permanently excluded items are dropped before upsert so they can
-            # never re-enter the catalog after deletion (e.g. verified-delisted
-            # software removed in bulk).
-            exclusion_rows = await session.execute(
-                select(SourceExclusion.store_item_id).where(SourceExclusion.source == source)
-            )
-            excluded_ids = {row[0] for row in exclusion_rows}
+            if source == "qihoo360":
+                from app.collectors.qihoo360 import _debug_write
+
+                # region agent log
+                _debug_write(
+                    run_id,
+                    "H2",
+                    "app/services/collector_runner.py:run_collector",
+                    "snapshot members excluded from the bounded detail-poll query",
+                    {
+                        "snapshot_ids": len(snapshot_ids),
+                        "snapshot_ids_known_to_catalog": len(snapshot_ids & known_listing_ids),
+                        "snapshot_ids_new_to_catalog": len(snapshot_ids - known_listing_ids),
+                        "active_snapshot_members_without_detail_url": len(snapshot_missing_url_ids),
+                        "snapshot_ids_permanently_excluded": len(snapshot_ids & excluded_ids),
+                        "snapshot_ids_selected_for_detail_poll": len(snapshot_ids & set(poll_ids)),
+                        "known_snapshot_members_not_selected": len((snapshot_ids & known_listing_ids) - set(poll_ids)),
+                        "detail_poll_limit": settings.qihoo360_detail_poll_budget,
+                    },
+                )
+                # endregion
+                # region agent log
+                _debug_write(
+                    run_id,
+                    "H2",
+                    "app/services/collector_runner.py:run_collector",
+                    "unlinked snapshot members admitted to post-fix detail rotation",
+                    {
+                        "eligible_unlinked_snapshot_members": len(snapshot_missing_url_ids - excluded_ids),
+                        "selected_unlinked_snapshot_members": len(snapshot_missing_url_ids & set(poll_ids)),
+                        "selected_unlinked_ids_without_detail_url": len(snapshot_missing_url_ids & set(poll_ids)),
+                        "poll_budget": settings.qihoo360_detail_poll_budget,
+                    },
+                )
+                # endregion
             # Excluded ids count as KNOWN to the collector: "new ids are never
-            # budget-capped" would otherwise re-detail-fetch thousands of
-            # excluded placeholder rows every round (qihoo360 walks ~9.7k of
-            # them — ~5h of enrichment per crawl) just to drop them at upsert.
+            # budget-capped" would otherwise re-detail-fetch excluded placeholder
+            # rows discovered on this run even though upsert drops them.
             known_ids |= excluded_ids
         # Streaming ingestion: pump items through a bounded queue so upserts
         # (and feed events) land continuously during the crawl instead of in
@@ -1429,6 +1517,9 @@ async def run_collector(source: str) -> CrawlRun:
         async def _produce() -> None:
             try:
                 async with collector_type(traffic_policy=traffic_policy, known_ids=known_ids, poll_ids=poll_ids) as collector:
+                    if source == "qihoo360":
+                        collector._debug_run_id = run_id
+                        collector._debug_unlinked_poll_ids = snapshot_missing_url_ids & set(poll_ids)
                     ctx["collector"] = collector
                     count = 0
                     stream = getattr(collector, "collect_iter", None)
@@ -1500,6 +1591,7 @@ async def run_collector(source: str) -> CrawlRun:
                         outcome = await _upsert_item(
                             session, item, notify=baseline_ready,
                             confirm_client=confirm_client, collector=ctx.get("collector"),
+                            crawl_run_id=run_id,
                         )
                         # 计数累加必须在 commit 之前：收尾阶段在全新 session 里
                         # 重读 run，commit 之后才做的 += 只存在于旧 session 的
@@ -1981,6 +2073,30 @@ def _same_release(a: str | None, b: str | None) -> bool:
         return (a or "").strip() == (b or "").strip()
 
 
+def _versions_same_or_coarse(a: str | None, b: str | None) -> bool:
+    """True when versions are equal or one is a prefix-form of the other.
+
+    Tencent's list API commonly reports 5.6 while the detail page reports
+    5.6.2.100. A shared leading release tuple is compatible evidence; an
+    unrelated newer/older detail version is a conflict.
+    """
+    if _same_release(a, b):
+        return True
+    try:
+        ar = Version(clean_version(a) or "").release
+        br = Version(clean_version(b) or "").release
+    except (InvalidVersion, TypeError, ValueError):
+        return False
+    shorter, longer = (ar, br) if len(ar) <= len(br) else (br, ar)
+    return bool(shorter and longer[: len(shorter)] == shorter)
+
+
+def _is_upgrade(candidate: str | None, current: str | None) -> bool:
+    if not candidate or not current:
+        return False
+    return _upgrade_ok(candidate, current) or version_is_newer(candidate, current)
+
+
 async def _collapse_superseded_chain(
     session: AsyncSession,
     listing: StoreListing,
@@ -2135,7 +2251,9 @@ async def _confirm_detail_version(
     client: httpx.AsyncClient | None,
     collector: object | None,
     listing: StoreListing,
-) -> str | None:
+    *,
+    include_response: bool = False,
+) -> str | tuple[str | None, httpx.Response | None] | None:
     """Fetch the store detail page immediately and return its version.
 
     Triggered when the coarse list version changed (or a coarse value tried to
@@ -2144,28 +2262,28 @@ async def _confirm_detail_version(
     failure so the caller falls back to the list value.
     """
     if client is None or collector is None or not listing.detail_url:
-        return None
+        return (None, None) if include_response else None
     parser = getattr(collector, "parse_detail_page", None)
     if parser is None:
-        return None
+        return (None, None) if include_response else None
     parsed = urlparse(listing.detail_url)
     hostname = (parsed.hostname or "").lower()
     if parsed.scheme not in {"http", "https"} or not (hostname == "qq.com" or hostname.endswith(".qq.com")):
-        return None
+        return (None, None) if include_response else None
     try:
         response = await client.get(listing.detail_url)
         if response.status_code != 200 or len(response.content) < 500:
-            return None
+            return (None, response) if include_response else None
         base = CollectedItem(
             source=listing.source,
             store_item_id=listing.store_item_id,
             name=listing.name,
             version_claimed=listing.version_claimed,
         )
-        confirmed = parser(response.text, str(response.url), base).version_claimed
-        return clean_version(confirmed) or None
+        confirmed = clean_version(parser(response.text, str(response.url), base).version_claimed) or None
+        return (confirmed, response) if include_response else confirmed
     except Exception:
-        return None
+        return (None, None) if include_response else None
 
 
 async def _first_seen_announce_allowed(session: AsyncSession, source: str) -> bool:
@@ -2382,6 +2500,356 @@ def _restore_rotation_stamp_after_bump_clear(listing: StoreListing, now: datetim
     listing.detail_verified_at = now
 
 
+async def _store_observation_snapshot(
+    session: AsyncSession,
+    *,
+    item: CollectedItem,
+    body: bytes,
+    url: str | None,
+    status: int | None,
+    content_type: str | None,
+    headers: dict[str, str],
+    listing: StoreListing,
+) -> EvidenceSnapshot:
+    normalized_content_type = (content_type or "").lower()
+    suffix = ".txt" if normalized_content_type.startswith("text/plain") else ".json" if "json" in normalized_content_type else ".html"
+    stored = store_snapshot(item.source, body, suffix=suffix)
+    snapshot = await session.scalar(select(EvidenceSnapshot).where(EvidenceSnapshot.sha256 == stored.sha256))
+    if snapshot is None:
+        snapshot = EvidenceSnapshot(
+            listing_id=listing.id,
+            source=item.source,
+            url=url or item.detail_url or "unknown://",
+            fetched_at=utcnow(),
+            http_status=status,
+            content_type=content_type,
+            etag=headers.get("etag"),
+            last_modified=headers.get("last-modified"),
+            sha256=stored.sha256,
+            storage_path=stored.path,
+            response_headers={
+                key: value
+                for key, value in headers.items()
+                if key.lower() in {"etag", "last-modified", "content-type", "date", "cache-control"}
+            },
+        )
+        session.add(snapshot)
+        await session.flush()
+    elif snapshot.listing_id is None:
+        snapshot.listing_id = listing.id
+    return snapshot
+
+
+async def _version_observation_snapshot(
+    session: AsyncSession,
+    *,
+    item: CollectedItem,
+    listing: StoreListing,
+    primary_snapshot: EvidenceSnapshot | None,
+) -> EvidenceSnapshot | None:
+    if item.source != "tencent":
+        return primary_snapshot
+    if item.list_evidence_body is None:
+        if not item.raw_metadata.get("tencent_detail_observed"):
+            return primary_snapshot
+        return None
+    if item.evidence_body and item.evidence_body == item.list_evidence_body:
+        return primary_snapshot
+    return await _store_observation_snapshot(
+        session,
+        item=item,
+        body=item.list_evidence_body,
+        url=item.list_evidence_url,
+        status=item.list_evidence_status,
+        content_type=item.list_evidence_content_type,
+        headers=item.list_evidence_headers,
+        listing=listing,
+    )
+
+
+async def _record_version_observation(
+    session: AsyncSession,
+    *,
+    item: CollectedItem,
+    listing: StoreListing,
+    observed_version: str | None,
+    channel: str,
+    snapshot: EvidenceSnapshot | None,
+    crawl_run_id: str | None = None,
+    http_status: int | None = None,
+    parser_available: bool | None = None,
+    candidate: VersionChangeCandidate | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> TencentVersionObservation:
+    """Persist an auditable list/detail version observation.
+
+    This is deliberately additive: the legacy listing/event columns remain the
+    compatibility surface while strict Tencent mode gets a complete evidence
+    trail and can distinguish list/detail conflicts.
+    """
+    observation: TencentVersionObservation = TencentVersionObservation(
+        source=item.source,
+        listing_id=listing.id,
+        software_id=listing.software_id,
+        crawl_run_id=crawl_run_id,
+        channel=channel,
+        observed_version=clean_version(observed_version),
+        observed_at=utcnow(),
+        http_status=http_status,
+        evidence_snapshot_id=snapshot.id if snapshot else None,
+        parser_available=parser_available,
+        metadata_json=metadata or {},
+    )
+    session.add(observation)
+    await session.flush()
+    if candidate is not None:
+        observation.candidate_id = candidate.id
+    return observation
+
+
+async def _resolve_tencent_candidate_on_rollback(
+    session: AsyncSession,
+    listing: StoreListing,
+    item: CollectedItem,
+    *,
+    crawl_run_id: str | None,
+    snapshot: EvidenceSnapshot | None,
+) -> None:
+    """Close a pending Tencent candidate when a detail pass returns to old."""
+    if not item.raw_metadata.get("tencent_detail_observed"):
+        return
+    detail_version = clean_version(item.raw_metadata.get("tencent_detail_version"))
+    list_version = clean_version(item.raw_metadata.get("tencent_list_version"))
+    if not detail_version or not _same_release(detail_version, listing.version_claimed):
+        return
+    candidates = (
+        await session.scalars(
+            select(VersionChangeCandidate)
+            .where(
+                VersionChangeCandidate.listing_id == listing.id,
+                VersionChangeCandidate.status.in_(["pending", "conflict"]),
+            )
+        )
+    ).all()
+    for candidate in candidates:
+        if candidate.candidate_version == detail_version:
+            continue
+        candidate.status = "rolled_back" if not _is_upgrade(list_version, detail_version) else "conflict"
+        candidate.resolved_at = utcnow()
+        candidate.resolution_reason = (
+            "detail_returned_to_trusted_version"
+            if candidate.status == "rolled_back"
+            else "list_detail_conflict_persists"
+        )
+        observation = await _record_version_observation(
+            session,
+            item=item,
+            listing=listing,
+            observed_version=detail_version,
+            channel="detail",
+            snapshot=snapshot,
+            crawl_run_id=crawl_run_id,
+            http_status=item.evidence_status,
+            parser_available=True,
+            candidate=candidate,
+            metadata={"resolution_reason": candidate.resolution_reason},
+        )
+        candidate.last_observation_id = observation.id
+
+
+async def _record_tencent_candidate(
+    session: AsyncSession,
+    *,
+    item: CollectedItem,
+    listing: StoreListing,
+    old_version: str | None,
+    candidate_version: str,
+    list_version: str | None,
+    list_observed: bool,
+    list_snapshot: EvidenceSnapshot | None,
+    detail_snapshot: EvidenceSnapshot | None,
+    crawl_run_id: str | None = None,
+) -> tuple[VersionChangeCandidate, bool]:
+    """Record one Tencent candidate and return (candidate, confirmed_now).
+
+    A candidate is confirmed only after a detail-backed observation from a
+    different crawl run. Explicit detail disagreement marks it conflict and
+    leaves StoreListing.version_claimed untouched.
+    """
+    now = utcnow()
+    candidate = await session.scalar(
+        select(VersionChangeCandidate)
+        .where(
+            VersionChangeCandidate.source == item.source,
+            VersionChangeCandidate.listing_id == listing.id,
+            VersionChangeCandidate.candidate_version == candidate_version,
+            VersionChangeCandidate.status.in_(["pending", "conflict"]),
+        )
+        .order_by(VersionChangeCandidate.first_observed_at.desc())
+        .limit(1)
+    )
+    if candidate is not None and now - ensure_utc(candidate.first_observed_at) > VERSION_BUMP_WINDOW:
+        candidate.status = "expired"
+        candidate.resolution_reason = "confirmation_window_expired"
+        candidate.resolved_at = now
+        candidate = None
+    if candidate is None:
+        candidate = VersionChangeCandidate(
+            source=item.source,
+            listing_id=listing.id,
+            software_id=listing.software_id,
+            old_version=old_version,
+            candidate_version=candidate_version,
+            status="pending",
+            first_observed_at=now,
+            last_observed_at=now,
+            first_crawl_run_id=crawl_run_id,
+        )
+        session.add(candidate)
+        await session.flush()
+    candidate.last_observed_at = now
+    candidate.last_crawl_run_id = crawl_run_id
+    candidate.observation_count = int(candidate.observation_count or 0) + 1
+    if list_observed:
+        list_observation = await _record_version_observation(
+            session,
+            item=item,
+            listing=listing,
+            observed_version=list_version,
+            channel="list",
+            snapshot=list_snapshot,
+            crawl_run_id=crawl_run_id,
+            http_status=item.list_evidence_status,
+            parser_available=True,
+            candidate=candidate,
+            metadata={"candidate_version": candidate_version},
+        )
+        candidate.first_observation_id = candidate.first_observation_id or list_observation.id
+        candidate.last_observation_id = list_observation.id
+
+    detail_version = clean_version(item.raw_metadata.get("tencent_detail_version"))
+    list_version = clean_version(list_version)
+    list_is_upgrade = _is_upgrade(list_version, old_version)
+    detail_is_upgrade = _is_upgrade(detail_version, old_version)
+    detail_available = bool(item.raw_metadata.get("tencent_detail_observed"))
+    channels_conflict = bool(
+        detail_available
+        and list_is_upgrade
+        and list_version
+        and detail_version
+        and not _versions_same_or_coarse(list_version, detail_version)
+    )
+    if channels_conflict or (detail_available and list_is_upgrade and not detail_is_upgrade):
+        if not list_is_upgrade and detail_version and _same_release(detail_version, old_version):
+            candidate.status = "rolled_back"
+            candidate.resolution_reason = "detail_returned_to_trusted_version"
+        else:
+            candidate.status = "conflict"
+            candidate.resolution_reason = "detail_version_disagrees_with_list_candidate"
+        candidate.conflict_count = int(candidate.conflict_count or 0) + 1
+        candidate.resolved_at = now
+        candidate.pending_since = candidate.pending_since or now
+        candidate.matching_detail_count = 0
+        candidate.first_matching_detail_run_id = None
+        candidate.last_matching_detail_run_id = None
+        if detail_available:
+            candidate.detail_observation_count = int(candidate.detail_observation_count or 0) + 1
+            detail_observation = await _record_version_observation(
+                session,
+                item=item,
+                listing=listing,
+                observed_version=detail_version,
+                channel="detail",
+                snapshot=detail_snapshot,
+                crawl_run_id=crawl_run_id,
+                http_status=item.evidence_status,
+                parser_available=bool(detail_version),
+                candidate=candidate,
+                metadata={"candidate_version": candidate_version, "conflict": True},
+            )
+            candidate.last_observation_id = detail_observation.id
+        return candidate, False
+
+    if detail_available and detail_version:
+        candidate.detail_observation_count = int(candidate.detail_observation_count or 0) + 1
+        detail_observation = await _record_version_observation(
+            session,
+            item=item,
+            listing=listing,
+            observed_version=detail_version,
+            channel="detail",
+            snapshot=detail_snapshot,
+            crawl_run_id=crawl_run_id,
+            http_status=item.evidence_status,
+            parser_available=True,
+            candidate=candidate,
+            metadata={"candidate_version": candidate_version},
+        )
+        candidate.last_observation_id = detail_observation.id
+        if not _versions_same_or_coarse(detail_version, candidate_version):
+            candidate.status = "conflict"
+            candidate.conflict_count = int(candidate.conflict_count or 0) + 1
+            candidate.resolution_reason = "detail_version_disagrees_with_list_candidate"
+            candidate.resolved_at = now
+            candidate.pending_since = candidate.pending_since or now
+            candidate.matching_detail_count = 0
+            candidate.first_matching_detail_run_id = None
+            candidate.last_matching_detail_run_id = None
+            return candidate, False
+        candidate.status = "pending"
+        candidate.pending_since = candidate.pending_since or now
+        if candidate.last_matching_detail_run_id != crawl_run_id:
+            candidate.matching_detail_count = int(candidate.matching_detail_count or 0) + 1
+            if candidate.matching_detail_count == 1:
+                candidate.first_matching_detail_run_id = crawl_run_id
+            candidate.last_matching_detail_run_id = crawl_run_id
+        if (
+            candidate.matching_detail_count >= 2
+            and candidate.first_matching_detail_run_id
+            and candidate.last_matching_detail_run_id
+            and candidate.first_matching_detail_run_id != candidate.last_matching_detail_run_id
+        ):
+            candidate.status = "confirmed"
+            candidate.confirmed_at = now
+            candidate.resolved_at = now
+            candidate.resolution_reason = "detail_confirmed_across_crawl_runs"
+            candidate.confirmation_observation_id = detail_observation.id
+            # A software may have several Tencent listings. Keep this listing's
+            # observations, but emit only one software-level release event for
+            # an entity and target version.
+            sibling_candidate = await session.scalar(
+                select(VersionChangeCandidate.id)
+                .where(
+                    VersionChangeCandidate.source == item.source,
+                    VersionChangeCandidate.software_id == listing.software_id,
+                    VersionChangeCandidate.candidate_version == candidate_version,
+                    VersionChangeCandidate.status == "confirmed",
+                    VersionChangeCandidate.id != candidate.id,
+                )
+                .limit(1)
+            )
+            sibling_event = await session.scalar(
+                select(DiscoveryEvent.id)
+                .join(StoreListing, StoreListing.id == DiscoveryEvent.listing_id)
+                .where(
+                    DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
+                    StoreListing.source == item.source,
+                    StoreListing.software_id == listing.software_id,
+                    StoreListing.id != listing.id,
+                    DiscoveryEvent.new_version == candidate_version,
+                )
+                .limit(1)
+            )
+            if listing.software_id and (sibling_candidate or sibling_event):
+                candidate.status = "deduplicated"
+                candidate.resolution_reason = "same_software_release_already_confirmed"
+                return candidate, False
+            return candidate, True
+    elif list_is_upgrade:
+        candidate.status = "pending"
+        candidate.pending_since = candidate.pending_since or now
+        candidate.resolution_reason = "awaiting_detail_confirmation"
+    return candidate, False
 async def _upsert_item(
     session: AsyncSession,
     item: CollectedItem,
@@ -2389,6 +2857,7 @@ async def _upsert_item(
     *,
     confirm_client: httpx.AsyncClient | None = None,
     collector: object | None = None,
+    crawl_run_id: str | None = None,
 ) -> UpsertOutcome:
     now = utcnow()
     payload = _item_payload(item)
@@ -2487,8 +2956,41 @@ async def _upsert_item(
             _apply_detail_backoff(listing, item)
         session.add(listing)
         await session.flush()
-        if snapshot:
-            snapshot.listing_id = listing.id
+        if item.raw_metadata.get("detail_verified") and item.source == "tencent":
+            list_snapshot = await _version_observation_snapshot(
+                session, item=item, listing=listing, primary_snapshot=snapshot
+            )
+            detail_snapshot = snapshot if item.raw_metadata.get("tencent_detail_observed") else None
+            detail_version = clean_version(item.raw_metadata.get("tencent_detail_version"))
+            seed_version = clean_version(item.raw_metadata.get("tencent_list_version"))
+            if seed_version:
+                await _record_version_observation(
+                    session,
+                    item=item,
+                    listing=listing,
+                    observed_version=seed_version,
+                    channel="list",
+                    snapshot=list_snapshot,
+                    crawl_run_id=crawl_run_id,
+                    http_status=item.list_evidence_status,
+                    parser_available=True,
+                    metadata={"baseline_seed": True},
+                )
+            if detail_version:
+                await _record_version_observation(
+                    session,
+                    item=item,
+                    listing=listing,
+                    observed_version=detail_version,
+                    channel="detail",
+                    snapshot=detail_snapshot,
+                    crawl_run_id=crawl_run_id,
+                    http_status=item.evidence_status,
+                    parser_available=True,
+                    metadata={"baseline_seed": True},
+                )
+            # Baseline rows seed trusted inventory only; they do not announce
+            # historical release changes or become candidate notifications.
         if not notify:
             await session.flush()
             return UpsertOutcome("new")
@@ -2639,15 +3141,34 @@ async def _upsert_item(
     listing.is_active = True
     if listing.content_fingerprint == fingerprint:
         verified = bool(item.raw_metadata.get("detail_verified"))
+        if item.source == "tencent" and str(getattr(settings, "tencent_version_decision_mode", "legacy")).casefold() in {"shadow", "strict"}:
+            list_version = clean_version(item.raw_metadata.get("tencent_list_version"))
+            if _is_upgrade(list_version, listing.version_claimed) and item.raw_metadata.get("tencent_detail_observed"):
+                list_snapshot = await _version_observation_snapshot(
+                    session, item=item, listing=listing, primary_snapshot=snapshot
+                )
+                await _record_tencent_candidate(
+                    session,
+                    item=item,
+                    listing=listing,
+                    old_version=listing.version_claimed,
+                    candidate_version=list_version,
+                    list_version=list_version,
+                    list_observed=bool(item.list_evidence_body),
+                    list_snapshot=list_snapshot,
+                    detail_snapshot=snapshot,
+                    crawl_run_id=crawl_run_id,
+                )
+            await _resolve_tencent_candidate_on_rollback(session, listing, item, crawl_run_id=crawl_run_id, snapshot=snapshot)
         if verified:
             listing.detail_verified_at = now
-            # 新鲜验证即证明旧戳过期：健康的验证轮必须抹掉历史死链戳
-            # （qihoo360/tencent），否则"陈旧戳 + 之后一次瞬时软 404"会被
-            # 误读成连续两轮而错误置空。JSON 列原地 pop 不会被标记 dirty，
+            # 新鲜验证即证明旧戳过期：健康的验证轮必须抹掉历史 404/死链戳
+            # （microsoft/qihoo360/tencent），否则非连续的 404 会被误读为
+            # 连续两轮并触发错误下架。JSON 列原地 pop 不会被标记 dirty，
             # 必须整体重赋值才会落库。
             stale_dead_stamps = {
                 key
-                for key in ("qihoo360_dead_link", "tencent_dead_detail")
+                for key in ("msstore_404", "qihoo360_dead_link", "tencent_dead_detail")
                 if listing.raw_metadata and key in listing.raw_metadata
             }
             if stale_dead_stamps:
@@ -2707,7 +3228,44 @@ async def _upsert_item(
         and confirm_client is not None
         and collector is not None
     ):
-        confirmed = await _confirm_detail_version(confirm_client, collector, listing)
+        # Preserve the list response before replacing the primary evidence with
+        # the triggered detail response.
+        if item.list_evidence_body is None and item.evidence_body is not None:
+            item.list_evidence_body = item.evidence_body
+            item.list_evidence_status = item.evidence_status
+            item.list_evidence_content_type = item.evidence_content_type
+            item.list_evidence_headers = dict(item.evidence_headers)
+            item.list_evidence_url = item.evidence_url
+        confirmed_result = await _confirm_detail_version(
+            confirm_client,
+            collector,
+            listing,
+            include_response=True,
+        )
+        confirmed, confirmed_response = confirmed_result if isinstance(confirmed_result, tuple) else (confirmed_result, None)
+        if confirmed_response is not None:
+            item.raw_metadata["tencent_detail_observed"] = True
+            item.raw_metadata["tencent_detail_version"] = confirmed
+            item.evidence_body = confirmed_response.content
+            item.evidence_status = confirmed_response.status_code
+            item.evidence_content_type = confirmed_response.headers.get("content-type")
+            item.evidence_headers = dict(confirmed_response.headers)
+            item.evidence_url = str(confirmed_response.url)
+            if confirmed_response.status_code == 200 and confirmed:
+                item.raw_metadata["detail_verified"] = True
+            # The original item snapshot is list evidence; save the newly
+            # fetched detail response separately before any event is created.
+            if confirmed_response.status_code == 200 and confirmed:
+                snapshot = await _store_observation_snapshot(
+                    session,
+                    item=item,
+                    body=confirmed_response.content,
+                    url=str(confirmed_response.url),
+                    status=confirmed_response.status_code,
+                    content_type=confirmed_response.headers.get("content-type"),
+                    headers=dict(confirmed_response.headers),
+                    listing=listing,
+                )
         # Only adopt the confirmed build when it actually upgrades the stored
         # value; a stale detail page must never downgrade the catalog.
         if confirmed and confirmed != payload_version and _upgrade_ok(confirmed, old_version):
@@ -2717,6 +3275,57 @@ async def _upsert_item(
                 "confirmed detail version %s:%s %s -> %s",
                 listing.source, listing.store_item_id, payload_version, confirmed,
             )
+
+    # Tencent strict/shadow observation layer. Candidate values remain separate
+    # from the trusted listing version until independent detail confirmation.
+    strict_candidate_id: str | None = None
+    strict_confirmed = False
+    decision_mode = str(getattr(settings, "tencent_version_decision_mode", "legacy")).casefold()
+    if item.source == "tencent" and decision_mode in {"shadow", "strict"} and old_version:
+        list_version = clean_version(item.raw_metadata.get("tencent_list_version"))
+        detail_version = clean_version(item.raw_metadata.get("tencent_detail_version"))
+        detail_observed = bool(item.raw_metadata.get("tencent_detail_observed"))
+        list_upgrade = _is_upgrade(list_version, old_version)
+        detail_upgrade = _is_upgrade(detail_version, old_version)
+        candidate_version = detail_version if detail_upgrade else list_version if list_upgrade else None
+        if candidate_version:
+            list_snapshot = await _version_observation_snapshot(
+                session, item=item, listing=listing, primary_snapshot=snapshot
+            )
+            detail_snapshot = snapshot if detail_observed else None
+            candidate, strict_confirmed = await _record_tencent_candidate(
+                session,
+                item=item,
+                listing=listing,
+                old_version=old_version,
+                candidate_version=candidate_version,
+                list_version=list_version,
+                list_observed=bool(list_version and item.list_evidence_body is not None),
+                list_snapshot=list_snapshot,
+                detail_snapshot=detail_snapshot,
+                crawl_run_id=crawl_run_id,
+            )
+            strict_candidate_id = candidate.id
+            item.raw_metadata["tencent_candidate_id"] = candidate.id
+            item.raw_metadata["tencent_candidate_status"] = candidate.status
+            if decision_mode == "strict":
+                if strict_confirmed:
+                    item.raw_metadata["tencent_strict_confirmed"] = True
+                    payload["version_claimed"] = candidate_version
+                    fingerprint = stable_fingerprint(_fingerprint_view(payload, listing))
+                elif candidate.status == "deduplicated":
+                    # Same software release already confirmed via a sibling
+                    # listing: the CATALOG data must still adopt the new build
+                    # (dedup suppresses the duplicate EVENT, never the data),
+                    # otherwise this row would fight the incoming payload and
+                    # re-arm a candidate every round forever.
+                    payload["version_claimed"] = candidate_version
+                    fingerprint = stable_fingerprint(_fingerprint_view(payload, listing))
+                else:
+                    # A pending or conflicting observation cannot mutate the
+                    # trusted catalog version or trigger legacy notifications.
+                    payload["version_claimed"] = old_version
+                    fingerprint = stable_fingerprint(_fingerprint_view(payload, listing))
 
     # First verification marker: the collector just proved this row against
     # the source's detail layer for the first time (detail_verified_at was
@@ -2903,7 +3512,11 @@ async def _upsert_item(
     # stale shelf state cannot suppress a later genuine re-observation
     # indefinitely.
     # ------------------------------------------------------------------
-    bump = listing.pending_version_bump or {}
+    # In strict Tencent mode the shadow candidate owns confirmation and the
+    # legacy pending-bump mechanism must not count coarse list repetitions as
+    # release evidence.
+    strict_tencent_mode = item.source == "tencent" and decision_mode == "strict"
+    bump = {} if strict_tencent_mode else (listing.pending_version_bump or {})
     if bump:
         try:
             # ensure_utc: legacy/naive timestamps must not silently disable
@@ -2915,6 +3528,27 @@ async def _upsert_item(
             listing.pending_version_bump = None
             bump = {}
             _restore_rotation_stamp_after_bump_clear(listing, now, verified_pass)
+    if strict_tencent_mode and not strict_confirmed:
+        strict_deduplicated = (
+            (item.raw_metadata or {}).get("tencent_candidate_status") == "deduplicated"
+        )
+        if strict_deduplicated:
+            # Same-software release already confirmed via a sibling listing:
+            # the adopted version data above is correct and stays; only the
+            # duplicate EVENT is suppressed further below.
+            pass
+        else:
+            # Strict mode records observations but sends nothing until the
+            # candidate is confirmed by detail on two different full-crawl
+            # runs.
+            if version_changed:
+                listing.version_claimed = old_version
+                listing.content_fingerprint = stable_fingerprint(
+                    _fingerprint_view({**payload, "version_claimed": old_version}, listing)
+                )
+                listing.pending_version_bump = None
+            await session.flush()
+            return UpsertOutcome("changed" if changed_fields else "unchanged")
     if version_changed and bump.get("candidate") == listing.version_claimed:
         # Second sighting of the same candidate: announced now, with the
         # original pre-bump build as the event's `old_version`.
@@ -2937,7 +3571,7 @@ async def _upsert_item(
         # shelf instead of discarding evidence it never looked at.
         listing.pending_version_bump = None
         _restore_rotation_stamp_after_bump_clear(listing, now, verified_pass)
-    if version_changed and bump.get("candidate") != listing.version_claimed:
+    if version_changed and bump.get("candidate") != listing.version_claimed and not strict_tencent_mode:
         # First sighting: hold on the shelf until the next poll confirms.
         # Roll the stored version/fingerprint BACK to the trusted build so a
         # mid-window rollback looks like "no change" (clean) and a genuine
@@ -2960,6 +3594,14 @@ async def _upsert_item(
             listing.detail_verified_at = DETAIL_RECHECK_ASAP
         await session.flush()
         return UpsertOutcome("changed")
+    if strict_tencent_mode and (
+        strict_confirmed
+        or (item.raw_metadata or {}).get("tencent_candidate_status") == "deduplicated"
+    ):
+        # The strict candidate supplies the first and second detail proof (or a
+        # sibling listing already announced this entity release); do not arm
+        # the legacy two-sighting bump a second time.
+        listing.pending_version_bump = None
     if not notify:
         await session.flush()
         return UpsertOutcome("changed")
@@ -3007,6 +3649,17 @@ async def _upsert_item(
     if first_verification and not version_changed:
         await session.flush()
         return UpsertOutcome("changed")
+    # Entity-level release dedup: a sibling listing of the same software
+    # already announced this exact release (deterministic, candidate-keyed —
+    # not the time-boxed _recent_same_entity_announcement). The version data
+    # above was still adopted; only the duplicate event is suppressed.
+    if (
+        strict_tencent_mode
+        and version_changed
+        and (item.raw_metadata or {}).get("tencent_candidate_status") == "deduplicated"
+    ):
+        await session.flush()
+        return UpsertOutcome("changed")
     event = DiscoveryEvent(
         listing_id=listing.id,
         event_type=EventType.STORE_VERSION_CHANGED if version_changed else EventType.STORE_METADATA_CHANGED,
@@ -3014,6 +3667,7 @@ async def _upsert_item(
         new_version=listing.version_claimed,
         changed_fields=changed_fields,
         evidence_snapshot_id=snapshot.id if snapshot else None,
+        version_candidate_id=(strict_candidate_id if strict_tencent_mode and version_changed else None),
     )
     session.add(event)
     await session.flush()

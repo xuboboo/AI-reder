@@ -81,6 +81,10 @@ def patch_verdict(monkeypatch, verdicts: dict[str, str]) -> None:
 
 
 async def run_scan(db_factory, monkeypatch, settings, *, seen: set[str], notify: bool = True) -> dict:
+    # 扫描内部用真实 utcnow() 判断 init-tail 年龄，而用例的时间锚 NOW 是硬编码
+    # 的：不钉住时钟，测试写完后第 12 天起 young 行会自然"长大"越过 14 天阈
+    # 值（2026-10-08 实际发生过），把用例变成定时炸弹。扫描时钟必须跟随 NOW。
+    monkeypatch.setattr(runner, "utcnow", lambda: NOW)
     async with db_factory() as session:
         known = {
             row.store_item_id

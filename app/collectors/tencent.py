@@ -332,10 +332,39 @@ class TencentCollector(BaseCollector):
                 walk_interrupted_at = offset
                 walk_interrupted_reason = "non_json_response"
                 break
-            lst = data.get("list") or []
-            if total is None:
-                total = int(data.get("total") or 0)
-                logger.info("tencent luban total=%s", total)
+            if not isinstance(data, dict) or not isinstance(data.get("list"), list):
+                # A 200 error envelope (or a changed API schema) used to look
+                # like an empty final page when total was absent/zero. If prior
+                # pages had yielded rows, that could close the catalog baseline
+                # over a partial walk. Only an explicit list array is a valid
+                # page, including an explicitly empty tail page.
+                logger.warning("tencent luban api malformed payload at offset=%s; stopping walk", offset)
+                walk_interrupted_at = offset
+                walk_interrupted_reason = "malformed_response"
+                break
+            lst = data["list"]
+            if any(not isinstance(it, dict) for it in lst):
+                logger.warning("tencent luban api malformed list row at offset=%s; stopping walk", offset)
+                walk_interrupted_at = offset
+                walk_interrupted_reason = "malformed_response"
+                break
+            raw_total = data.get("total")
+            if raw_total is not None:
+                try:
+                    page_total = int(raw_total)
+                except (TypeError, ValueError):
+                    logger.warning("tencent luban api invalid total at offset=%s; stopping walk", offset)
+                    walk_interrupted_at = offset
+                    walk_interrupted_reason = "malformed_response"
+                    break
+                if page_total < 0:
+                    logger.warning("tencent luban api negative total at offset=%s; stopping walk", offset)
+                    walk_interrupted_at = offset
+                    walk_interrupted_reason = "malformed_response"
+                    break
+                if total is None:
+                    total = page_total
+                    logger.info("tencent luban total=%s", total)
             evidence = (response.content, response.status_code, response.headers.get("content-type"), dict(response.headers))
             known_before_page = len(candidates)
             for it in lst:
@@ -357,7 +386,11 @@ class TencentCollector(BaseCollector):
                     icon_url=logo or None,
                     detail_url=detail_url or None,
                     category=str(it.get("c") or ""),
-                    raw_metadata={"luban": True, "size_text": it.get("fs")},
+                    raw_metadata={
+                        "luban": True,
+                        "size_text": it.get("fs"),
+                        "tencent_list_version": clean_text(str(it.get("ver") or "")) or None,
+                    },
                     evidence_url=str(response.url),
                 )
                 candidates[sid] = item
@@ -462,6 +495,9 @@ class TencentCollector(BaseCollector):
             body, status, content_type, headers = fallback
             item.evidence_body, item.evidence_status = body, status
             item.evidence_content_type, item.evidence_headers = content_type, headers
+            item.list_evidence_body, item.list_evidence_status = body, status
+            item.list_evidence_content_type, item.list_evidence_headers = content_type, headers
+            item.list_evidence_url = item.evidence_url
             return item
 
         async def enrich(item: CollectedItem) -> CollectedItem:
@@ -479,11 +515,23 @@ class TencentCollector(BaseCollector):
                     if len(response.content) > self.settings.resolver_max_response_bytes:
                         raise CollectorError("detail page exceeds size limit")
                     item = self.parse_detail_page(response.text, str(response.url), item)
+                    item.raw_metadata["tencent_detail_observed"] = True
+                    item.raw_metadata["tencent_detail_version"] = clean_text(item.version_claimed) if item.version_claimed else None
                     item.evidence_body = response.content
                     item.evidence_status = response.status_code
                     item.evidence_content_type = response.headers.get("content-type")
                     item.evidence_headers = dict(response.headers)
-                    # Lets the upsert record detail_verified_at for poll rotation.
+                    # Keep both channels separately: the detail response is the
+                    # authoritative build evidence while the Luban API response
+                    # remains the independent list observation.
+                    fallback = list_evidence.get(item.store_item_id)
+                    if fallback is not None:
+                        body, status, content_type, headers = fallback
+                        item.list_evidence_body = body
+                        item.list_evidence_status = status
+                        item.list_evidence_content_type = content_type
+                        item.list_evidence_headers = headers
+                        item.list_evidence_url = item.evidence_url
                     item.raw_metadata["detail_verified"] = True
                 except SourceHTTPError as exc:
                     # A single detail page being rate-limited/blocked must not

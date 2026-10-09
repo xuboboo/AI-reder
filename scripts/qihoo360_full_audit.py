@@ -1,17 +1,19 @@
-"""360 official full-catalog audit worker (Playwright).
+"""360 official full-catalog audit worker.
 
-The mainList category pages only render page 1 server-side (?page= is ignored)
-and paginate through client-side JS, so a bare HTTP walk cannot reach the
-~29k official catalog. This worker drives a real headless browser to flip
-every category to its data-total, producing a full sid snapshot that is
-compared against the catalog for genuine new software and removals.
+The category pages' ``data-total`` values are stale and can overstate their
+routable pages (for example, ``xtgj`` reports 17,751 rows while its sitemap
+inventory currently ends at page 286). This worker reads the official
+``sitemap_core.xml`` page inventory, fetches each server-rendered category
+page, and deduplicates software IDs across regular and newest-first pages.
+The resulting snapshot is compared against the catalog for new products and
+removals.
 
 Storage lives under E:\\radar-qihoo360\\snapshots (override with
 Q360_AUDIT_DIR). Schedule twice a day (e.g. 03:30 / 15:30); it is
 platform-neutral (Windows / Linux / Docker).
 
 Usage:
-    python scripts/qihoo360_full_audit.py --capture     # flip pages -> snapshot json
+    python scripts/qihoo360_full_audit.py --capture     # sitemap pages -> snapshot json
     python scripts/qihoo360_full_audit.py --compare     # snapshot vs catalog -> report
     python scripts/qihoo360_full_audit.py --verify [PATH]  # integrity gate, exit 0/2
 """
@@ -22,8 +24,13 @@ import json
 import os
 import re
 import sys
+import time
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urljoin, urlparse
+
+from bs4 import BeautifulSoup
 
 AUDIT_DIR = Path(os.environ.get("Q360_AUDIT_DIR", r"E:\radar-qihoo360\snapshots"))
 UA = (
@@ -38,7 +45,42 @@ CATEGORIES: list[tuple[str, str]] = [
     ("ydfy", "阅读翻译"), ("yskl", "压缩录音"), ("ltgj", "聊天工具"), ("ztbz", "主题壁纸"),
     ("sjsm", "手机数码"), ("aqsd", "安全杀毒"), ("xzgj", "下载工具"), ("aizq", "AI 助手"),
 ]
+# 360's HTML category totals are currently stale. Use the published page
+# inventory from sitemap_core.xml instead of trusting data-total or the next
+# button, which may stop early / point to 404. The sitemap also lists *_new
+# pages separately; both orders are walked and sid-deduplicated.
+SITEMAP_INDEX_URL = "https://baoku.360.cn/sitemap.xml"
+SITEMAP_CORE_URL = "https://baoku.360.cn/sitemap_core.xml"
+SITEMAP_TIMEOUT_MS = 45000
+PAGE_RETRIES = 3
+PAGE_DELAY_MS = 250
+SITEMAP_CATEGORY_URL_RE = re.compile(
+    r"^https://baoku\.360\.cn/([a-z0-9]{4,8})(?:_new)?(?:_\d+)?/$"
+)
 ROW_RE = re.compile(r"/([a-z0-9]{4,8})/(\d+)\.html")
+
+_DEBUG_LOG_PATH = Path(r"C:\Users\YDSD\Desktop\ai-reader\AI-reder\.cursor\debug-552ec0.log")
+_DEBUG_SESSION_ID = "552ec0"
+
+
+def _debug_write(hypothesis_id: str, message: str, data: dict) -> None:
+    timestamp = int(datetime.now(timezone.utc).timestamp() * 1000)
+    payload = {
+        "sessionId": _DEBUG_SESSION_ID,
+        "runId": f"audit-{timestamp}",
+        "hypothesisId": hypothesis_id,
+        "location": "scripts/qihoo360_full_audit.py:capture",
+        "message": message,
+        "data": data,
+        "timestamp": timestamp,
+        "id": f"log_{timestamp}_{hypothesis_id}",
+    }
+    try:
+        with _DEBUG_LOG_PATH.open("a", encoding="utf-8") as debug_file:
+            debug_file.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+# endregion
 
 
 def _latest_snapshot() -> Path | None:
@@ -48,11 +90,97 @@ def _latest_snapshot() -> Path | None:
     return files[-1] if files else None
 
 
+def _category_page_urls_from_sitemap(pg, categories: list[tuple[str, str]]) -> dict[str, list[str]]:
+    """Return published page URLs for selected official categories.
+
+    baoku currently ships a 404 after xtgj_286 even though the category page
+    reports data-total=17,751. sitemap_core.xml contains the actual routable
+    pages and also the *_new sort, so use it as the completeness contract.
+    """
+    response = pg.request.get(SITEMAP_INDEX_URL, timeout=SITEMAP_TIMEOUT_MS)
+    if response.status != 200:
+        raise RuntimeError(f"sitemap index returned HTTP {response.status}")
+    root = ET.fromstring(response.text())
+    ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+    core_url = next(
+        (
+            (node.text or "").strip()
+            for node in root.findall(".//sm:loc", ns)
+            if (node.text or "").strip().endswith("/sitemap_core.xml")
+        ),
+        SITEMAP_CORE_URL,
+    )
+    core_response = pg.request.get(core_url, timeout=SITEMAP_TIMEOUT_MS)
+    if core_response.status != 200:
+        raise RuntimeError(f"sitemap core returned HTTP {core_response.status}")
+    core_root = ET.fromstring(core_response.text())
+    selected = {slug for slug, _name in categories}
+    urls: dict[str, list[str]] = {slug: [] for slug in selected}
+    for node in core_root.findall(".//sm:loc", ns):
+        url = (node.text or "").strip()
+        match = SITEMAP_CATEGORY_URL_RE.match(url)
+        if match and match.group(1) in selected:
+            urls[match.group(1)].append(url)
+    for slug in selected:
+        if not urls[slug]:
+            # AI专区 is a static top-18 grouping and is not currently listed
+            # in sitemap_core.xml; include its root page so omissions fail
+            # visibly rather than silently dropping the category.
+            urls[slug].append(f"https://baoku.360.cn/{slug}/")
+    return {slug: sorted(set(entries)) for slug, entries in urls.items()}
+
+
+def _capture_sitemap_page(
+    pg, url: str, slug: str, name: str, catalog: dict, category_sids: set[str]
+) -> int:
+    """Load one server-rendered category page and add its unique sids."""
+    last_error: Exception | None = None
+    for attempt in range(PAGE_RETRIES):
+        try:
+            response = pg.request.get(url, timeout=SITEMAP_TIMEOUT_MS)
+            if response.status != 200:
+                raise RuntimeError(f"HTTP {response.status}")
+            final_url = response.url
+            if urlparse(final_url).path.rstrip("/") == "/404.html":
+                raise RuntimeError(f"sitemap page redirected to 404: {url}")
+            soup = BeautifulSoup(response.text(), "lxml")
+            main_list = soup.select_one("ul.mainList")
+            if main_list is None:
+                raise RuntimeError(f"sitemap page has no ul.mainList: {url}")
+            items = 0
+            for anchor in main_list.find_all("a", href=True):
+                match = ROW_RE.search(urljoin(final_url, anchor["href"]))
+                if not match:
+                    continue
+                sid = match.group(2)
+                heading = anchor.select_one("h3[title]") or anchor.select_one("h3") or anchor.select_one("h1")
+                row_name = ""
+                if heading is not None:
+                    row_name = (heading.get("title") or heading.get_text(" ", strip=True) or "").strip()
+                entry = catalog.setdefault(sid, {"slug": slug, "category": name})
+                category_sids.add(sid)
+                if row_name and not entry.get("name"):
+                    entry["name"] = " ".join(row_name.split())
+                items += 1
+            if items == 0:
+                raise RuntimeError(f"sitemap page parsed zero product rows: {url}")
+            return items
+        except Exception as exc:
+            last_error = exc
+            if attempt + 1 < PAGE_RETRIES:
+                pg.wait_for_timeout(PAGE_DELAY_MS * (attempt + 1))
+    raise RuntimeError(f"failed to capture sitemap page {url}: {last_error}") from last_error
+
+
 def _flip_category(pg, slug: str, name: str, total: int, catalog: dict) -> int:
     """Flip one category to its data-total via the JS pagination, accumulating
-    sids into `catalog`. Retries up to two full passes if the walk stalls.
-    Returns the number of rows collected this pass."""
-    collected = 0
+    sids into `catalog`. The caller retries a stalled category up to two full
+    passes. Returns the number of unique rows collected for this category pass.
+    `total` is checked against unique sids, not repeated page rows, so a
+    clamped or overlapping pagination sequence cannot claim full coverage
+    prematurely.
+    """
+    category_sids: set[str] = set()
     guard = 0
     last_keys: set[str] = set()
     stalls = 0
@@ -76,13 +204,13 @@ def _flip_category(pg, slug: str, name: str, total: int, catalog: dict) -> int:
             stalls = 0
         last_keys = keys
         for sid, row_name in rows:
+            category_sids.add(sid)
             entry = catalog.setdefault(sid, {"slug": slug, "category": name})
             # A sid may appear in several categories (duplicate tail pages);
             # keep the first non-empty name ever seen.
             if row_name and not entry.get("name"):
                 entry["name"] = row_name
-        collected += len(rows)
-        if total and collected >= total:
+        if total and len(category_sids) >= total:
             break
         try:
             nxt = pg.locator(".pagination .next").first
@@ -93,7 +221,7 @@ def _flip_category(pg, slug: str, name: str, total: int, catalog: dict) -> int:
             break
         pg.wait_for_timeout(900)
         guard += 1
-    return collected
+    return len(category_sids)
 
 
 def capture(categories: list[tuple[str, str]] | None = None) -> Path:
@@ -103,35 +231,59 @@ def capture(categories: list[tuple[str, str]] | None = None) -> Path:
     categories = categories or CATEGORIES
     catalog: dict[str, dict] = {}
     category_stats: dict[str, dict] = {}
+    expected_pages: dict[str, list[str]] = {}
+    page_errors: list[str] = []
 
     with sync_playwright() as p:
         b = p.chromium.launch(headless=True, args=["--disable-blink-features=AutomationControlled"])
         ctx = b.new_context(user_agent=UA, locale="zh-CN")
         pg = ctx.new_page()
+        page_urls = _category_page_urls_from_sitemap(pg, categories)
         for slug, name in categories:
-            seen = 0
-            total = 0
-            for attempt in range(3):  # whole-category retry
-                pg.goto(f"https://baoku.360.cn/{slug}/", timeout=45000)
-                pg.wait_for_timeout(1500)
-                total = int(pg.locator("ul.mainList").get_attribute("data-total") or 0)
-                seen = _flip_category(pg, slug, name, total, catalog)
-                if total == 0 or seen >= total:
-                    break
-                print(f"  retry {slug}: collected={seen} total={total}", flush=True)
-            category_stats[slug] = {"name": name, "data_total": total, "collected": seen}
-            print(f"[{slug}] total={total} collected={seen}", flush=True)
+            urls = page_urls.get(slug, [])
+            expected_pages[slug] = urls
+            category_sids: set[str] = set()
+            page_rows = 0
+            pages_captured = 0
+            for url in urls:
+                try:
+                    page_rows += _capture_sitemap_page(pg, url, slug, name, catalog, category_sids)
+                    pages_captured += 1
+                except Exception as exc:
+                    page_errors.append(f"{slug}: {url} ({exc})")
+                    print(f"  page failed {slug}: {url} ({exc})", flush=True)
+                pg.wait_for_timeout(PAGE_DELAY_MS)
+            category_stats[slug] = {
+                "name": name,
+                "data_total": 0,
+                "collected": len(category_sids),
+                "page_rows": page_rows,
+                "pages_expected": len(urls),
+                "pages_captured": pages_captured,
+            }
+            print(
+                f"[{slug}] pages={pages_captured}/{len(urls)} "
+                f"page_rows={page_rows} unique={len(category_sids)}",
+                flush=True,
+            )
         b.close()
 
     snapshot = AUDIT_DIR / f"q360_snapshot_{datetime.now():%Y%m%d_%H%M}.json"
-    snapshot.write_text(
-        json.dumps(
-            {"captured_at": datetime.now(timezone.utc).isoformat(), "categories": category_stats, "sids": catalog},
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+    snapshot_data = {
+        "captured_at": datetime.now(timezone.utc).isoformat(),
+        "categories_requested": [slug for slug, _name in categories],
+        "expected_pages": expected_pages,
+        "page_errors": page_errors,
+        "categories": category_stats,
+        "sids": catalog,
+    }
+    snapshot.write_text(json.dumps(snapshot_data, ensure_ascii=False), encoding="utf-8")
+    print(
+        f"snapshot saved: {snapshot} rows={len(catalog)} "
+        f"pages={sum(s['pages_captured'] for s in category_stats.values())}/"
+        f"{sum(s['pages_expected'] for s in category_stats.values())} "
+        f"complete={_categories_complete(snapshot_data)}"
     )
-    print(f"snapshot saved: {snapshot} rows={len(catalog)}")
     return snapshot
 
 
@@ -226,7 +378,7 @@ def compare(snapshot_path: Path | None = None) -> int:
         # partial walk must never look like mass absence. The scan carries
         # its own storm breakers; the dry-run default lives in settings.
         if not _categories_complete(data):
-            print("walk INCOMPLETE (a category missed its data-total) — delist scan skipped")
+            print("walk INCOMPLETE (one or more sitemap pages were not captured) — delist scan skipped")
             return
         async with SessionLocal() as session:
             baseline_ready = (
@@ -249,17 +401,43 @@ def compare(snapshot_path: Path | None = None) -> int:
 
 
 def _categories_complete(data: dict) -> bool:
-    """Every captured category reached its server-reported data-total.
-
-    A partial walk must never look like mass absence downstream: both the
-    delist scan and the import step depend on the capture having paged
-    every category to its end.
-    """
+    """Every requested category page listed by the site was captured."""
     cat_stats = data.get("categories") or {}
-    return bool(cat_stats) and all(
-        (st or {}).get("data_total", 0) > 0
-        and (st or {}).get("collected", 0) >= (st or {}).get("data_total", 0)
-        for st in cat_stats.values()
+    if not isinstance(cat_stats, dict) or not cat_stats:
+        return False
+    requested = data.get("categories_requested")
+    if requested is not None and set(cat_stats) != set(requested):
+        return False
+    if data.get("page_errors"):
+        return False
+    expected_pages = data.get("expected_pages")
+    if isinstance(expected_pages, dict):
+        if set(expected_pages) != set(cat_stats):
+            return False
+        return all(
+            isinstance(stats, dict)
+            and int(stats.get("pages_expected") or 0) == len(expected_pages[slug])
+            and int(stats.get("pages_captured") or 0) == len(expected_pages[slug])
+            and int(stats.get("pages_expected") or 0) > 0
+            for slug, stats in cat_stats.items()
+        )
+    # Backward-compatible validation for legacy snapshots that used HTML
+    # data-total. Their category names/counts remain verifiable, but the
+    # stale total issue applies only to newly captured snapshots.
+    return all(
+        isinstance(stats, dict)
+        and (
+            (
+                int(stats.get("pages_expected") or 0) <= 0
+                and int(stats.get("data_total") or 0) > 0
+                and int(stats.get("collected") or 0) >= int(stats.get("data_total") or 0)
+            )
+            or (
+                int(stats.get("pages_expected") or 0) > 0
+                and int(stats.get("pages_captured") or 0) == int(stats.get("pages_expected") or 0)
+            )
+        )
+        for stats in cat_stats.values()
     )
 
 
@@ -278,14 +456,17 @@ def verify_snapshot(snapshot_path: Path | None = None) -> int:
     data = json.loads(snapshot_path.read_text(encoding="utf-8"))
     if not _categories_complete(data):
         bad = {
-            slug: {"data_total": (st or {}).get("data_total"), "collected": (st or {}).get("collected")}
-            for slug, st in (data.get("categories") or {}).items()
-            if not (
-                (st or {}).get("data_total", 0) > 0
-                and (st or {}).get("collected", 0) >= (st or {}).get("data_total", 0)
-            )
+            slug: {
+                "pages_expected": (stats or {}).get("pages_expected"),
+                "pages_captured": (stats or {}).get("pages_captured"),
+            }
+            for slug, stats in (data.get("categories") or {}).items()
+            if data.get("expected_pages")
+            and (stats or {}).get("pages_captured") != len(data["expected_pages"].get(slug, []))
         }
-        print(f"VERIFY FAIL: incomplete categories: {bad}")
+        if data.get("page_errors"):
+            bad["page_errors"] = data["page_errors"][:10]
+        print(f"VERIFY FAIL: incomplete category pages: {bad or 'snapshot has no page inventory'}")
         return 2
     sids = len(data.get("sids") or {})
     floor = 25000

@@ -40,6 +40,15 @@ class CollectedItem:
     evidence_status: int | None = None
     evidence_content_type: str | None = None
     evidence_headers: dict[str, str] = field(default_factory=dict)
+    # Tencent enriches one item from both the Luban list response and its detail
+    # page. Keep the list response separately so strict version decisions can
+    # cite the actual list observation instead of attaching a detail snapshot
+    # to a list observation by accident.
+    list_evidence_body: bytes | None = None
+    list_evidence_status: int | None = None
+    list_evidence_content_type: str | None = None
+    list_evidence_headers: dict[str, str] = field(default_factory=dict)
+    list_evidence_url: str | None = None
 
 
 class CollectorError(RuntimeError):

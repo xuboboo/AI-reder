@@ -14,8 +14,9 @@ from pathlib import Path
 import pytest
 
 from app.collectors import COLLECTOR_TYPES
-from app.collectors.base import CollectedItem
+from app.collectors.base import CollectedItem, SourceHTTPError
 from app.collectors.microsoft import (
+    DETAIL_403_CIRCUIT_THRESHOLD,
     MicrosoftStoreCollector,
     _coerce_version,
     _store_version,
@@ -483,4 +484,94 @@ def test_collect_iter_plan_and_blanking(tmp_path: Path) -> None:
     assert report["fallback_deferred"] == 0
     assert report["failed_batches"] == []
     assert detail_calls == []
+
+
+async def test_detail_fallback_circuit_stops_after_repeated_403s(tmp_path: Path) -> None:
+    ids = [f"{letter * 12}" for letter in "abcdefghi"]
+    build_workbook(
+        tmp_path,
+        [(f"App {sid[0]}", sid, None, None, None, None, None) for sid in ids],
+    )
+    collector = make_collector(tmp_path)
+    collector.settings.microsoft_detail_concurrency = 1
+    collector.settings.microsoft_detail_fallback_budget = 20
+    collector.settings.microsoft_detail_page_delay_seconds = 0.0
+    detail_calls: list[str] = []
+
+    async def fake_fetch(url: str):
+        if "bigIds=" in url:
+            return _FakeResponse(payload_text([make_product(pid=ids[0])]), url)
+        detail_calls.append(url)
+        raise SourceHTTPError(
+            "HTTP 403 from apps.microsoft.com",
+            kind="blocked",
+            url=url,
+            status_code=403,
+        )
+
+    collector.fetch = fake_fetch
+    try:
+        items = {item.store_item_id: item async for item in collector.collect_iter()}
+    finally:
+        await collector.client.aclose()
+
+    report = collector.walk_report
+    assert len(detail_calls) == DETAIL_403_CIRCUIT_THRESHOLD
+    assert report["completed"] is True
+    assert report["enrich_failed"] is True
+    assert report["fallback_403_count"] == DETAIL_403_CIRCUIT_THRESHOLD
+    assert report["fallback_circuit_open"] is True
+    assert report["fallback_circuit_skipped"] == 3
+    assert report["detail_fallback"] == DETAIL_403_CIRCUIT_THRESHOLD
+    assert report["detail_fallback_planned"] == 8
+    assert report["fallback_deferred"] == 3
+    # Deferred ids receive the ordinary per-id backoff marker so the next
+    # detail poll does not immediately recreate the same blocked burst.
+    for sid in ids[-3:]:
+        assert items[sid].raw_metadata["msstore_blocked_403"] is True
+        assert "deferred" in items[sid].raw_metadata["detail_error"]
+
+
+async def test_detail_fallback_403_streak_resets_after_success(tmp_path: Path) -> None:
+    ids = [f"{letter * 12}" for letter in "abcdefghi"]
+    build_workbook(
+        tmp_path,
+        [(f"App {sid[0]}", sid, None, None, None, None, None) for sid in ids],
+    )
+    collector = make_collector(tmp_path)
+    collector.settings.microsoft_detail_concurrency = 1
+    collector.settings.microsoft_detail_fallback_budget = 20
+    collector.settings.microsoft_detail_page_delay_seconds = 0.0
+    detail_calls: list[str] = []
+    # Two failures, one healthy response, then four failures: the healthy
+    # result breaks the streak, so four alone cannot open the five-403 gate.
+    results: list[str] = ["403", "403", "200", "403", "403", "403", "403", "200"]
+
+    async def fake_fetch(url: str):
+        if "bigIds=" in url:
+            return _FakeResponse(payload_text([make_product(pid=ids[0])]), url)
+        sid = url.split("/detail/")[1].split("?")[0]
+        outcome = results[len(detail_calls)]
+        detail_calls.append(url)
+        if outcome == "403":
+            raise SourceHTTPError(
+                "HTTP 403 from apps.microsoft.com",
+                kind="blocked",
+                url=url,
+                status_code=403,
+            )
+        return _FakeResponse(f'"productId":"{sid}","title":"App {sid[0]}","version":"1.2.3"', url)
+
+    collector.fetch = fake_fetch
+    try:
+        _items = [item async for item in collector.collect_iter()]
+    finally:
+        await collector.client.aclose()
+
+    report = collector.walk_report
+    assert len(detail_calls) == 8
+    assert report["fallback_403_count"] == 6
+    assert report["fallback_circuit_open"] is False
+    assert report["fallback_circuit_skipped"] == 0
+    assert report["detail_fallback"] == 8
 

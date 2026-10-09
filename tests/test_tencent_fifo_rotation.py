@@ -79,6 +79,28 @@ async def test_strict_fifo_orders_by_longest_unverified(session, monkeypatch) ->
     assert await _poll_order(session, monkeypatch, strict=True) == ["300", "200", "100"]
 
 
+async def test_exclusions_are_filtered_before_detail_poll_budget(session, monkeypatch) -> None:
+    await _seed(session)
+    monkeypatch.setattr(cr.settings, "tencent_poll_strict_fifo", True)
+    update_counts = (
+        select(DiscoveryEvent.listing_id, func.count().label("cnt"))
+        .where(DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED)
+        .group_by(DiscoveryEvent.listing_id)
+        .subquery()
+    )
+    stmt = cr._detail_poll_query(
+        "tencent",
+        update_counts,
+        hot_names=set(),
+        auto_hot_sids=set(),
+        excluded_ids={"300"},
+        limit=2,
+    )
+
+    selected = [row[0] for row in (await session.execute(stmt))]
+    assert selected == ["200", "100"]
+
+
 async def test_legacy_keeps_priority_ordering(session, monkeypatch) -> None:
     await _seed(session)
     assert await _poll_order(session, monkeypatch, strict=False) == ["100", "300", "200"]

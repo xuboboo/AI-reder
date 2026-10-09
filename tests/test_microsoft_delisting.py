@@ -125,6 +125,30 @@ async def test_second_404_deactivates_once_and_resurrects(session) -> None:
     assert listing.pending_version_bump is None
 
 
+async def test_nonconsecutive_404s_do_not_delist_after_same_version_verification(session) -> None:
+    # A transient 404 followed by a healthy detail response for the SAME
+    # version must clear the previous stamp on the fingerprint fast path.
+    # Otherwise a later single 404 is misread as the second consecutive miss.
+    await _persist_and_refresh(session, _enriched_item("2.0.0.0"))
+    listing = await session.scalar(select(StoreListing))
+    assert listing is not None
+
+    await _persist_and_refresh(session, _blanked_404_item())
+    await session.refresh(listing)
+    assert listing.raw_metadata.get("msstore_404") is not None
+
+    await _persist_and_refresh(session, _enriched_item("2.0.0.0"))
+    await session.refresh(listing)
+    assert "msstore_404" not in listing.raw_metadata
+
+    # This is now the first 404 after a healthy proof, so it only stamps.
+    await _persist_and_refresh(session, _blanked_404_item())
+    await session.refresh(listing)
+    assert listing.is_active is True
+    assert listing.raw_metadata.get("msstore_404") is not None
+    assert await _count_disappeared(session) == 0
+
+
 async def test_single_404_without_prior_stamp_never_deactivates(session) -> None:
     # Seed a healthy row first: a SINGLE 404 must only persist the stamp —
     # never deactivate on its own.

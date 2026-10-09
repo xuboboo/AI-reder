@@ -55,6 +55,11 @@ class Settings(BaseSettings):
 
     tencent_enabled: bool = True
     tencent_interval_minutes: int = 60
+    # Tencent release decisions are observed without changing the legacy event
+    # path by default. Switch to strict only after shadow metrics are reviewed.
+    tencent_version_decision_mode: str = "shadow"  # legacy / shadow / strict
+    # Independent source clocks prevent a slow 360 round from delaying Tencent.
+    collector_independent_schedule: bool = True
     tencent_list_urls: list[str] = Field(default_factory=lambda: [
         "https://pc.qq.com/category/c0.html",
         "https://pc.qq.com/category/c1.html",
