@@ -522,7 +522,10 @@ function renderEventsTable() {
     }
     const item = event.listing;
     const version = event.event_type === 'store_version_changed' ? `<span class="version-change">${escapeHtml(event.old_version || '—')} <i>→</i> ${escapeHtml(event.new_version || '未知')}</span>` : escapeHtml(item.version_claimed || '未知');
-    return `<tr data-index="${index}"><td>${eventBadge(event.event_type)}</td><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small></div></div></td><td>${version}</td><td>${sourceBadge(item.source)}</td><td>${escapeHtml(item.category || '—')}</td><td title="${escapeHtml(event.created_at)}">${formatDate(event.created_at)}</td><td><button class="row-action" aria-label="查看详情">›</button></td></tr>`;
+    // 详情页状态预标注：dead/placeholder 直接在动态列表里亮徽标，用户不必点开
+    // 详情抽屉才发现链接已失效（live 不标注，避免每行都挂绿色"可追溯"噪音）。
+    const detailBadge = item.detail_url_state === 'dead' || item.detail_url_state === 'placeholder' ? detailStateBadge(item.detail_url_state) : '';
+    return `<tr data-index="${index}"><td>${eventBadge(event.event_type)}</td><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small>${detailBadge}</div></div></td><td>${version}</td><td>${sourceBadge(item.source)}</td><td>${escapeHtml(categoryDisplay(item))}</td><td title="${escapeHtml(event.created_at)}">${formatDate(event.created_at)}</td><td><button class="row-action" aria-label="查看详情">›</button></td></tr>`;
   }).join('') : '<tr><td class="empty-state" colspan="7">没有匹配的动态</td></tr>';
   $$('tr[data-index]', $('#events-table')).forEach(row => row.addEventListener('click', () => { const event = state.events[Number(row.dataset.index)]; if (event.kind !== 'monitor') openDetail(event.listing,event); }));
   $$('[data-ack-event]', $('#events-table')).forEach(btn => btn.addEventListener('click', async (e) => {
@@ -561,6 +564,16 @@ function dedupeListings(rows) {
   }
   return [...groups.values()].map(g => Object.assign({}, g.main, {_other_sources: g.others}));
 }
+// 审计 D11（2026-10-09）：腾讯 luban 的 category 是数字 id（官方导航实测映射，
+// 2026-10-09 抓取自 pc.qq.com 首页分类导航），此前前端裸显数字。其余来源的
+// category 本身就是可读名，不经映射。
+const TENCENT_CATEGORY_NAMES = {"1":"聊天","2":"输入法","3":"浏览器","4":"下载","5":"视频","6":"音乐","7":"图片","8":"安全","9":"解压刻录","10":"系统","11":"驱动","12":"办公","13":"编程","14":"股票网银","15":"剪辑","16":"游戏","17":"网络","18":"桌面","99":"腾讯专区"};
+function categoryDisplay(item) {
+  const c = (item.category || "").trim();
+  if (!c) return "—";
+  if (item.source === "tencent" && TENCENT_CATEGORY_NAMES[c]) return TENCENT_CATEGORY_NAMES[c];
+  return c;
+}
 function detailStateBadge(state) {
   return {live: `\u003cspan class="badge succeeded"\u003e可追溯\u003c/span\u003e`, dead: `\u003cspan class="badge failed" title="详情页曾验证为 404（可能已下架），原始快照仍保存在证据仓库"\u003e详情已失效\u003c/span\u003e`, placeholder: `\u003cspan class="badge meta" title="商店推荐位条目，无公开详情页"\u003e占位条目\u003c/span\u003e`}[state] || '';
 }
@@ -577,7 +590,7 @@ function renderCatalog() {
   $('#catalog-table').innerHTML = shown.length ? shown.map((item,index)=>{
     const extra = item._other_sources || [];
     const extrasHtml = extra.length ? `<span class="catalog-extra-sources" title="${escapeHtml(extra.map(e=>`${SOURCE_NAMES[e.source]||e.source}:${e.version_claimed||'最新'}`).join(' · '))}">+${extra.length} 条来源</span>` : '';
-    return `<tr data-index="${index}"><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small></div></div></td><td><strong>${escapeHtml(item.version_claimed || '未知')}</strong></td><td>${sourceBadge(item.source)}${extrasHtml}</td><td>${escapeHtml(item.category || '—')}</td><td>${formatDate(item.store_date,false)}</td><td>${escapeHtml(relativeTime(item.last_seen_at))}</td><td>${statusBadge(item.is_active ? 'active' : 'inactive')}</td><td>${detailStateBadge(item.detail_url_state)}</td></tr>\``;
+    return `<tr data-index="${index}"><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small></div></div></td><td><strong>${escapeHtml(item.version_claimed || '未知')}</strong></td><td>${sourceBadge(item.source)}${extrasHtml}</td><td>${escapeHtml(categoryDisplay(item))}</td><td>${formatDate(item.store_date,false)}</td><td>${escapeHtml(relativeTime(item.last_seen_at))}</td><td>${statusBadge(item.is_active ? 'active' : 'inactive')}</td><td>${detailStateBadge(item.detail_url_state)}</td></tr>\``;
   }).join('') + loadMore : '<tr><td class="empty-state" colspan="8">暂无软件条目</td></tr>';
   $$('tr[data-index]', $('#catalog-table')).forEach(row => row.addEventListener('click', () => openDetail(deduped[Number(row.dataset.index)])));
   const more = $('#catalog-load-more');

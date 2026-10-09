@@ -99,13 +99,21 @@ async def test_coarse_first_then_verified_announces_once(session) -> None:
     assert await _first_seen_count(session, listing) == 1
 
 
-async def test_legacy_row_first_verified_does_not_announce(session) -> None:
+async def test_legacy_row_first_verified_does_not_announce(session, monkeypatch) -> None:
     """Catalog-backfill rows (first seen inside the initial full walk, i.e.
     before baseline_completed_at) are not 'new software': the first
     verification sweep must not flood the feed by re-discovering the legacy
-    catalog (56k rows all carry first_seen_at on the rebuild day)."""
-    from datetime import datetime, timedelta, timezone
+    catalog (56k rows all carry first_seen_at on the rebuild day).
 
+    审计 D6 后双口径：开关 OFF（本测试，防洪泛语义不变）→ 永久静默；
+    开关 ON（见 test_legacy_row_deferred_announces_when_switch_on）→ 打
+    window_deferred 并在墙钟过窗后补播一次。生产 .env 已置 ON，存量已
+    全部标记 announced（实测无标记行仅 9 条），不会回灌。"""
+    from datetime import datetime, timedelta, timezone
+    from app.services import collector_runner as runner_mod
+
+    # 生产镜像真实配置（.env 已置 ON）；本测试显式压回 OFF 钉住防洪泛旧语义。
+    monkeypatch.setattr(runner_mod.settings, "first_seen_window_deferred", False)
     baseline = datetime.now(timezone.utc) - timedelta(days=30)
     session.add(SourceState(source="qihoo360", baseline_completed_at=baseline))
     await session.flush()
@@ -126,6 +134,37 @@ async def test_legacy_row_first_verified_does_not_announce(session) -> None:
     # A later pass must not reconsider it either.
     await _upsert_item(session, _verified("1.0.0.1"), notify=True)
     assert await _first_seen_count(session, listing) == 0
+
+
+async def test_legacy_row_deferred_announces_when_switch_on(session, monkeypatch) -> None:
+    """审计 D6/D16：开关 ON 时 legacy 行打 window_deferred，墙钟已过窗
+    （baseline 30 天前）→ 首次 verified pass 即补播一次（去重/洪泛帽仍生效）。"""
+    from datetime import datetime, timedelta, timezone
+    from app.services import collector_runner as runner_mod
+
+    monkeypatch.setattr(runner_mod.settings, "first_seen_window_deferred", True)
+    baseline = datetime.now(timezone.utc) - timedelta(days=30)
+    session.add(SourceState(source="qihoo360", baseline_completed_at=baseline))
+    await session.flush()
+
+    outcome = await _upsert_item(session, _coarse("1.0.0.2"), notify=False)
+    listing = await session.scalar(
+        select(StoreListing).where(StoreListing.store_item_id == "2000001234")
+    )
+    listing.first_seen_at = baseline - timedelta(seconds=30)
+    await session.flush()
+
+    # 第一拍：打 window_deferred 标（两段式语义——标在第一拍，播在第二拍）
+    outcome = await _upsert_item(session, _verified("1.0.0.2"), notify=True)
+    assert outcome.status == "unchanged"
+    assert listing.raw_metadata.get("first_seen_window_deferred") is True
+    assert await _first_seen_count(session, listing) == 0
+
+    # 第二拍：墙钟已过窗 → 补播一次
+    outcome = await _upsert_item(session, _verified("1.0.0.2"), notify=True)
+    assert outcome.status == "new"
+    assert await _first_seen_count(session, listing) == 1
+    assert listing.raw_metadata.get("first_seen_announced") is True
 
 
 async def test_without_baseline_nothing_announces(session) -> None:
@@ -222,6 +261,8 @@ async def test_flood_cap_holds_announcement_and_retries(session, monkeypatch) ->
 
     second = _verified("3.0.0.2")
     second.store_item_id = "7000000002"
+    # 审计 D2：同名产品会被跨 sid 去重先行拦截——洪泛帽测试需独立产品名。
+    second.name = "演示软件二"
     outcome = await _upsert_item(session, second, notify=True)
     assert outcome.status == "new"
     held = await session.scalar(
@@ -248,6 +289,7 @@ async def test_flood_cap_holds_announcement_and_retries(session, monkeypatch) ->
     monkeypatch.setattr(collector_runner.settings, "first_seen_announce_window_cap", 5)
     coarse_retry = _coarse("3.0.0.2")
     coarse_retry.store_item_id = "7000000002"
+    coarse_retry.name = "演示软件二"  # 与种子行同名，保持指纹一致
     outcome = await _upsert_item(session, coarse_retry, notify=True)
     assert outcome.status == "unchanged"
     held = await session.scalar(
@@ -270,6 +312,7 @@ async def test_flood_cap_holds_announcement_and_retries(session, monkeypatch) ->
     # for and announces exactly once.
     retry = _verified("3.0.0.2")
     retry.store_item_id = "7000000002"
+    retry.name = "演示软件二"  # 与种子行同名
     outcome = await _upsert_item(session, retry, notify=True)
     assert outcome.status == "new"
     held = await session.scalar(

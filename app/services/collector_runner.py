@@ -814,7 +814,7 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
                     evidence_url=listing.detail_url,
                 )
                 try:
-                    _resp, parsed = await collector.fetch_detail_for_recheck(listing)
+                    response, parsed = await collector.fetch_detail_for_recheck(listing)
                     if not parsed.version_claimed:
                         stats["skipped"] += 1
                         continue
@@ -1067,6 +1067,200 @@ async def _scan_lenovo_walk_misses(
     await session.flush()
     return stats
 
+
+def _tencent_walk_candidate_url(sid: str) -> str | None:
+    """候选详情 URL（与 maintenance.recover_dead_detail_urls 同一分片规则：
+    pc.qq.com 按 sid % 20 分片，2026-09-26 全量核验 37,599/37,599）。"""
+    return f"https://pc.qq.com/detail/{int(sid) % 20}/detail_{sid}.html" if sid.isdigit() else None
+
+
+async def _tencent_walk_detail_verdict(
+    listing: StoreListing, *, collector: Any | None = None
+) -> str:
+    """'alive' | 'dead' | 'inconclusive' for a tencent walk-miss candidate.
+
+    Dead 只认确定性证据：HTTP 4xx，或 pc.qq.com 的 200+<title>404</title>
+    158 字节壳页（与死链流同一判死口径）。活页说明只是列表轮转误报——
+    这是主要误报源。challenge/限流/5xx/超时一律 inconclusive：一轮弱证据
+    不定生死（与 tencent dead-detail 门同一纪律）。无详情链接且 sid 不可
+    构造候选 URL → inconclusive。
+    """
+    url = listing.detail_url or _tencent_walk_candidate_url(listing.store_item_id)
+    if not url:
+        return "inconclusive"
+    if collector is None:
+        async with COLLECTOR_TYPES["tencent"](settings=get_settings()) as owned:
+            return await _tencent_walk_detail_verdict(listing, collector=owned)
+    try:
+        response = await collector.fetch(url)
+    except SourceHTTPError as exc:
+        if exc.kind in {"blocked", "rate_limit", "robots", "timeout", "server_error"}:
+            return "inconclusive"
+        return "dead"
+    except CollectorError:
+        return "dead"
+    except Exception:
+        return "inconclusive"
+    body = response.text or ""
+    if response.status_code == 200 and "<title>404</title>" in body:
+        return "dead"
+    if response.status_code == 200:
+        return "alive"
+    if 400 <= response.status_code < 500:
+        return "dead"
+    return "inconclusive"
+
+
+async def _scan_tencent_walk_misses(
+    session: AsyncSession,
+    *,
+    known_ids: set[str],
+    seen_ids: set[str],
+    excluded_ids: set[str],
+    notify: bool,
+    settings: Settings | None = None,
+) -> dict[str, int]:
+    """Walk-miss delisting for tencent — 审计 D5，镜像 lenovo 骨架，flag-gated。
+
+    仅在 COMPLETED 全量走查后被调用（walk_report.completed 证据门）。缺席
+    计数 + detail 判活 + 7 天 alive 豁免 + 悬置不计数，全对齐 lenovo 语义；
+    差异点：判死证据是 200+404 壳页；detail 探测有预算（每轮
+    tencent_delist_probe_budget 条，超出顺延下轮）；死链行（URL 已被死链
+    流置空）不进候选——它们仍在列表上，属于死链流的辖区。行重新在列表
+    出现时 is_active 由 upsert 观察即置回，复活路径现成。
+    tencent_delist_dry_run=True（默认）只记日志。
+    """
+    settings = settings or get_settings()
+    now = utcnow()
+    threshold = max(2, settings.tencent_delist_miss_runs)
+    min_age = timedelta(days=max(1, settings.tencent_delist_min_age_days))
+    alive_exempt = timedelta(days=7)
+    budget = max(0, settings.tencent_delist_probe_budget)
+    stats = {
+        "missing": 0,
+        "detail_checks": 0,
+        "budget_exhausted": 0,
+        "incremented": 0,
+        "reset": 0,
+        "confirmed_dead": 0,
+        "delisted": 0,
+        "notifications": 0,
+    }
+    missing = [sid for sid in known_ids if sid not in seen_ids and sid not in excluded_ids]
+    stats["missing"] = len(missing)
+    if not missing:
+        return stats
+
+    rows: list[StoreListing] = []
+    for start in range(0, len(missing), 500):
+        rows.extend(
+            (
+                await session.scalars(
+                    select(StoreListing).where(
+                        StoreListing.source == "tencent",
+                        StoreListing.store_item_id.in_(missing[start : start + 500]),
+                    )
+                )
+            ).all()
+        )
+
+    candidates: list[StoreListing] = []
+    for listing in rows:
+        if not listing.is_active:
+            continue
+        if listing.first_seen_at is None or ensure_utc(listing.first_seen_at) > now - min_age:
+            continue
+        meta = dict(listing.raw_metadata or {})
+        if meta.get("tencent_dead_detail") and not listing.detail_url:
+            # 死链流辖区：luban 不清死 id，这些行一般不会进缺席集合；真被
+            # 列表移除的死链行交给恢复/排除流处理，此处跳过避免重复计数。
+            continue
+        if not (listing.detail_url or _tencent_walk_candidate_url(listing.store_item_id)):
+            continue
+        alive_stamp = meta.get("walk_miss_alive_at")
+        if alive_stamp:
+            try:
+                if now - ensure_utc(datetime.fromisoformat(str(alive_stamp))) < alive_exempt:
+                    continue
+            except ValueError:
+                pass
+        count = int(meta.get("walk_miss_count") or 0)
+        if count == 0:
+            if stats["detail_checks"] >= budget:
+                stats["budget_exhausted"] += 1
+                continue
+            verdict = await _tencent_walk_detail_verdict(listing)
+            stats["detail_checks"] += 1
+            if verdict == "alive":
+                meta["walk_miss_alive_at"] = ensure_utc(now).isoformat()
+                listing.raw_metadata = meta
+                stats["reset"] += 1
+                continue
+            if verdict == "inconclusive":
+                continue
+        meta["walk_miss_count"] = count + 1
+        meta["walk_last_miss_at"] = ensure_utc(now).isoformat()
+        listing.raw_metadata = meta
+        stats["incremented"] += 1
+        if count + 1 >= threshold:
+            candidates.append(listing)
+
+    if candidates:
+        async with COLLECTOR_TYPES["tencent"](settings=settings) as collector:
+            for listing in candidates:
+                verdict = await _tencent_walk_detail_verdict(listing, collector=collector)
+                stats["detail_checks"] += 1
+                meta = dict(listing.raw_metadata or {})
+                if verdict == "alive":
+                    meta.pop("walk_miss_count", None)
+                    meta.pop("walk_last_miss_at", None)
+                    meta["walk_miss_alive_at"] = ensure_utc(now).isoformat()
+                    listing.raw_metadata = meta
+                    stats["reset"] += 1
+                    continue
+                if verdict == "inconclusive":
+                    continue
+                stats["confirmed_dead"] += 1
+                if settings.tencent_delist_dry_run:
+                    logger.warning(
+                        "tencent delist dry-run candidate %s:%s (%s) misses>=%d verdict=dead",
+                        listing.source,
+                        listing.store_item_id,
+                        listing.name,
+                        threshold,
+                    )
+                    continue
+                meta.pop("walk_miss_count", None)
+                meta.pop("walk_last_miss_at", None)
+                listing.raw_metadata = meta
+                listing.is_active = False
+                listing.pending_version_bump = None
+                notification_count = 0
+                if notify:
+                    event = DiscoveryEvent(
+                        listing_id=listing.id,
+                        event_type=EventType.STORE_DISAPPEARED,
+                        old_version=listing.version_claimed,
+                        new_version=listing.version_claimed,
+                        changed_fields=["is_active"],
+                    )
+                    session.add(event)
+                    await session.flush()
+                    notification_count = await enqueue_event_notifications(session, event, listing, settings)
+                stats["delisted"] += 1
+                stats["notifications"] += notification_count
+                logger.info(
+                    "tencent walk-miss delisting %s:%s (%s) after %d missed walks",
+                    listing.source,
+                    listing.store_item_id,
+                    listing.name,
+                    threshold,
+                )
+    await session.flush()
+    return stats
+
+
+_QIHOO360_DELIST_BREAKER_MISSING_SHARE = 0.03
 
 _QIHOO360_DELIST_BREAKER_MISSING_SHARE = 0.03  # >3% of active catalog absent in one snapshot
 _QIHOO360_DELIST_BREAKER_MISSING_ABS = 50      # absolute floor: tiny catalogs never trip on churn
@@ -1640,16 +1834,83 @@ async def run_collector(source: str) -> CrawlRun:
             # does not close the notification baseline.
             walk_report = getattr(ctx.get("collector"), "walk_report", None)
             walk_incomplete = bool(walk_report and not walk_report.get("completed", True))
-            successful = run.error_count == 0
-            if run.error_count:
-                run.status = CrawlStatus.FAILED
-            elif walk_incomplete:
-                run.status = CrawlStatus.PARTIAL
+            # 审计 D4（2026-10-09）：item 级错误 ≠ 整轮失败。状态只反映列表
+            # 通道覆盖度——少量 item 错误（≤ max(10, 1%)）照常 SUCCEEDED（数量
+            # 写进 message/metadata 供观测），超阈值或走查截断才 PARTIAL。
+            # 源健康记账与调度退避同步解耦（见下方分支与 scheduler 侧）。
+            item_error_cap = max(10, int(total_seen * 0.01))
+            item_errors_excessive = run.error_count > item_error_cap
+            # 审计 D3：stop-file 停机/孤儿回收可能已把本行置为非 RUNNING 终态
+            # （租约被收），finalize 不得覆写状态与时间戳——旧代码会把 drain
+            # 写的 FAILED 改回 SUCCEEDED，污染运行历史并误导排障。
+            finalize_owned = run.status == CrawlStatus.RUNNING
+            if finalize_owned:
+                if item_errors_excessive:
+                    run.status = CrawlStatus.PARTIAL
+                    successful = False
+                elif walk_incomplete:
+                    run.status = CrawlStatus.PARTIAL
+                    successful = False
+                else:
+                    run.status = CrawlStatus.SUCCEEDED
+                    successful = True
+                run.finished_at = completed_at
             else:
-                run.status = CrawlStatus.SUCCEEDED
-            run.finished_at = completed_at
+                successful = False
             state.last_run_id = run.id
-            if successful and not walk_incomplete:
+            if walk_incomplete:
+                # 走查截断：连续两轮才升级熔断（保留原证据门）；本轮 item
+                # 错误超阈值时立即记账失败（D4：超阈 item 错误即源侧异常）。
+                previous = await session.scalar(
+                    select(CrawlRun)
+                    .where(CrawlRun.source == source, CrawlRun.id != run.id)
+                    .order_by(CrawlRun.started_at.desc())
+                    .limit(1)
+                )
+                previous_incomplete = previous is not None and previous.status == CrawlStatus.PARTIAL
+                if item_errors_excessive or previous_incomplete:
+                    await record_source_failure(
+                        session,
+                        state,
+                        CollectorError(
+                            "catalog walk incomplete"
+                            + (" twice in a row (list channel failing)" if previous_incomplete else "")
+                            + (f" with {run.error_count} item errors (cap {item_error_cap})" if item_errors_excessive else "")
+                        ),
+                        probe_type=SourceProbeType.COLLECTION,
+                        latency_ms=(completed_at - started).total_seconds() * 1000,
+                        settings=settings,
+                        metadata={"crawl_run_id": run.id, "walk_incomplete": True, "fetched_count": total_seen},
+                    )
+                else:
+                    state.last_success_at = completed_at
+                    await record_source_success(
+                        session,
+                        state,
+                        probe_type=SourceProbeType.COLLECTION,
+                        http_status=200,
+                        latency_ms=(completed_at - started).total_seconds() * 1000,
+                        parsed_records=total_seen,
+                        parser_available=True,
+                        settings=settings,
+                        metadata={"crawl_run_id": run.id, "item_errors": run.error_count, "walk_incomplete": True},
+                    )
+            elif item_errors_excessive:
+                # 审计 D4/D10：item 错误超阈值才记源健康失败；少量错误走
+                # 下方 success 分支（metadata 带 item_errors），不再污染熔断。
+                await record_source_failure(
+                    session,
+                    state,
+                    CollectorError(
+                        f"collector completed with {run.error_count} item processing errors "
+                        f"(cap {item_error_cap})"
+                    ),
+                    probe_type=SourceProbeType.COLLECTION,
+                    latency_ms=(completed_at - started).total_seconds() * 1000,
+                    settings=settings,
+                    metadata={"crawl_run_id": run.id, "fetched_count": total_seen},
+                )
+            elif not walk_incomplete:
                 # Enrichment-channel health (microsoft): the run itself is a
                 # full success, but an entirely failing displaycatalog channel
                 # leaves every stored version silently aging while the breaker
@@ -1706,69 +1967,34 @@ async def run_collector(source: str) -> CrawlRun:
                             "enrich_failed": enrich_degraded,
                         },
                     )
-            elif successful and walk_incomplete:
-                # The list channel itself failed mid-walk (patient retries
-                # exhausted) even though the collected items still landed.
-                # Recording a plain success here blinds the circuit breaker:
-                # a persistently failing source would stay PARTIAL with a
-                # perfect health score and full-speed paging forever. Escalate
-                # only on CONSECUTIVE incomplete walks — one truncated walk is
-                # noise, two in a row is a failing channel the breaker must see.
-                previous = await session.scalar(
-                    select(CrawlRun)
-                    .where(CrawlRun.source == source, CrawlRun.id != run.id)
-                    .order_by(CrawlRun.started_at.desc())
-                    .limit(1)
-                )
-                previous_incomplete = previous is not None and previous.status == CrawlStatus.PARTIAL
-                if previous_incomplete:
-                    await record_source_failure(
-                        session,
-                        state,
-                        CollectorError("catalog walk incomplete twice in a row (list channel failing)"),
-                        probe_type=SourceProbeType.COLLECTION,
-                        latency_ms=(completed_at - started).total_seconds() * 1000,
-                        settings=settings,
-                        metadata={"crawl_run_id": run.id, "walk_incomplete": True, "fetched_count": total_seen},
-                    )
-                else:
-                    state.last_success_at = completed_at
-                    await record_source_success(
-                        session,
-                        state,
-                        probe_type=SourceProbeType.COLLECTION,
-                        http_status=200,
-                        latency_ms=(completed_at - started).total_seconds() * 1000,
-                        parsed_records=total_seen,
-                        parser_available=True,
-                        settings=settings,
-                        metadata={"crawl_run_id": run.id, "item_errors": run.error_count, "walk_incomplete": True},
-                    )
-            else:
-                await record_source_failure(
-                    session,
-                    state,
-                    CollectorError(f"collector completed with {run.error_count} item processing errors"),
-                    probe_type=SourceProbeType.COLLECTION,
-                    latency_ms=(completed_at - started).total_seconds() * 1000,
-                    settings=settings,
-                    metadata={"crawl_run_id": run.id, "fetched_count": total_seen},
-                )
 
             baseline_created = False
             # Only a complete walk may close the baseline: notifications stay
             # off until every catalog entry has been seen once, so a truncated
             # first crawl cannot suppress first-seen events for the missed tail.
-            if successful and not walk_incomplete and state.baseline_completed_at is None and total_seen > 0:
+            # 审计 D4：baseline 语义是"目录覆盖完整"，与个别 item 错误无关——
+            # 走查完整即可闭合（含 item 错误超阈值的 PARTIAL 轮）。被 drain
+            # 收走的僵尸 finalize 不得闭合（D3）。
+            if finalize_owned and not walk_incomplete and state.baseline_completed_at is None and total_seen > 0:
                 state.baseline_completed_at = completed_at
                 baseline_created = True
 
-            # Walk-miss delisting (lenovo only, complete walks only): the scan
-            # is evidence-gated (detail API verdict + miss counter) and logs
-            # dry-run candidates by default; see _scan_lenovo_walk_misses.
+            # Walk-miss delisting (lenovo + tencent, complete walks only): the
+            # scans are evidence-gated (detail verdict + miss counter) and log
+            # dry-run candidates by default; see _scan_lenovo_walk_misses /
+            # _scan_tencent_walk_misses (审计 D5：腾讯补齐同款下架检测)。
             delist_stats: dict[str, int] | None = None
             if source == "lenovo" and walk_report is not None and walk_report.get("completed"):
                 delist_stats = await _scan_lenovo_walk_misses(
+                    session,
+                    known_ids=known_ids,
+                    seen_ids=seen_ids,
+                    excluded_ids=excluded_ids,
+                    notify=baseline_ready,
+                )
+                notification_count += delist_stats.get("notifications", 0)
+            elif source == "tencent" and walk_report is not None and walk_report.get("completed"):
+                delist_stats = await _scan_tencent_walk_misses(
                     session,
                     known_ids=known_ids,
                     seen_ids=seen_ids,
@@ -1788,7 +2014,14 @@ async def run_collector(source: str) -> CrawlRun:
             metadata["health_status_at_end"] = state.health_status.value
             metadata["health_score"] = state.health_score
             run.metadata_json = metadata
-            if not successful:
+            if not finalize_owned:
+                run.message = "run terminal state was set during shutdown/drain; finalize did not overwrite"
+            elif item_errors_excessive and not walk_incomplete:
+                run.message = (
+                    f"completed with {run.error_count} item processing errors "
+                    f"(over cap {item_error_cap}); source health failure recorded"
+                )
+            elif not successful and not walk_incomplete:
                 run.message = "completed with item errors; source health degraded"
             elif baseline_created:
                 run.message = "baseline created; notifications begin on the next successful crawl"
@@ -2286,6 +2519,46 @@ async def _confirm_detail_version(
         return (None, None) if include_response else None
 
 
+async def _first_seen_duplicate_of(
+    session: AsyncSession,
+    listing: StoreListing,
+) -> str | None:
+    """审计 D2（2026-10-09）：跨 sid 同产品去重。
+
+    源头把同一产品以多个 sid 分发（王者荣耀助手 30015/62025/62026、墨墨
+    62057/62072 等），旧逻辑按 (source, store_item_id) 逐条播报——实测
+    40 条 STORE_FIRST_SEEN 中 10 条是同名重复。判定：同 source、同
+    normalized_name、窗口（默认 180 天）内已有 STORE_FIRST_SEEN 事件、
+    且不是本行自己 → 返回该事件所属 listing id，调用方静默归档
+    （meta["first_seen_duplicate_of"]）不再建事件。
+
+    normalized_name 为空的行不去重（身份证据不足时宁可多播不可漏播）；
+    窗口避免"同版本隔年 re-release"被永久吞掉。0 关闭去重。
+    """
+    window_days = getattr(settings, "first_seen_dedupe_window_days", 0)
+    if window_days <= 0:
+        return None
+    normalized = (listing.normalized_name or "").strip()
+    if not normalized:
+        return None
+    cutoff = utcnow() - timedelta(days=int(window_days))
+    row = (
+        await session.execute(
+            select(DiscoveryEvent.listing_id)
+            .join(StoreListing, StoreListing.id == DiscoveryEvent.listing_id)
+            .where(
+                StoreListing.source == listing.source,
+                StoreListing.normalized_name == normalized,
+                StoreListing.id != listing.id,
+                DiscoveryEvent.event_type == EventType.STORE_FIRST_SEEN,
+                DiscoveryEvent.created_at >= cutoff,
+            )
+            .limit(1)
+        )
+    ).first()
+    return row[0] if row else None
+
+
 async def _first_seen_announce_allowed(session: AsyncSession, source: str) -> bool:
     """Flood cap: True when the rolling-window budget for STORE_FIRST_SEEN
     announcements still has room **for this source**. A source switching id
@@ -2385,12 +2658,12 @@ async def _deferred_first_seen(
         # tail, NOT newly-discovered software. Mark it so the deferred path
         # never re-considers it. Without a baseline (and without a pinned
         # creation anchor) no row can be established as new.
-        if settings.first_seen_window_deferred and effective is not None and listing.first_seen_at is not None:
-            # Opt-in alternative to permanent silence: keep the row
-            # re-considerable and let the first detail-verified pass after the
-            # window closes announce it. The already-announced check and the
-            # flood cap below still apply; the flag lives in
-            # FIRST_SEEN_CONTROL_KEYS so a changed pass keeps it.
+        # 审计 D6（2026-10-09）：去掉 effective is not None 前提——baseline
+        # 尚未闭合（effective is None）时同样打 deferred 而非永久 announced，
+        # 断采/重置窗口内出生的真实新软件在闭合后可补播（墙钟门 + 去重 +
+        # 洪泛帽仍然全部生效；flag 在 FIRST_SEEN_CONTROL_KEYS 里，变更 pass
+        # 不会丢失）。
+        if settings.first_seen_window_deferred and listing.first_seen_at is not None:
             listing.raw_metadata = {**meta, "first_seen_window_deferred": True}
         else:
             listing.raw_metadata = {**meta, "first_seen_announced": True}
@@ -2408,6 +2681,19 @@ async def _deferred_first_seen(
         meta.pop("first_seen_hold", None)
         meta.pop("first_seen_window_deferred", None)
         listing.raw_metadata = meta
+        return False, 0
+    # 审计 D2：同产品多 sid 只播一次（命中即静默归档，不再重试）。
+    duplicate_of = await _first_seen_duplicate_of(session, listing)
+    if duplicate_of:
+        meta["first_seen_announced"] = True
+        meta["first_seen_duplicate_of"] = duplicate_of
+        meta.pop("first_seen_hold", None)
+        meta.pop("first_seen_window_deferred", None)
+        listing.raw_metadata = meta
+        logger.info(
+            "first-seen duplicate suppressed %s:%s (canonical listing %s)",
+            listing.source, listing.store_item_id, duplicate_of,
+        )
         return False, 0
     if not await _first_seen_announce_allowed(session, listing.source):
         # Burst in flight: stay on hold (no announce flag) so a later pass
@@ -2460,11 +2746,28 @@ async def _persistence_first_seen(
     if listing.source != "tencent" or hours <= 0:
         return False, 0
     meta = listing.raw_metadata or {}
-    if meta.get("first_seen_announced") or meta.get("first_seen_window_deferred"):
+    if meta.get("first_seen_announced"):
         return False, 0
+    # 审计 D16（2026-10-09）：window_deferred 行不再在此被拒——它是
+    # _deferred_first_seen 的墙钟门的输入，而腾讯死链行永远等不到
+    # detail-verified pass（详情页两轮软 404 后 URL 被置空），持久化
+    # 通道是它们唯一的补播路径。放行后仍由 _deferred_first_seen 的
+    # first_seen_window_deferred 分支按墙钟判定是否到点。
     if listing.first_seen_at is None:
         return False, 0
     if utcnow() - ensure_utc(listing.first_seen_at) < timedelta(hours=hours):
+        return False, 0
+    # 审计 D1（2026-10-09）：luban 列表永不下架死 id（实测 1,118 条死链
+    # 至今全部仍在列表上），"列表存续"对死 id 无鉴别力——旧逻辑因此让
+    # 25% 的新软件播报在播报当时已是死链。默认静默建档（置 announced
+    # 阻止重试，不占 feed）；tencent_announce_dead_first_seen=True 时
+    # 仍播报（事件 changed_fields 附 detail_url_state 供前端标注）。
+    dead_confirmed = bool(meta.get("tencent_dead_detail")) and not listing.detail_url
+    if dead_confirmed and not settings.tencent_announce_dead_first_seen:
+        meta["first_seen_announced"] = True
+        meta.pop("first_seen_hold", None)
+        meta["first_seen_dead_silenced_at"] = utcnow().isoformat()
+        listing.raw_metadata = meta
         return False, 0
     # Init-tail rows (born inside the baseline walk) stay silent: their
     # creation-time anchor classifies them as catalog bulk, not new
@@ -2828,6 +3131,8 @@ async def _record_tencent_candidate(
                 )
                 .limit(1)
             )
+            # 审计 D20：sibling 去重事件加 90 天窗——同版本隔年 re-release
+            # 不再被永久去重（无时间界的存在性检查会吞掉合法的重新上架/升级）。
             sibling_event = await session.scalar(
                 select(DiscoveryEvent.id)
                 .join(StoreListing, StoreListing.id == DiscoveryEvent.listing_id)
@@ -2837,6 +3142,7 @@ async def _record_tencent_candidate(
                     StoreListing.software_id == listing.software_id,
                     StoreListing.id != listing.id,
                     DiscoveryEvent.new_version == candidate_version,
+                    DiscoveryEvent.created_at >= now - timedelta(days=90),
                 )
                 .limit(1)
             )
@@ -2992,6 +3298,13 @@ async def _upsert_item(
             # Baseline rows seed trusted inventory only; they do not announce
             # historical release changes or become candidate notifications.
         if not notify:
+            # 审计 D6（2026-10-09）：baseline 未闭合期间的建行同样要打 hold——
+            # 旧代码在这里裸 return，行不在追补机制的考虑人口里，闭合后永远
+            # 静默（09-10~09-13 断采窗口的真实新软件即此损失）。锚点已在
+            # 上方按创建时基线钉好；hold 行由 D18 的 notify 门保证只在
+            # baseline 闭合后播报。verified 行同样打 hold：它们要在 notify
+            # 开启后的下一 pass 正常播报，追补函数按锚点/去重/洪泛帽独立判定。
+            listing.raw_metadata = {**listing.raw_metadata, "first_seen_hold": True}
             await session.flush()
             return UpsertOutcome("new")
         # Soft-404 guard: a listing observed only on a coarse list page carries
@@ -3029,6 +3342,21 @@ async def _upsert_item(
                 listing.raw_metadata = {**listing.raw_metadata, "first_seen_window_deferred": True}
             else:
                 listing.raw_metadata = {**listing.raw_metadata, "first_seen_announced": True}
+            await session.flush()
+            return UpsertOutcome("new")
+        # 审计 D2：创建路径同样跨 sid 去重——同产品多 sid 并发进入目录时
+        # 只让第一个（detail-verified 的）播报，后续静默归档。
+        duplicate_of = await _first_seen_duplicate_of(session, listing)
+        if duplicate_of:
+            listing.raw_metadata = {
+                **listing.raw_metadata,
+                "first_seen_announced": True,
+                "first_seen_duplicate_of": duplicate_of,
+            }
+            logger.info(
+                "first-seen duplicate suppressed %s:%s (canonical listing %s)",
+                listing.source, listing.store_item_id, duplicate_of,
+            )
             await session.flush()
             return UpsertOutcome("new")
         if not await _first_seen_announce_allowed(session, item.source):
@@ -3185,12 +3513,15 @@ async def _upsert_item(
         # v11: hold rows wait for a detail-verified pass to complete the
         # deferred announcement — a coarse list-page pass heals nothing here
         # (only the `verified` healing above stays on this fast path).
-        if verified:
+        # 审计 D18：baseline 未闭合（notify=False）期间不推进播报状态——
+        # hold/deferred 标记保持原样，闭合后的下一 pass 会重新走到这里。
+        # 追补函数的标记副作用（announced/去重/死链静默）也一并跳过。
+        if verified and notify:
             announced, announced_notifications = await _deferred_first_seen(session, listing, snapshot)
             if announced:
                 await session.flush()
                 return UpsertOutcome("new", announced_notifications)
-        else:
+        elif not verified and notify:
             # tencent list-persistence: a held row still on the luban list
             # past the persistence window announces on list evidence (see
             # _persistence_first_seen for the zero-query gate).
@@ -3208,7 +3539,12 @@ async def _upsert_item(
         # including a coarse list payload that says nothing about the build.
         bump_here = listing.pending_version_bump or {}
         observed_version = payload["version_claimed"]
-        if bump_here and observed_version and observed_version == bump_here.get("old"):
+        # 审计 D19：粗粒度列表版本（7.1）与锚定全量构建（7.1.0.123）视为同一
+        # 回滚证据，裸 == 会漏消费候选并使其反复 arm→drop→re-arm。
+        # 审计 D19：回滚消费用精确 release 等值（_same_release）——粗粒度前缀
+        # （7.1 vs 7.1.0.123）不携带 build 信息，不构成回滚证据（见
+        # test_coarse_list_observations_do_not_cancel_held_bump）。
+        if bump_here and observed_version and _same_release(observed_version, bump_here.get("old")):
             listing.pending_version_bump = None
             _restore_rotation_stamp_after_bump_clear(listing, now, verified)
         await session.flush()
@@ -3448,7 +3784,18 @@ async def _upsert_item(
         for key in BACKOFF_KEYS:
             if key in (listing.raw_metadata or {}):
                 preserved[key] = listing.raw_metadata[key]
-    listing.raw_metadata = {**payload["raw_metadata"], **preserved}
+        # 审计 D17（2026-10-09）：死链/404 戳同样必须跨 pass 存续——否则
+        # 死链行某轮未被 detail 轮询（预算裁剪）且列表 payload 有任意差异
+        # 时，上方捕获的 previous 戳变 None，"连续两轮"反复重新计数，死链
+        # 置空与 404×2 下架被无限推迟，死 id 持续占用轮转预算。verified
+        # pass 维持旧逻辑：新鲜验证即证明旧戳过期（preserved 不带 + payload
+        # 无戳 → 整体替换后自然清空，与快路径 :3169 一带等效）。
+        for key in ("tencent_dead_detail", "qihoo360_dead_link", "msstore_404", "detail_error"):
+            if key in (listing.raw_metadata or {}):
+                preserved[key] = listing.raw_metadata[key]
+    # 合并顺序：payload 优先于 preserved——本轮带新鲜戳（如刚发生的软 404）
+    # 时以新鲜戳为准，preserved 只负责补齐本轮缺失的存量键。
+    listing.raw_metadata = {**preserved, **payload["raw_metadata"]}
     if item.raw_metadata.get(BACKOFF_MARKER) or item.raw_metadata.get("detail_verified"):
         _apply_detail_backoff(listing, item)
     listing.content_fingerprint = fingerprint
@@ -3456,12 +3803,13 @@ async def _upsert_item(
     # announcement (the hold flag alone no longer re-offers the row). Hold
     # rows are re-observed with detail proof by the poll rotation, so the
     # announcement never depends on pure list-page evidence.
-    if item.raw_metadata.get("detail_verified"):
+    # 审计 D18：与快路径同口径——baseline 未闭合期间不推进播报状态。
+    if item.raw_metadata.get("detail_verified") and notify:
         announced, announced_notifications = await _deferred_first_seen(session, listing, snapshot)
         if announced:
             await session.flush()
             return UpsertOutcome("new", announced_notifications)
-    else:
+    elif not item.raw_metadata.get("detail_verified") and notify:
         # Same re-offer on the changed path: a held row whose list payload
         # changed still counts as persisting on the list.
         announced, announced_notifications = await _persistence_first_seen(session, listing, snapshot)
@@ -3549,12 +3897,12 @@ async def _upsert_item(
                 listing.pending_version_bump = None
             await session.flush()
             return UpsertOutcome("changed" if changed_fields else "unchanged")
-    if version_changed and bump.get("candidate") == listing.version_claimed:
+    if version_changed and _versions_same_or_coarse(bump.get("candidate"), listing.version_claimed):
         # Second sighting of the same candidate: announced now, with the
         # original pre-bump build as the event's `old_version`.
         listing.pending_version_bump = None
         old_version = bump.get("old") or old_version
-    elif bump and payload["version_claimed"] and payload["version_claimed"] == bump.get("old"):
+    elif bump and payload["version_claimed"] and _same_release(payload["version_claimed"], bump.get("old")):
         # Publish-then-rollback inside the window (or a clean return to the
         # pre-bump value on any lane): consume silently. Keyed on the OBSERVED
         # version — a run that did not observe a version at all (baoku list
@@ -3657,6 +4005,16 @@ async def _upsert_item(
         strict_tencent_mode
         and version_changed
         and (item.raw_metadata or {}).get("tencent_candidate_status") == "deduplicated"
+    ):
+        await session.flush()
+        return UpsertOutcome("changed")
+    # 审计 D8（2026-10-09）：纯描述字段变化不进动态流——09-28 源头批量改写
+    # 文案一天产生 7,336 条事件，灌满动态窗口。列数据照常更新（指纹/列值），
+    # 只是不发事件。config events_suppress_description_only 控制。
+    if (
+        getattr(settings, "events_suppress_description_only", False)
+        and not version_changed
+        and changed_fields == ["description"]
     ):
         await session.flush()
         return UpsertOutcome("changed")

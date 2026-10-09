@@ -133,7 +133,10 @@ async def test_bad_item_keeps_round_alive_and_persists_error_count(wire_runner, 
 
     run = await run_collector(SOURCE)
 
-    assert run.status == CrawlStatus.FAILED
+    # 审计 D4：1/3 条 item 失败（远低于 max(10, 1%) 阈值）→ 整轮 SUCCEEDED
+    #（旧语义是 FAILED 并触发源健康失败 + 调度退避翻倍）。本轮恰逢 baseline
+    # 首次闭合，message 取 baseline 分支；error_count 的持久化断言在下方。
+    assert run.status == CrawlStatus.SUCCEEDED
     assert run.fetched_count == 3  # the round streamed past the bad item
     # Fresh session: the compensating commit after rollback made error_count
     # durable. Without it a last-item failure died with the session and the

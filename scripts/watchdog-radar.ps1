@@ -62,6 +62,19 @@ if (-not (Test-PythonRunning 'app\.scheduler')) {
         Write-WatchdogLog "scheduler restart attempted"
     }
 }
+else {
+    # 审计 D14：进程在但可能挂死——调度器日志（httpx 访问流水）连续
+    # 90 分钟无写入即视为 hang，走冷却重启。正常全量爬取的日志间隔
+    # 远小于 1 分钟，90 分钟阈值不会误伤慢轮次。
+    $schedLog = Join-Path $root "logs\collector_scheduler.err.log"
+    if ((Test-Path $schedLog) && (((Get-Date) - (Get-Item $schedLog).LastWriteTime).TotalMinutes -gt 90)) {
+        if (Test-RestartCooldown "scheduler") {
+            Write-WatchdogLog "scheduler alive but log stale >90min; invoking restart-scheduler.ps1"
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "restart-scheduler.ps1") | Out-Null
+            Write-WatchdogLog "scheduler stale-log restart attempted"
+        }
+    }
+}
 
 if (-not (Test-PythonRunning 'app\.workers\.maintenance')) {
     if (Test-RestartCooldown "maintenance") {

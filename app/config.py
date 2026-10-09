@@ -127,6 +127,12 @@ class Settings(BaseSettings):
     # Init-tail rows (born inside the baseline walk, anchor-pinned at
     # creation) never qualify — the 1,104-row backlog stays silent.
     tencent_first_seen_list_persistence_hours: int = 9
+    # 审计 D1（2026-10-09）：luban 列表永不下架死 id（实测 1,118 条死链
+    # 至今全部仍在列表上），"列表存续"对死 id 无鉴别力——25% 的新软件播报
+    # 在播报当时详情页已被两轮确认 404。默认 False：已判死的行静默建档
+    # （不占 feed），行本身保留在目录并带失效徽标；置 True 则照发事件
+    # （changed_fields 附 detail_url_state），供"要看到全部上架"的口径。
+    tencent_announce_dead_first_seen: bool = False
     # Auto hot-list size: the first N entries of the luban default ordering
     # (Tencent's recommendation order) get top detail-poll priority, refreshed
     # automatically every run into data/hot_luban_top.txt.
@@ -200,6 +206,16 @@ class Settings(BaseSettings):
     lenovo_delist_dry_run: bool = True
     lenovo_delist_miss_runs: int = 6
     lenovo_delist_min_age_days: int = 14
+    # 审计 D5（2026-10-09）：腾讯 walk-miss 下架检测——镜像 lenovo 骨架。
+    # 仅在 COMPLETED 全量走查后扫描（walk_report.completed 证据门）；候选
+    # = 完整走查缺席的活跃行，首轮缺席即做 detail 判活（200+<title>404</title>
+    # 壳=死；活页=轮转误报，盖 7 天豁免；challenge/5xx=悬置不计数）。连续
+    # N 轮缺席 + 判死才下架。dry_run=True 只记日志；生产启用顺序：先观察
+    # 3 天 dry-run 计数，再 .env 关 dry-run。预算限制每轮 detail 探测数。
+    tencent_delist_dry_run: bool = True
+    tencent_delist_miss_runs: int = 3
+    tencent_delist_min_age_days: int = 3
+    tencent_delist_probe_budget: int = 100
 
     # Microsoft Store (apps.microsoft.com). The discovery universe is the
     # operator-curated Excel workbook (microsoft_list_file; template columns
@@ -297,6 +313,12 @@ class Settings(BaseSettings):
     # announcements in one crawl. 0 disables the cap.
     first_seen_announce_window_cap: int = 500
     first_seen_announce_window_minutes: int = 360
+    # 审计 D2（2026-10-09）：同一产品在源头常以多个 sid 分发（王者荣耀助手
+    # 30015/62025/62026 等），旧逻辑按 sid 各播一次"新软件"——实测 40 条
+    # 播报中 10 条是同名重复。窗口内同名（source+normalized_name）已有
+    # STORE_FIRST_SEEN 的事件时，新 sid 静默归档并记 first_seen_duplicate_of。
+    # 0 关闭去重。
+    first_seen_dedupe_window_days: int = 180
     # Opt-in softening of the 48h init-tail blind window. Off (default): rows
     # first seen inside the window are marked announced-silently forever — a
     # genuine product entering the catalog in that window is never announced
@@ -309,6 +331,13 @@ class Settings(BaseSettings):
     first_seen_window_deferred: bool = False
     notify_version_changed: bool = True
     notify_metadata_changed: bool = False
+    # 审计 D8（2026-10-09）：仅描述字段变化不产生 STORE_METADATA_CHANGED
+    # 事件（09-28 源头批量改写一天 7,336 条）。列值照常更新；置 True 抑制
+    # 事件（动态流不再被纯描述噪声灌满）。
+    events_suppress_description_only: bool = False
+    # 审计 D7（2026-10-09）：下架事件通知曾硬编码关闭（疑似下架是死功能）。
+    # 配置化后默认仍关（消息量可控后再开），与 D5 下架检测配套。
+    notify_disappeared: bool = False
     notify_monitor_failures: bool = True
     monitor_failure_notify_threshold: int = 3
     # 同一监控库软件在窗口内升到同一版本只产生一个 MonitorEvent/一轮通知：

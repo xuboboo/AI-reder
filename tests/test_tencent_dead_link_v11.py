@@ -225,7 +225,12 @@ async def test_list_description_fills_before_first_detail_verification(session) 
     assert await _pipeline_events(session) == []
 
 
-async def test_detail_pass_still_refreshes_description(session) -> None:
+async def test_detail_pass_still_refreshes_description(session, monkeypatch) -> None:
+    # 审计 D8：本测试压回 OFF，钉住"detail pass 仍能刷新描述并发元数据
+    # 事件"的原回归；生产 .env 已开 EVENTS_SUPPRESS_DESCRIPTION_ONLY，
+    # 纯描述变化只更新列值不发事件（同一行为已由该开关覆盖）。
+    from app.services import collector_runner
+    monkeypatch.setattr(collector_runner.settings, "events_suppress_description_only", False)
     await _persist_and_refresh(session, _healthy_item())
     listing = await session.scalar(select(StoreListing))
     await _persist_and_refresh(session, _list_item())

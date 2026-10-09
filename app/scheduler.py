@@ -325,8 +325,14 @@ async def scheduler_loop() -> None:
         )
         try:
             _source, result = await _run_source(source)
-            failures = getattr(result, "error_count", 1) if not isinstance(result, Exception) else 1
-            multiplier = 2 if failures else 1
+            # 审计 D4：退避只看源侧失败——异常或未达 SUCCEEDED（走查截断/
+            # item 错误超阈的 PARTIAL）才把下次爬取推迟一倍；item 级小错误
+            # 的 SUCCEEDED 轮不再触发退避。
+            if isinstance(result, Exception):
+                multiplier = 2
+            else:
+                status_name = getattr(getattr(result, "status", None), "name", "")
+                multiplier = 1 if status_name == "SUCCEEDED" else 2
             # The configured period is a start-to-start cadence. If a crawl
             # runs longer than its period, the next loop launches immediately
             # after the lease is released rather than adding another period.
@@ -434,8 +440,12 @@ async def scheduler_loop() -> None:
                         results = crawl.result()
                         for source, result in results:
                             # Avoid hammering a failing source while still recovering automatically.
-                            failures = getattr(result, "error_count", 1) if not isinstance(result, Exception) else 1
-                            multiplier = 2 if failures else 1
+                            # 审计 D4：同独立调度路径，退避只看源侧失败。
+                            if isinstance(result, Exception):
+                                multiplier = 2
+                            else:
+                                status_name = getattr(getattr(result, "status", None), "name", "")
+                                multiplier = 1 if status_name == "SUCCEEDED" else 2
                             next_run[source] = loop.time() + min(intervals[source] * multiplier, intervals[source] * 6)
                     else:
                         # Stop requested mid-round: cancelling propagates into
@@ -455,7 +465,15 @@ async def scheduler_loop() -> None:
                         pass
     finally:
         stop_watcher.cancel()
-        lane_tasks = [task for task in (*hot_tasks, *watch_tasks) if not task.done()]
+        # 审计 D3：全量轮 worker（scheduled_tasks）必须与 hot/watch 一道
+        # 取消并等待——否则 drain 已释放租约/关闭 RUNNING 行后，旧进程的
+        # worker 仍逐条 commit，finalize 还会覆写终态（僵尸写）。取消会
+        # 传播进 run_collector，与 mid-round 停止路径（:441-448）语义一致。
+        lane_tasks = [
+            task
+            for task in (*hot_tasks, *watch_tasks, *scheduled_tasks)
+            if not task.done()
+        ]
         for task in lane_tasks:
             task.cancel()
         if lane_tasks:

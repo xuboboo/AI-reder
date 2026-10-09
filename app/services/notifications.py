@@ -75,7 +75,8 @@ def _event_is_enabled(event_type: EventType, settings: Settings) -> bool:
         EventType.STORE_FIRST_SEEN: settings.notify_new_software,
         EventType.STORE_VERSION_CHANGED: settings.notify_version_changed,
         EventType.STORE_METADATA_CHANGED: settings.notify_metadata_changed,
-        EventType.STORE_DISAPPEARED: False,
+        # 审计 D7：曾硬编码 False（疑似下架通知为死功能）；配置化后默认仍关。
+        EventType.STORE_DISAPPEARED: settings.notify_disappeared,
     }.get(event_type, False)
 
 

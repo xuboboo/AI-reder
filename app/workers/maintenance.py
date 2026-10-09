@@ -113,6 +113,72 @@ async def check_backup_freshness() -> int:
     return created
 
 
+async def alert_dead_letters() -> int:
+    """审计 D14（2026-10-09）：通知死信告警——outbox 出现 status=DEAD 时经
+    现有渠道告警，channel_key 按天去重（同一天只告一次）。"""
+    settings = get_settings()
+    async with SessionLocal() as session:
+        dead_count = await session.scalar(
+            select(func.count()).select_from(NotificationOutbox).where(
+                NotificationOutbox.status == "DEAD",
+                NotificationOutbox.created_at >= utcnow() - timedelta(days=1),
+            )
+        )
+        if not dead_count:
+            return 0
+        day_key = "outbox:dead:" + utcnow().strftime("%Y%m%d")
+        payload = {
+            "event_type": "outbox_dead",
+            "name": "通知死信",
+            "detected_at": utcnow().isoformat(),
+            "message": (
+                f"过去 24 小时内有 {dead_count} 条通知进入死信状态（连续重试后放弃）。"
+                f"请到管理后台发送历史排查渠道配置。"
+            ),
+            "dashboard_url": (settings.dashboard_base_url or "").rstrip("/") + "/#settings",
+        }
+        created = 0
+        for channel_type in settings.enabled_notification_channels():
+            key = day_key + ":env:" + channel_type
+            if await session_scalar_or_none(key):
+                continue
+            session.add(
+                NotificationOutbox(
+                    event_id=None,
+                    workspace_id=None,
+                    channel_id=None,
+                    channel_key=key,
+                    channel=channel_type,
+                    payload_json=payload,
+                )
+            )
+            created += 1
+        from app.models import NotificationChannel
+        db_channels = list(
+            (await session.scalars(
+                select(NotificationChannel).where(NotificationChannel.is_enabled.is_(True))
+            )).all()
+        )
+        for channel in db_channels:
+            key = day_key + ":db:" + channel.id
+            if await session_scalar_or_none(key):
+                continue
+            session.add(
+                NotificationOutbox(
+                    event_id=None,
+                    workspace_id=channel.workspace_id,
+                    channel_id=channel.id,
+                    channel_key=key,
+                    channel=channel.channel_type.value,
+                    payload_json=payload,
+                )
+            )
+            created += 1
+        await session.commit()
+        if created:
+            logger.warning("outbox dead-letter alert dispatched to %d channel(s) (dead=%d)", created, dead_count)
+        return created
+
 async def session_scalar_or_none(key: str):
     async with SessionLocal() as session:
         row = await session.scalar(
@@ -745,6 +811,8 @@ async def main() -> None:
                         last_backup_check = now
                         if alerts:
                             logger.warning("maintenance backup freshness alert dispatched to %d channel(s)", alerts)
+                    # 审计 D14：死信告警（按天去重，随每日备份检查一同执行）。
+                    await alert_dead_letters()
                     # 磁盘巡航：原始快照超保留期删除 + 超大日志安全阀（每 12h 一轮，
                     # 遍历 5 万+ 快照文件属于轻量目录扫描，频率不宜过高）。
                     if now - last_file_clean >= timedelta(hours=12):
