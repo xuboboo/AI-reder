@@ -1,6 +1,6 @@
 # 腾讯新软件发现管线整改方案（对应审计 D1~D21）
 
-- 制定日期：2026-10-09 深夜
+- 制定日期：2026-10-09 深夜；**执行状态见文末第十节（已全部实施上线，commit 3bfd4b5）**；**执行状态见文末第十节（已全部实施上线，commit 3bfd4b5）**
 - 适用前提：**系统即将上线**，整改分"上线门槛（G0）→ 上线首周（G1）→ 两周内（G2）"三批落地
 - 关联文档：[AUDIT_TENCENT_NEW_SOFTWARE_20261009.md](<AUDIT_TENCENT_NEW_SOFTWARE_20261009.md>)
 - 总原则：
@@ -238,3 +238,37 @@ else:
 2. D7：下架事件是否进通知渠道（涉及消息量，预计每月个位数~两位数）；
 3. D5 阈值：连续缺席几轮判"疑似下架"（建议 3 轮 ≈ 10.5h）；
 4. 版本判定转 strict 的前置：D19 合入 + shadow 观察 ≥3 天候选无误杀。
+
+
+---
+
+## 十、执行状态（2026-10-10 00:20 更新）
+
+**全部批次已实施并上线（commit 3bfd4b5，全量 620 测试通过），调度器已于 00:17 重启加载。**
+
+| 项 | 状态 | 落点 |
+|---|---|---|
+| D15 | ✅ 已修（红绿验证） | collector_runner.py:817 |
+| D3 | ✅ 已修 | scheduler.py finally + finalize 防覆写（finalize_owned 门） |
+| D4 | ✅ 已修（阈值 max(10,1%)；message/metadata 带错误数） | collector_runner.py:1641-1810 + scheduler 退避两处 |
+| D1 | ✅ 已修（默认静默建档，first_seen_dead_silenced_at 溯源） | _persistence_first_seen |
+| D2 | ✅ 已修（180 天窗，first_seen_duplicate_of 溯源） | _first_seen_duplicate_of + 两 hook |
+| D18 | ✅ 已修 | 两个追补调用点 if notify |
+| D6/D16 | ✅ 已修（建行打 hold；空 baseline 打 deferred；持久化放行） | 建行早退 + _persistence/_deferred |
+| D5 | ✅ 已修（dry-run 默认，预算 100/轮，走查收尾调用点） | _scan_tencent_walk_misses |
+| D7 | ✅ 已修（notify_disappeared 默认 False） | notifications.py |
+| D17 | ✅ 已修（preserved 四戳 + payload 优先合并序） | changed 路径 preserved 块 |
+| D19 | ✅ 已修（回滚 _same_release 精确、确认粗粒度） | 三处比较 |
+| D8 | ✅ 已修（events_suppress_description_only，.env 已开） | 事件创建前抑制 |
+| D10 | ✅ 随 D4 一并修复（记账分级） | 健康记账重构 |
+| D11 | ✅ 已修（前端映射表，官方导航 2026-10-09 实测抓取） | app.js TENCENT_CATEGORY_NAMES |
+| D14 | ✅ 已修（.env 去重 / watchdog 日志陈旧 90min 重启 / 死信按天告警） | watchdog-radar.ps1 + maintenance.alert_dead_letters |
+| D20 | ⚠️ 部分（sibling 90 天窗已加；resolver 同 pass 跳过留作后续——低危噪声，上线前不动候选解析器） | sibling_event 查询 |
+| D21 | ✅ 按方案为监控项，无代码 | — |
+| D12/D13 | ✅ 无需改码 | — |
+
+**.env 生效开关**：PERSISTENCE_HOURS=4、EVENTS_SUPPRESS_DESCRIPTION_ONLY=true、FIRST_SEEN_WINDOW_DEFERRED=true（存量无标记行实测仅 9 条，无回灌风险）、DELIST_DRY_RUN=true（默认）、NOTIFY_DISAPPEARED=false（默认）。
+
+**上线后待观察（自动验收提醒已排 10-10 09:00）**：首轮 PARTIAL/SUCCEEDED 与 delist_scan 计数；watch failed==0；6 条死链 sid 确认被 D1 静默归档（新预期：不再播报死链条目）；采集频率恢复曲线。
+
+**遗留跟进**：① D20 resolver 同 pass 跳过（低危，下次迭代）；② D5 dry-run 观察 3 天后关 dry-run；③ notify_disappeared 在下架事件样本积累后择机开启；④ 版本判定转 strict 前置（D19 已修，观察 ≥3 天 shadow 候选无误杀）。
