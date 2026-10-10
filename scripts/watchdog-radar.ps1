@@ -67,7 +67,9 @@ else {
     # 90 分钟无写入即视为 hang，走冷却重启。正常全量爬取的日志间隔
     # 远小于 1 分钟，90 分钟阈值不会误伤慢轮次。
     $schedLog = Join-Path $root "logs\collector_scheduler.err.log"
-    if ((Test-Path $schedLog) && (((Get-Date) - (Get-Item $schedLog).LastWriteTime).TotalMinutes -gt 90)) {
+    # PS 5.1 不支持 && 分隔符（计划任务跑的是 Windows PowerShell），改用 -and。
+    $logStale = (Test-Path $schedLog) -and (((Get-Date) - (Get-Item $schedLog).LastWriteTime).TotalMinutes -gt 90)
+    if ($logStale) {
         if (Test-RestartCooldown "scheduler") {
             Write-WatchdogLog "scheduler alive but log stale >90min; invoking restart-scheduler.ps1"
             & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "restart-scheduler.ps1") | Out-Null

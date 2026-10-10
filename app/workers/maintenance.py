@@ -8,12 +8,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import String, cast, delete, func, or_, select, update
 
 from app.collectors.qihoo360 import APPID_RE
 from app.config import get_settings
 from app.db import SessionLocal, init_db
-from app.models import ArtifactVerification, CrawlRun, TencentVersionObservation, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, MonitoringCheck, NotificationOutbox, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceExclusion, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
+from app.models import ArtifactVerification, CrawlStatus, DiscoveryEvent, EventType, CrawlRun, TencentVersionObservation, VersionChangeCandidate, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, MonitoringCheck, NotificationOutbox, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceExclusion, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
 from app.services.collector_runner import _lease_owner_alive
 from app.services.heartbeat import heartbeat_context
 from app.services.runtime_monitoring import ensure_utc
@@ -128,6 +128,196 @@ async def prune_version_observations() -> int:
         )
         await session.commit()
         return result.rowcount or 0
+
+# ============================================================ 播报质量日报
+async def _compute_quality_stats(session: AsyncSession, start: datetime, end: datetime) -> dict:
+    """近窗口播报质量指标（审计整改后续，2026-10-10）。
+
+    指标口径（全部基于 discovery_events + store_listings）：
+    - announced            窗口内 STORE_FIRST_SEEN 播报数
+    - dead_at_announce     播报当时详情页已两轮确认 404 的条数（质量核心指标）
+    - dead_now             其中当前仍为死链的条数（存活口径）
+    - duplicate_extra      同源同 normalized_name 同窗播报 >1 次的多余条数
+    - latency_median_h/p95_h/max_h  行出生 → 播报 的时延分布
+    - version_events       同窗 STORE_VERSION_CHANGED 数
+    - crawls               同窗各源轮次 ok/partial/failed 与 item 错误合计
+    - conflict/pending     shadow 候选现状快照
+    - silenced             D1 死链静默归档数（raw_metadata.first_seen_dead_silenced_at 落在窗口）
+    """
+    stats: dict = {
+        "announced": 0,
+        "dead_at_announce": 0,
+        "dead_now": 0,
+        "duplicate_extra": 0,
+        "latency_median_h": None,
+        "latency_max_h": None,
+        "version_events": 0,
+        "crawls_ok": 0,
+        "crawls_partial": 0,
+        "crawls_failed": 0,
+        "crawl_item_errors": 0,
+        "conflict": 0,
+        "pending": 0,
+        "silenced": 0,
+    }
+
+    rows = (
+        await session.execute(
+            select(
+                DiscoveryEvent.created_at,
+                StoreListing.source,
+                StoreListing.normalized_name,
+                StoreListing.first_seen_at,
+                StoreListing.detail_url,
+                StoreListing.raw_metadata,
+            )
+            .join(StoreListing, StoreListing.id == DiscoveryEvent.listing_id)
+            .where(
+                DiscoveryEvent.event_type == EventType.STORE_FIRST_SEEN,
+                DiscoveryEvent.created_at >= start,
+                DiscoveryEvent.created_at < end,
+            )
+        )
+    ).all()
+    stats["announced"] = len(rows)
+
+    dup_groups: dict = {}
+    latencies: list = []
+    for created_at, source, normalized_name, first_seen_at, detail_url, raw in rows:
+        raw = raw or {}
+        dead_marked = raw.get("tencent_dead_detail") is not None
+        if dead_marked and not detail_url:
+            stats["dead_now"] += 1
+        if dead_marked:
+            try:
+                if ensure_utc(datetime.fromisoformat(str(raw["tencent_dead_detail"]))) <= ensure_utc(created_at):
+                    stats["dead_at_announce"] += 1
+            except (TypeError, ValueError):
+                pass
+        key = (source, (normalized_name or "").strip().lower())
+        dup_groups.setdefault(key, 0)
+        dup_groups[key] += 1
+        if first_seen_at is not None:
+            latencies.append((ensure_utc(created_at) - ensure_utc(first_seen_at)).total_seconds() / 3600.0)
+
+    stats["duplicate_extra"] = sum(n - 1 for n in dup_groups.values() if n > 1)
+    if latencies:
+        latencies.sort()
+        mid = latencies[len(latencies) // 2] if len(latencies) % 2 else (
+            latencies[len(latencies) // 2 - 1] + latencies[len(latencies) // 2]
+        ) / 2
+        stats["latency_median_h"] = round(mid, 1)
+        stats["latency_max_h"] = round(latencies[-1], 1)
+
+    stats["version_events"] = await session.scalar(
+        select(func.count())
+        .select_from(DiscoveryEvent)
+        .where(
+            DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
+            DiscoveryEvent.created_at >= start,
+            DiscoveryEvent.created_at < end,
+        )
+    ) or 0
+
+    runs = (
+        await session.execute(
+            select(CrawlRun.status, func.count(), func.coalesce(func.sum(CrawlRun.error_count), 0))
+            .where(CrawlRun.started_at >= start, CrawlRun.started_at < end)
+            .group_by(CrawlRun.status)
+        )
+    ).all()
+    for status, count, errors in runs:
+        name = status.name if hasattr(status, "name") else str(status)
+        if name == "SUCCEEDED":
+            stats["crawls_ok"] += count
+        elif name == "PARTIAL":
+            stats["crawls_partial"] += count
+        elif name == "FAILED":
+            stats["crawls_failed"] += count
+        stats["crawl_item_errors"] += int(errors or 0)
+
+    for status_name, key in (("conflict", "conflict"), ("pending", "pending")):
+        stats[key] = await session.scalar(
+            select(func.count()).select_from(VersionChangeCandidate).where(
+                VersionChangeCandidate.status == status_name
+            )
+        ) or 0
+
+    # 累计口径（跨库可移植：JSON 转文本匹配键名），日增量由两次日报相减可推。
+    stats["silenced"] = await session.scalar(
+        select(func.count()).select_from(StoreListing).where(
+            cast(StoreListing.raw_metadata, String).like('%"first_seen_dead_silenced_at"%'),
+        )
+    ) or 0
+    return stats
+
+
+async def daily_quality_report() -> int:
+    """播报质量日报（审计整改后续，2026-10-10）：近 24 小时四项核心指标经现有
+    渠道每日推送一条，channel_key 按天去重。quality_report_enabled=false 关闭。"""
+    settings = get_settings()
+    if not settings.quality_report_enabled:
+        return 0
+    end = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    start = end - timedelta(days=1)
+    async with SessionLocal() as session:
+        stats = await _compute_quality_stats(session, start, end)
+    rate = round(stats["dead_at_announce"] * 100 / stats["announced"]) if stats["announced"] else 0
+    flag = "⚠️" if rate >= 20 else "✅"
+    lines = [
+        "【播报质量日报】近 24 小时（按 UTC 日切）",
+        f"新软件播报 {stats['announced']} 条 | 播报时已失效 {stats['dead_at_announce']} 条（{flag} 死链率 {rate}%）",
+        f"重复播报 {stats['duplicate_extra']} 条 | 版本更新 {stats['version_events']} 条",
+        f"发现时延 中位 {stats['latency_median_h']}h / 最大 {stats['latency_max_h']}h",
+        f"shadow 候选 pending {stats['pending']} / conflict {stats['conflict']} | 死链静默归档 {stats['silenced']} 条",
+        f"采集：成功 {stats['crawls_ok']} / 部分 {stats['crawls_partial']} / 失败 {stats['crawls_failed']}，item 错误 {stats['crawl_item_errors']}",
+        (settings.dashboard_base_url or "").rstrip("/") + "/#events",
+    ]
+    payload = {
+        "event_type": "quality_daily",
+        "name": "播报质量日报",
+        "detected_at": utcnow().isoformat(),
+        "message": chr(10).join(lines),
+        "dashboard_url": (settings.dashboard_base_url or "").rstrip("/") + "/#events",
+    }
+    day_key = "quality:daily:" + utcnow().strftime("%Y%m%d")
+    created = 0
+    for channel_type in settings.enabled_notification_channels():
+        key = day_key + ":env:" + channel_type
+        if await session_scalar_or_none(key):
+            continue
+        async with SessionLocal() as session:
+            session.add(
+                NotificationOutbox(
+                    event_id=None, workspace_id=None, channel_id=None,
+                    channel_key=key, channel=channel_type, payload_json=payload,
+                )
+            )
+            await session.commit()
+            created += 1
+    from app.models import NotificationChannel
+    async with SessionLocal() as session:
+        db_channels = list(
+            (await session.scalars(
+                select(NotificationChannel).where(NotificationChannel.is_enabled.is_(True))
+            )).all()
+        )
+        for channel in db_channels:
+            key = day_key + ":db:" + channel.id
+            if await session_scalar_or_none(key):
+                continue
+            session.add(
+                NotificationOutbox(
+                    event_id=None, workspace_id=channel.workspace_id, channel_id=channel.id,
+                    channel_key=key, channel=channel.channel_type.value, payload_json=payload,
+                )
+            )
+            created += 1
+        await session.commit()
+    if created:
+        logger.info("quality daily report dispatched to %d channel(s): %s", created, lines[1:3])
+    return created
+
 
 async def alert_dead_letters() -> int:
     """审计 D14（2026-10-09）：通知死信告警——outbox 出现 status=DEAD 时经
@@ -829,6 +1019,11 @@ async def main() -> None:
                             logger.warning("maintenance backup freshness alert dispatched to %d channel(s)", alerts)
                     # 审计 D14：死信告警（按天去重，随每日备份检查一同执行）。
                     await alert_dead_letters()
+                    # 播报质量日报（按天去重，UTC 日切）。
+                    if settings.quality_report_enabled:
+                        qr = await daily_quality_report()
+                        if qr:
+                            logger.info("quality daily report dispatched to %d channel(s)", qr)
                     # 审计 V3：版本观测表按保留期清理（每日，与副本压平同一节拍）。
                     if now - last_dup_clean >= timedelta(hours=24):
                         pruned_obs = await prune_version_observations()

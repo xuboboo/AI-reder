@@ -332,6 +332,9 @@ class Settings(BaseSettings):
     # 审计 V3：腾讯版本观测表保留天数（增速约 1,500 条/天），超期由
     # maintenance 每日清理。
     version_observation_retention_days: int = 90
+    # 播报质量日报（2026-10-10）：近 24 小时四项核心指标（死链率/重复播报/
+    # 发现时延/conflict 候选）每日一条推送，channel_key 按天去重。
+    quality_report_enabled: bool = True
     # Opt-in softening of the 48h init-tail blind window. Off (default): rows
     # first seen inside the window are marked announced-silently forever — a
     # genuine product entering the catalog in that window is never announced
