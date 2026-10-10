@@ -324,6 +324,14 @@ class Settings(BaseSettings):
     # STORE_FIRST_SEEN 的事件时，新 sid 静默归档并记 first_seen_duplicate_of。
     # 0 关闭去重。
     first_seen_dedupe_window_days: int = 180
+    # 审计 V1（2026-10-10）：版本事件的跨 sid 实体去重窗口。原 24h 太短——
+    # 多 sid 产品（WorkBuddy×6）各 sid 的轮询到位时间差可达数天，同一升级
+    # 会重复播报（实测 WorkBuddy 5.3.8→5.6.2 在 10-05 与 10-09 各播一次）。
+    # 同实体同版本的隔月重发极罕见，96h 安全。
+    version_entity_dedupe_hours: int = 96
+    # 审计 V3：腾讯版本观测表保留天数（增速约 1,500 条/天），超期由
+    # maintenance 每日清理。
+    version_observation_retention_days: int = 90
     # Opt-in softening of the 48h init-tail blind window. Off (default): rows
     # first seen inside the window are marked announced-silently forever — a
     # genuine product entering the catalog in that window is never announced

@@ -2276,7 +2276,7 @@ async def _recent_same_entity_announcement(
     listing: StoreListing,
     new_version: str | None,
     *,
-    hours: int = 24,
+    hours: int | None = None,
 ) -> bool:
     """True when a sibling catalog row of the SAME software already announced
     this exact release within the window.
@@ -2288,7 +2288,12 @@ async def _recent_same_entity_announcement(
     """
     if listing.software_id is None or not new_version:
         return False
-    cutoff = utcnow() - timedelta(hours=hours)
+    # 审计 V1（2026-10-10）：窗口 24h→96h（可配置）——多 sid 产品的轮询
+    # 到位时间差可达数天（实测 WorkBuddy 5.3.8→5.6.2 隔 4 天被第二 sid
+    # 重复播报），24h 拦不住。
+    if hours is None:
+        hours = getattr(settings, "version_entity_dedupe_hours", 96)
+    cutoff = utcnow() - timedelta(hours=max(1, int(hours)))
     existing_id = await session.scalar(
         select(DiscoveryEvent.id)
         .join(StoreListing, StoreListing.id == DiscoveryEvent.listing_id)
@@ -2930,8 +2935,13 @@ async def _resolve_tencent_candidate_on_rollback(
     *,
     crawl_run_id: str | None,
     snapshot: EvidenceSnapshot | None,
+    skip_candidate_id: str | None = None,
 ) -> None:
-    """Close a pending Tencent candidate when a detail pass returns to old."""
+    """Close a pending Tencent candidate when a detail pass returns to old.
+
+    审计 D20/S6：skip_candidate_id 用于跳过本 pass 刚记录的候选——同一
+    pass 的同一次 detail 证据不应在 record 之后又经 resolver 二次写入
+    observation 并翻转其状态（噪声 + resolved_at 反复刷新）。"""
     if not item.raw_metadata.get("tencent_detail_observed"):
         return
     detail_version = clean_version(item.raw_metadata.get("tencent_detail_version"))
@@ -2949,6 +2959,8 @@ async def _resolve_tencent_candidate_on_rollback(
     ).all()
     for candidate in candidates:
         if candidate.candidate_version == detail_version:
+            continue
+        if skip_candidate_id and candidate.id == skip_candidate_id:
             continue
         candidate.status = "rolled_back" if not _is_upgrade(list_version, detail_version) else "conflict"
         candidate.resolved_at = utcnow()
@@ -3482,13 +3494,14 @@ async def _upsert_item(
     listing.is_active = True
     if listing.content_fingerprint == fingerprint:
         verified = bool(item.raw_metadata.get("detail_verified"))
+        candidate_recorded = None  # 审计 D20/S6：本 pass 是否刚记录过候选
         if item.source == "tencent" and str(getattr(settings, "tencent_version_decision_mode", "legacy")).casefold() in {"shadow", "strict"}:
             list_version = clean_version(item.raw_metadata.get("tencent_list_version"))
             if _is_upgrade(list_version, listing.version_claimed) and item.raw_metadata.get("tencent_detail_observed"):
                 list_snapshot = await _version_observation_snapshot(
                     session, item=item, listing=listing, primary_snapshot=snapshot
                 )
-                await _record_tencent_candidate(
+                candidate_recorded, _ = await _record_tencent_candidate(
                     session,
                     item=item,
                     listing=listing,
@@ -3500,7 +3513,11 @@ async def _upsert_item(
                     detail_snapshot=snapshot,
                     crawl_run_id=crawl_run_id,
                 )
-            await _resolve_tencent_candidate_on_rollback(session, listing, item, crawl_run_id=crawl_run_id, snapshot=snapshot)
+            await _resolve_tencent_candidate_on_rollback(
+                session, listing, item, crawl_run_id=crawl_run_id, snapshot=snapshot,
+                # 审计 D20/S6：本 pass 刚记录的候选不再经 resolver 二次写观测。
+                skip_candidate_id=getattr(candidate_recorded, "id", None),
+            )
         if verified:
             listing.detail_verified_at = now
             # 新鲜验证即证明旧戳过期：健康的验证轮必须抹掉历史 404/死链戳

@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, or_, select, update
 from app.collectors.qihoo360 import APPID_RE
 from app.config import get_settings
 from app.db import SessionLocal, init_db
-from app.models import ArtifactVerification, CrawlRun, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, MonitoringCheck, NotificationOutbox, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceExclusion, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
+from app.models import ArtifactVerification, CrawlRun, TencentVersionObservation, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, MonitoringCheck, NotificationOutbox, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceExclusion, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
 from app.services.collector_runner import _lease_owner_alive
 from app.services.heartbeat import heartbeat_context
 from app.services.runtime_monitoring import ensure_utc
@@ -112,6 +112,22 @@ async def check_backup_freshness() -> int:
         await session.commit()
     return created
 
+
+async def prune_version_observations() -> int:
+    """审计 V3（2026-10-10）：版本观测表保留策略——删除超过
+    version_observation_retention_days（默认 90 天）的观测行。增速约
+    1,500 条/天（≈45k/月），不清理会无限膨胀。随每日维护循环执行。"""
+    settings = get_settings()
+    retention = max(7, settings.version_observation_retention_days)
+    cutoff = utcnow() - timedelta(days=retention)
+    async with SessionLocal() as session:
+        result = await session.execute(
+            delete(TencentVersionObservation).where(
+                TencentVersionObservation.observed_at < cutoff
+            )
+        )
+        await session.commit()
+        return result.rowcount or 0
 
 async def alert_dead_letters() -> int:
     """审计 D14（2026-10-09）：通知死信告警——outbox 出现 status=DEAD 时经
@@ -813,6 +829,11 @@ async def main() -> None:
                             logger.warning("maintenance backup freshness alert dispatched to %d channel(s)", alerts)
                     # 审计 D14：死信告警（按天去重，随每日备份检查一同执行）。
                     await alert_dead_letters()
+                    # 审计 V3：版本观测表按保留期清理（每日，与副本压平同一节拍）。
+                    if now - last_dup_clean >= timedelta(hours=24):
+                        pruned_obs = await prune_version_observations()
+                        if pruned_obs:
+                            logger.info("maintenance pruned %d version observations (retention %sd)", pruned_obs, settings.version_observation_retention_days)
                     # 磁盘巡航：原始快照超保留期删除 + 超大日志安全阀（每 12h 一轮，
                     # 遍历 5 万+ 快照文件属于轻量目录扫描，频率不宜过高）。
                     if now - last_file_clean >= timedelta(hours=12):
