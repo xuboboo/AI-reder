@@ -386,11 +386,15 @@ async def alert_dead_letters() -> int:
         return created
 
 async def session_scalar_or_none(key: str):
+    """按 key 判断告警是否已存在。审计 D24 热修（2026-10-10）：过滤条件
+    必须包含 sent——原实现只查 pending/retry/sending，行一旦被 notifier
+    置为 sent，去重即失效，按分钟循环的告警会无限重发（今日质量日报
+    以此方式向飞书重发 527 条）。DEAD 不拦：投递失败的同日告警允许重试。"""
     async with SessionLocal() as session:
         row = await session.scalar(
             select(NotificationOutbox.id).where(
                 NotificationOutbox.channel_key == key,
-                NotificationOutbox.status.in_(["pending", "retry", "sending"]),
+                NotificationOutbox.status.in_(["pending", "retry", "sending", "sent"]),
             )
         )
         return row is not None
