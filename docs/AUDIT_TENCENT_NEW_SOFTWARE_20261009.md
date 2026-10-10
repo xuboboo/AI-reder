@@ -212,3 +212,10 @@
 - **D22 预算的边界影响**：confirm 预算 300/轮只影响"即时确认"，超预算条目的版本精度由轮转验证兜底（全部条目 2.5 天内覆盖），可接受。
 
 **改进反思**：① 版本事件应做与 D2 对称的实体级去重；② 多 sid 产品（WorkBuddy×6、QQ浏览器×7）宜引入"主 sid"机制根治重复；③ conflict 堆积应有面板可见性（shadow 观察期核心指标）。
+
+**整改跟进（2026-10-10 上午，commit 92967bc）**：
+- ✅ V1 已修：版本事件实体去重窗口 24h→96h（version_entity_dedupe_hours 可配置）
+- ✅ V3 已修：观测表保留 90 天，maintenance 每日清理（prune_version_observations）
+- ✅ D20 已修：resolver 支持 skip_candidate_id，同 pass 双写观测噪声消除
+- ⏳ D5 dry-run 观察至 10-13（提醒已排），届时决定是否启用真实下架与下架通知
+- ⏳ "主 sid"机制为架构级改进，建议单独立项
