@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from packaging.version import InvalidVersion, Version
 from sqlalchemy import and_, func, or_, select, update
@@ -1760,6 +1761,11 @@ async def run_collector(source: str) -> CrawlRun:
                     "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.6",
                 },
             )
+            # 审计 D22（2026-10-10 热修）：每轮 triggered-confirm 抓取预算——
+            # 粗粒度列表版本与存量 build 不一致的条目可达数千/轮，confirm
+            # 直连无节奏，不封顶会打挂源站。耗尽后 _confirm_detail_version
+            # 返回 None，条目回退列表值（与前几天未启用该特性时行为一致）。
+            confirm_client._confirm_budget = settings.tencent_confirm_detail_budget
         try:
             async with SessionLocal() as session:
                 run = await session.get(CrawlRun, run_id)
@@ -2499,6 +2505,13 @@ async def _confirm_detail_version(
     parser = getattr(collector, "parse_detail_page", None)
     if parser is None:
         return (None, None) if include_response else None
+    # 审计 D22：每轮预算门（耗尽即回退列表值）。属性来自 run_collector
+    # 创建 confirm_client 时挂载；缺失（None）视为无限制（兼容旧测试）。
+    budget = getattr(client, "_confirm_budget", None)
+    if budget is not None:
+        if budget <= 0:
+            return (None, None) if include_response else None
+        client._confirm_budget = budget - 1
     parsed = urlparse(listing.detail_url)
     hostname = (parsed.hostname or "").lower()
     if parsed.scheme not in {"http", "https"} or not (hostname == "qq.com" or hostname.endswith(".qq.com")):

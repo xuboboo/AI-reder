@@ -133,6 +133,11 @@ class Settings(BaseSettings):
     # （不占 feed），行本身保留在目录并带失效徽标；置 True 则照发事件
     # （changed_fields 附 detail_url_state），供"要看到全部上架"的口径。
     tencent_announce_dead_first_seen: bool = False
+    # 审计 D22（2026-10-10 热修）：triggered-confirm 每轮 detail 抓取预算。
+    # 列表粗粒度版本与存量 build 不一致的条目每轮可触发数千次即时确认
+    # 抓取（confirm_client 为无节奏直连），预算封顶防打挂源站；超出预算
+    # 的条目回退列表值（旧行为）。
+    tencent_confirm_detail_budget: int = 300
     # Auto hot-list size: the first N entries of the luban default ordering
     # (Tencent's recommendation order) get top detail-poll priority, refreshed
     # automatically every run into data/hot_luban_top.txt.
