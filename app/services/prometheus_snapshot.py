@@ -2,9 +2,6 @@ from __future__ import annotations
 
 import math
 import time
-from datetime import datetime, timezone
-from typing import Iterable
-
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,17 +13,8 @@ from app.models import (
     TaskRecord,
     UpdateReviewCase,
 )
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-
-def _aware(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+from app.source_registry import ACTIVE_SOURCE_KEYS
+from app.timeutil import ensure_utc, utcnow
 
 
 def _escape(value: object) -> str:
@@ -116,7 +104,7 @@ async def render_database_metrics(session: AsyncSession, *, stale_after_seconds:
     )
     service_counts: dict[tuple[str, str], int] = {}
     for service_name, last_seen_at in heartbeat_rows.all():
-        aware_last_seen = _aware(last_seen_at)
+        aware_last_seen = ensure_utc(last_seen_at)
         timestamp = aware_last_seen.timestamp() if aware_last_seen else 0
         state = "healthy" if timestamp >= cutoff else "stale"
         key = (str(service_name), state)
@@ -132,9 +120,10 @@ async def render_database_metrics(session: AsyncSession, *, stale_after_seconds:
     ]
     source_rows = await session.execute(
         select(SourceState.source, SourceState.health_score, SourceState.cooldown_until)
+        .where(SourceState.source.in_(ACTIVE_SOURCE_KEYS))
     )
     for source, score, cooldown_until in source_rows.all():
-        aware_cooldown = _aware(cooldown_until)
+        aware_cooldown = ensure_utc(cooldown_until)
         remaining = max(0.0, (aware_cooldown - now).total_seconds()) if aware_cooldown else 0.0
         lines.append(_metric("radar_db_source_health_score", float(score or 0), {"source": source}))
         lines.append(_metric("radar_db_source_cooldown_remaining_seconds", remaining, {"source": source}))

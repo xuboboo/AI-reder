@@ -15,7 +15,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
-from app.models import ApiKey, User, UserRole
+from app.models import ApiKey, User, UserRole, Workspace
+from app.timeutil import ensure_utc, utcnow
 
 password_hash = PasswordHasher()
 COOKIE_NAME = "radar_access"
@@ -42,7 +43,7 @@ def verify_password(password: str, hashed: str) -> bool:
 
 def create_access_token(user: User, settings: Settings | None = None) -> str:
     settings = settings or get_settings()
-    now = datetime.now(timezone.utc)
+    now = utcnow()
     payload = {
         "sub": user.id,
         "wid": user.workspace_id,
@@ -92,14 +93,26 @@ def hash_api_key(raw_key: str) -> str:
     return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
 
+async def _require_active_workspace(session: AsyncSession, workspace_id: str) -> None:
+    workspace = await session.get(Workspace, workspace_id)
+    if workspace is None or not workspace.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="工作区不存在或已停用")
+
+
 async def _user_from_token(token: str, session: AsyncSession, settings: Settings) -> User:
     payload = decode_access_token(token, settings)
     user = await session.get(User, str(payload["sub"]))
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户不存在或已停用")
-    # Reject tokens issued before the user's last password change.
-    if int(payload.get("ver", 0)) != (user.token_version or 0):
+    try:
+        token_version = int(payload.get("ver", 0))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="无效登录凭证") from None
+    # Moving a user between workspaces or changing their password invalidates
+    # credentials issued for the previous identity scope.
+    if payload.get("wid") != user.workspace_id or token_version != (user.token_version or 0):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="登录状态已失效，请重新登录")
+    await _require_active_workspace(session, user.workspace_id)
     return user
 
 
@@ -115,21 +128,26 @@ async def get_current_user(
         row = await session.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash, ApiKey.is_active.is_(True)))
         if row is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="无效 API Key")
-        expires_at = row.expires_at
-        if expires_at is not None and expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
-        if expires_at is None or expires_at > datetime.now(timezone.utc):
-            row.last_used_at = datetime.now(timezone.utc)
-            await session.commit()
-            # API keys act as the creating user when possible, otherwise the first workspace owner.
-            user = await session.get(User, row.created_by_user_id) if row.created_by_user_id else None
-            if user is None:
-                user = await session.scalar(
-                    select(User).where(User.workspace_id == row.workspace_id, User.role == UserRole.OWNER).limit(1)
-                )
-            if user is not None and user.is_active:
-                return user
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="无效 API Key")
+        expires_at = ensure_utc(row.expires_at)
+        if expires_at is not None and expires_at <= utcnow():
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="无效 API Key")
+        await _require_active_workspace(session, row.workspace_id)
+        # A key remains bound to its original workspace even if its creator
+        # later moves. Only an orphaned key can use an owner of THAT workspace.
+        user = await session.get(User, row.created_by_user_id) if row.created_by_user_id else None
+        if user is None:
+            user = await session.scalar(
+                select(User).where(
+                    User.workspace_id == row.workspace_id,
+                    User.role == UserRole.OWNER,
+                    User.is_active.is_(True),
+                ).order_by(User.id).limit(1)
+            )
+        if user is None or not user.is_active or user.workspace_id != row.workspace_id:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="无效 API Key")
+        row.last_used_at = utcnow()
+        await session.commit()
+        return user
 
     token = radar_access
     if authorization and authorization.lower().startswith("bearer "):
@@ -148,6 +166,13 @@ def require_role(*roles: UserRole):
     return dependency
 
 
+def _uses_header_credentials(request: Request) -> bool:
+    # Match the authentication parser, not merely the presence of a header:
+    # an ignored Basic/unknown scheme still authenticates through the cookie.
+    authorization = request.headers.get("authorization", "")
+    return bool(request.headers.get("x-api-key")) or authorization.lower().startswith("bearer ")
+
+
 def require_role_csrf(*roles: UserRole):
     """Role check + CSRF check for mutating endpoints (role first, then CSRF)."""
 
@@ -158,7 +183,7 @@ def require_role_csrf(*roles: UserRole):
         csrf_header: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
     ) -> User:
         # Bearer/API-key clients are not vulnerable to browser cookie CSRF.
-        if request.headers.get("authorization") or request.headers.get("x-api-key"):
+        if _uses_header_credentials(request):
             return user
         if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CSRF 校验失败，请刷新页面后重试")
@@ -174,7 +199,7 @@ async def require_csrf(
     csrf_header: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
 ) -> User:
     # Bearer/API-key clients are not vulnerable to browser cookie CSRF.
-    if request.headers.get("authorization") or request.headers.get("x-api-key"):
+    if _uses_header_credentials(request):
         return user
     if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CSRF 校验失败，请刷新页面后重试")

@@ -28,11 +28,9 @@ from app.services.audit import write_audit
 from app.services.monitor_notifications import enqueue_monitor_event_notifications
 from app.tasks import create_task
 
+from app.timeutil import utcnow
+
 router = APIRouter(prefix="/api/v1/quality", tags=["quality-control"])
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 class ReviewDecisionIn(BaseModel):

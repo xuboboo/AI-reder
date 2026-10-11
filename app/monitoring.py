@@ -32,13 +32,9 @@ from app.models import (
 from app.resolvers.engine import resolve_latest_version
 from app.services.monitor_notifications import enqueue_monitor_event_notifications, enqueue_monitor_health_notification, enqueue_review_required_notification
 from app.services.normalization import normalize_name, like_escape
-from app.services.runtime_monitoring import ensure_utc
+from app.timeutil import ensure_utc, utcnow
 
 logger = logging.getLogger(__name__)
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def monitor_event_dedupe_id(item_id: str, new_version: str, at: datetime, settings: Settings) -> str:

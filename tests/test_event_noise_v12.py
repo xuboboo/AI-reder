@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
 from app.collectors.base import CollectedItem
+from app.config import Settings
 from app.models import Base, DiscoveryEvent, EventType, SourceState, StoreListing
 from app.services import collector_runner
 from app.services.collector_runner import _upsert_item
@@ -24,6 +25,15 @@ SID = "2000001234"
 NAME = "降噪测试软件"
 U1 = "https://baoku.360.cn/xtgj/2000001234.html"
 U2 = "https://baoku.360.cn/xtgj/2000001234_v2.html"
+
+
+@pytest.fixture(autouse=True)
+def isolated_settings(monkeypatch):
+    """Explicit defaults keep these feature tests independent of local .env."""
+    monkeypatch.setattr(
+        collector_runner, "settings",
+        Settings(_env_file=None, notifications_enabled=False),
+    )
 
 
 @pytest.fixture()
@@ -97,7 +107,7 @@ async def test_n1_detailurl_only_emits_when_disabled(session, monkeypatch):
     monkeypatch.setattr(collector_runner.settings, "events_suppress_detailurl_only", False)
     await _seed_baseline(session)
 
-    await _upsert_item(session, _item("1.0.0", U1), notify=True)
+    await _upsert_item(session, _item("1.0.0", U1, verified=True), notify=True)
     listing = await session.scalar(select(StoreListing).where(StoreListing.source == SOURCE))
     assert listing is not None
 
@@ -112,31 +122,76 @@ async def test_n1_detailurl_only_emits_when_disabled(session, monkeypatch):
     assert listing.detail_url == U2  # 列值照常更新
 
 
-@pytest.mark.skip(reason="N-2 帽机制已实装但默认关闭（0=off）；bump-window 确认流的测试需独立建模，随 10-13 决策一并补")
 @pytest.mark.asyncio
 async def test_n2_version_daily_cap_suppresses_overflow(session, monkeypatch):
-    """N-2：版本事件达到每源单日上限后静默（列值照常更新）。占位待正确建模。"""
-    pytest.skip("见 docstring")
+    """N-2：显式启用单日帽，bump-window 确认后超额事件静默。"""
     monkeypatch.setattr(collector_runner.settings, "version_events_daily_cap_per_source", 1)
     await _seed_baseline(session)
-    await _upsert_item(session, _item("1.0.0", U1), notify=True)
+    await _upsert_item(session, _item("1.0.0", U1, verified=True), notify=True)
     await _upsert_item(session, _item("2.0.0", U1, verified=True), notify=True)
     await _upsert_item(session, _item("2.0.0", U1, verified=True), notify=True)  # 确认轮
     n1 = await _version_event_count(session)
     assert n1 == 1
 
+    first_event = await session.scalar(select(DiscoveryEvent).where(
+        DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
+    ))
+    first_event_id = first_event.id
+    assert first_event.new_version == "2.0.0"
+
     await _upsert_item(session, _item("3.0.0", U1, verified=True), notify=True)
     await _upsert_item(session, _item("3.0.0", U1, verified=True), notify=True)  # 确认轮
     n2 = await _version_event_count(session)
     assert n2 == 1  # 版本事件仍为 1（第二次被帽截断）
+    await session.refresh(first_event)
+    assert first_event.id == first_event_id
+    assert first_event.new_version == "2.0.0"  # 帽检查前不能删除/替换已播报历史
+    listing = await session.scalar(select(StoreListing).where(StoreListing.source == SOURCE))
+    assert listing.version_claimed == "3.0.0"  # 超额仍写入最新列值
+
+    # 翻过 UTC 单日边界后预算恢复，不依赖宿主机当前日期或真实等待。
+    tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+    monkeypatch.setattr(collector_runner, "utcnow", lambda: tomorrow)
+    await _upsert_item(session, _item("4.0.0", U1, verified=True), notify=True)
+    await _upsert_item(session, _item("4.0.0", U1, verified=True), notify=True)
+    assert await _version_event_count(session) == 2
+    assert listing.version_claimed == "4.0.0"
+    next_day_event = await session.scalar(select(DiscoveryEvent).where(
+        DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
+        DiscoveryEvent.new_version == "4.0.0",
+    ))
+    assert next_day_event.created_at.replace(tzinfo=timezone.utc) == tomorrow
+    await _upsert_item(session, _item("5.0.0", U1, verified=True), notify=True)
+    await _upsert_item(session, _item("5.0.0", U1, verified=True), notify=True)
+    assert await _version_event_count(session) == 2
+    assert listing.version_claimed == "5.0.0"
+    await session.refresh(next_day_event)
+    assert next_day_event.new_version == "4.0.0"
 
 
-@pytest.mark.skip(reason="N-2 帽机制已实装但默认关闭（0=off）")
 @pytest.mark.asyncio
 async def test_n2_version_daily_cap_zero_disables(session, monkeypatch):
     monkeypatch.setattr(collector_runner.settings, "version_events_daily_cap_per_source", 0)
     await _seed_baseline(session)
-    await _upsert_item(session, _item("1.0.0", U1), notify=True)
+    await _upsert_item(session, _item("1.0.0", U1, verified=True), notify=True)
     await _upsert_item(session, _item("2.0.0", U1, verified=True), notify=True)
     await _upsert_item(session, _item("2.0.0", U1, verified=True), notify=True)  # 确认轮
     assert await _version_event_count(session) == 1  # 帽=0 关闭：正常播报
+
+
+async def test_metadata_change_never_retracts_announced_version_history(session, monkeypatch):
+    monkeypatch.setattr(collector_runner.settings, "events_suppress_detailurl_only", False)
+    await _seed_baseline(session)
+    await _upsert_item(session, _item("1.0.0", U1, verified=True), notify=True)
+    await _upsert_item(session, _item("2.0.0", U1, verified=True), notify=True)
+    await _upsert_item(session, _item("2.0.0", U1, verified=True), notify=True)
+    event = await session.scalar(select(DiscoveryEvent).where(
+        DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
+    ))
+    event_id = event.id
+    await _upsert_item(session, _item("2.0.0", U2, verified=True), notify=True)
+    await session.refresh(event)
+    assert event.id == event_id and event.new_version == "2.0.0"
+    assert await _version_event_count(session) == 1
+    listing = await session.scalar(select(StoreListing).where(StoreListing.source == SOURCE))
+    assert await _metadata_event_count(session, listing) == 1

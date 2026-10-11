@@ -27,6 +27,10 @@ from app.models import (
     User,
 )
 
+from app.source_registry import ACTIVE_SOURCE_KEYS
+from app.timeutil import ensure_utc, utcnow
+
+
 ACTIVE_TASK_STATUSES = {
     TaskStatus.QUEUED,
     TaskStatus.DISPATCHED,
@@ -47,18 +51,6 @@ CORE_SERVICES = (
     "notifier",
     "maintenance-worker",
 )
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def ensure_utc(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
 
 
 def seconds_since(value: datetime | None, now: datetime | None = None) -> float | None:
@@ -393,7 +385,9 @@ async def collect_quality_health(session: AsyncSession, user: User, hours: int) 
 
 
 async def collect_source_health(session: AsyncSession) -> dict[str, Any]:
-    rows = list((await session.scalars(select(SourceState).order_by(SourceState.source))).all())
+    rows = list((await session.scalars(
+        select(SourceState).where(SourceState.source.in_(ACTIVE_SOURCE_KEYS)).order_by(SourceState.source)
+    )).all())
     counts = Counter(_enum_value(row.health_status) for row in rows)
     return {
         "counts": dict(counts),

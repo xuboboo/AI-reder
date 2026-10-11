@@ -158,8 +158,8 @@ async def test_background_hot_lane_does_not_block_loop(fast_loop, monkeypatch) -
     async with running_scheduler():
         # 三个热任务都挂起在 gate 上：证明它们是并发后台任务而非顺序 await。
         await wait_until(lambda: probe.current == 3)
-        # 主循环不被阻塞：到期全量爬（4 源）在热任务挂起期间照常被调度。
-        assert len(probe.collected) == 4
+        # 主循环不被阻塞：到期全量爬（3 个 active 源）在热任务挂起期间照常被调度。
+        assert len(probe.collected) == 3
         assert probe.peak <= settings.recheck_lane_concurrency
         assert probe.peak == 3
         probe.gate.set()
@@ -225,7 +225,7 @@ async def test_legacy_inline_mode_still_blocks_loop(fast_loop, monkeypatch) -> N
         assert probe.watch_calls == []
         probe.gate.set()
         # 顺序排空后主循环恢复，全量爬照常执行。
-        await wait_until(lambda: len(probe.collected) == 4)
+        await wait_until(lambda: len(probe.collected) == 3)
         assert probe.hot_calls == ["tencent", "qihoo360", "lenovo"]
         assert probe.peak == 1  # 全程严格串行
         await wait_until(lambda: probe.current == 0 and "tencent" in probe.watch_calls)

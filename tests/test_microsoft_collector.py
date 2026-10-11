@@ -13,10 +13,11 @@ from pathlib import Path
 
 import pytest
 
-from app.collectors import COLLECTOR_TYPES
+from app.collectors import RETIRED_COLLECTOR_TYPES
 from app.collectors.base import CollectedItem, SourceHTTPError
 from app.collectors.microsoft import (
     DETAIL_403_CIRCUIT_THRESHOLD,
+    NEW_RELEASES_URL,
     MicrosoftStoreCollector,
     _coerce_version,
     _store_version,
@@ -88,18 +89,18 @@ def build_workbook(tmp_path: Path, rows: list[tuple]) -> Path:
 
 
 def make_collector(tmp_path: Path) -> MicrosoftStoreCollector:
-    settings = Settings(microsoft_list_file=str(tmp_path / "list.xlsx"))
+    settings = Settings(_env_file=None, microsoft_list_file=str(tmp_path / "list.xlsx"))
     collector = MicrosoftStoreCollector(settings=settings)
     return collector
 
 
 def test_collector_registered() -> None:
-    assert "microsoft" in COLLECTOR_TYPES
-    assert COLLECTOR_TYPES["microsoft"] is MicrosoftStoreCollector
+    assert "microsoft" in RETIRED_COLLECTOR_TYPES
+    assert RETIRED_COLLECTOR_TYPES["microsoft"] is MicrosoftStoreCollector
 
 
 def test_detail_poll_cap_wiring() -> None:
-    settings = Settings()
+    settings = Settings(_env_file=None, )
     assert settings.detail_poll_effective_cap("microsoft") == max(50, settings.microsoft_detail_budget)
 
 
@@ -302,7 +303,7 @@ def test_parse_list_page_for_probe() -> None:
 
 
 def test_products_url_batches_and_normalizes_ids() -> None:
-    settings = Settings()
+    settings = Settings(_env_file=None, )
     collector = MicrosoftStoreCollector.__new__(MicrosoftStoreCollector)
     collector.settings = settings
     url = collector.products_url([" 9MSMJQD017X7 ", "9msmlrh6lzf3"])
@@ -315,7 +316,7 @@ def test_products_url_batches_and_normalizes_ids() -> None:
 def test_source_health_probe_policy_covers_microsoft() -> None:
     from app.services.source_health import default_source_policy
 
-    settings = Settings()
+    settings = Settings(_env_file=None, )
     policy = default_source_policy(settings, "microsoft")
     assert policy["base_rpm_limit"] > 0
     assert policy["base_concurrency"] >= 1
@@ -428,7 +429,7 @@ def test_collect_iter_plan_and_blanking(tmp_path: Path) -> None:
             ("App C", "cccccccccccc", "0.9.0.0", None, None, None, None),
         ],
     )
-    settings = Settings(microsoft_list_file=str(tmp_path / "list.xlsx"))
+    settings = Settings(_env_file=None, microsoft_list_file=str(tmp_path / "list.xlsx"))
     collector = MicrosoftStoreCollector.__new__(MicrosoftStoreCollector)
     collector.settings = settings
     collector.traffic_policy = {}
@@ -439,6 +440,8 @@ def test_collect_iter_plan_and_blanking(tmp_path: Path) -> None:
     detail_calls: list[str] = []
 
     async def fake_fetch(url: str):
+        if url == NEW_RELEASES_URL:
+            return _FakeResponse("<html></html>", url)
         if "bigIds=" in url:
             # Unknown ids are enriched FIRST, polled known ids after.
             assert url.index("cccccccccccc") < url.index("aaaaaaaaaaaa")
@@ -499,6 +502,8 @@ async def test_detail_fallback_circuit_stops_after_repeated_403s(tmp_path: Path)
     detail_calls: list[str] = []
 
     async def fake_fetch(url: str):
+        if url == NEW_RELEASES_URL:
+            return _FakeResponse("<html></html>", url)
         if "bigIds=" in url:
             return _FakeResponse(payload_text([make_product(pid=ids[0])]), url)
         detail_calls.append(url)
@@ -548,6 +553,8 @@ async def test_detail_fallback_403_streak_resets_after_success(tmp_path: Path) -
     results: list[str] = ["403", "403", "200", "403", "403", "403", "403", "200"]
 
     async def fake_fetch(url: str):
+        if url == NEW_RELEASES_URL:
+            return _FakeResponse("<html></html>", url)
         if "bigIds=" in url:
             return _FakeResponse(payload_text([make_product(pid=ids[0])]), url)
         sid = url.split("/detail/")[1].split("?")[0]
@@ -574,4 +581,52 @@ async def test_detail_fallback_403_streak_resets_after_success(tmp_path: Path) -
     assert report["fallback_circuit_open"] is False
     assert report["fallback_circuit_skipped"] == 0
     assert report["detail_fallback"] == 8
+
+
+@pytest.mark.parametrize("mode", ["empty", "outage", "fresh"])
+async def test_new_release_discovery_is_separate_and_workbook_survives(tmp_path: Path, mode: str) -> None:
+    """Exercise the archive collector directly without enabling a live source."""
+    build_workbook(tmp_path, [("App A", "aaaaaaaaaaaa", "0.9", None, None, None, None)])
+    collector = MicrosoftStoreCollector.__new__(MicrosoftStoreCollector)
+    collector.settings = Settings(
+        _env_file=None, microsoft_list_file=tmp_path / "list.xlsx",
+        microsoft_enabled=False, microsoft_new_releases_enabled=True,
+    )
+    collector.traffic_policy = {}
+    collector.known_ids = {"bbbbbbbbbbbb"}
+    collector.poll_ids = set()
+    collector.poll_rank = {}
+    discovery_calls = []
+    detail_calls = []
+
+    async def fetch(url: str):
+        if url == NEW_RELEASES_URL:
+            discovery_calls.append(url)
+            if mode == "outage":
+                raise CollectorError("new releases unavailable")
+            body = (
+                '<a href="/detail/cccccccccccc?hl=zh-CN">New</a>'
+                '<a href="/detail/bbbbbbbbbbbb?hl=zh-CN">Known removed</a>'
+                if mode == "fresh" else "<html>empty</html>"
+            )
+            return _FakeResponse(body, url)
+        if "bigIds=" in url:
+            products = [make_product(pid="aaaaaaaaaaaa", title="App A")]
+            if mode == "fresh":
+                products.append(make_product(pid="cccccccccccc", title="New App"))
+            return _FakeResponse(payload_text(products), url)
+        detail_calls.append(url)
+        raise AssertionError("fully resolved products need no detail fallback")
+
+    from app.collectors.base import CollectorError
+    collector.fetch = fetch
+    items = {item.store_item_id: item async for item in collector.collect_iter()}
+    assert discovery_calls == [NEW_RELEASES_URL]
+    assert detail_calls == []
+    assert collector.walk_report["completed"] is True
+    assert items["aaaaaaaaaaaa"].name == "App A"
+    assert "bbbbbbbbbbbb" not in items
+    assert set(items) == ({"aaaaaaaaaaaa", "cccccccccccc"} if mode == "fresh" else {"aaaaaaaaaaaa"})
+    if mode == "fresh":
+        assert items["cccccccccccc"].raw_metadata["list_source"] == "new_releases"
 

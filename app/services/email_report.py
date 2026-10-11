@@ -29,24 +29,18 @@ from app.models import (
     WatchRule,
 )
 from app.security import decrypt_secret
+from app.source_registry import ACTIVE_SOURCE_KEYS, active_source_names
+from app.timeutil import ensure_utc, utcnow
 
 logger = logging.getLogger(__name__)
 
 SHANGHAI_TZ = timezone(timedelta(hours=8))
-SOURCE_NAMES = {
-    "tencent": "腾讯软件中心",
-    "qihoo360": "360 软件开放平台",
-    "lenovo": "联想应用商店",
-}
+SOURCE_NAMES = active_source_names()
 
 HEADER_FILL = PatternFill("solid", fgColor="1F4E79")
 MAJOR_FILL = PatternFill("solid", fgColor="FFF2CC")
 HEADER_FONT = Font(bold=True, color="FFFFFF")
 LINK_FONT = Font(color="0563C1", underline="single")
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def fmt_shanghai(value: datetime) -> str:
@@ -99,6 +93,7 @@ async def collect_report_events(session: AsyncSession, start: datetime, end: dat
                 .outerjoin(EvidenceSnapshot, EvidenceSnapshot.id == DiscoveryEvent.evidence_snapshot_id)
                 .where(
                     DiscoveryEvent.created_at >= start,
+                    StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
                     DiscoveryEvent.created_at < end,
                     DiscoveryEvent.event_type.in_(
                         [

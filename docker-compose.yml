@@ -7,12 +7,13 @@ x-app-common: &app-common
   env_file:
     - .env
   environment:
-    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-radar}:${POSTGRES_PASSWORD:-change-me-now}@db:5432/${POSTGRES_DB:-radar}
-    NATS_URL: nats://${NATS_USER:-radar_system}:${NATS_PASSWORD:-change-me-nats}@nats:4222
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-radar}
+    NATS_USER: radar_system
+    NATS_URL: nats://radar_system:${NATS_PASSWORD:?NATS_PASSWORD must be set}@nats:4222
     # Worker role (component isolation, deploy/nats.conf): may consume
     # radar.task.> and drive its consumers but can never publish task or
     # event payloads. NATS_WORKER_URL must use the radar_worker account.
-    NATS_WORKER_URL: nats://radar_worker:${NATS_WORKER_PASSWORD:-change-me-nats-worker}@nats:4222
+    NATS_WORKER_URL: nats://radar_worker:${NATS_WORKER_PASSWORD:?NATS_WORKER_PASSWORD must be set}@nats:4222
     NATS_MONITOR_URL: http://nats:8222
     SNAPSHOT_DIR: /app/data/snapshots
     IMPORT_DIR: /app/data/imports
@@ -30,18 +31,44 @@ x-app-common: &app-common
       condition: service_healthy
 
 services:
+  # ${VAR:?} only checks presence. This read-only preflight also rejects
+  # example/default passwords and shared NATS credentials BEFORE either
+  # infrastructure service starts. It never reads or changes the host .env.
+  deployment-preflight:
+    image: python:3.12-slim
+    restart: "no"
+    command: ["python", "-B", "/checks/validate_deployment.py", "--scope", "compose"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set}
+      POSTGRES_DB: ${POSTGRES_DB:-radar}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      NATS_PASSWORD: ${NATS_PASSWORD:?NATS_PASSWORD must be set}
+      NATS_WORKER_PASSWORD: ${NATS_WORKER_PASSWORD:?NATS_WORKER_PASSWORD must be set}
+      NATS_USER: radar_system
+    volumes:
+      - ./scripts/validate_deployment.py:/checks/validate_deployment.py:ro
+    read_only: true
+    network_mode: none
+    user: "10001:10001"
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    depends_on:
+      deployment-preflight:
+        condition: service_completed_successfully
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-radar}
-      POSTGRES_USER: ${POSTGRES_USER:-radar}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-now}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
     command: ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=256MB", "-c", "effective_cache_size=768MB"]
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-radar} -d ${POSTGRES_DB:-radar}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -51,6 +78,9 @@ services:
   nats:
     image: nats:2.11-alpine
     restart: unless-stopped
+    depends_on:
+      deployment-preflight:
+        condition: service_completed_successfully
     # Dual-account isolation lives in the config (deploy/nats.conf):
     # radar_system may publish everything; radar_worker may only consume
     # radar.task.> and drive its JetStream consumers/acks. Credentials are
@@ -58,8 +88,8 @@ services:
     # $NATS_WORKER_PASSWORD); an undefined variable refuses the boot.
     command: ["-c", "/etc/nats/nats.conf"]
     environment:
-      NATS_PASSWORD: ${NATS_PASSWORD:-change-me-nats}
-      NATS_WORKER_PASSWORD: ${NATS_WORKER_PASSWORD:-change-me-nats-worker}
+      NATS_PASSWORD: ${NATS_PASSWORD:?NATS_PASSWORD must be set}
+      NATS_WORKER_PASSWORD: ${NATS_WORKER_PASSWORD:?NATS_WORKER_PASSWORD must be set}
       NATS_LISTEN_ADDRESS: 0.0.0.0:4222
       NATS_HTTP_ADDRESS: 0.0.0.0:8222
     volumes:
@@ -168,12 +198,13 @@ services:
   collector-scheduler:
     <<: *app-common
     command: ["python", "-m", "app.scheduler"]
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-radar}:${POSTGRES_PASSWORD:-change-me-now}@db:5432/${POSTGRES_DB:-radar}
-      NATS_URL: nats://${NATS_USER:-radar}:${NATS_PASSWORD:-change-me-nats}@nats:4222
-      SNAPSHOT_DIR: /app/data/snapshots
-      IMPORT_DIR: /app/data/imports
-      ARTIFACT_DIR: /app/data/artifacts
+    depends_on:
+      api:
+        condition: service_healthy
+
+  heat-worker:
+    <<: *app-common
+    command: ["python", "-m", "app.workers.heat_worker"]
     depends_on:
       api:
         condition: service_healthy

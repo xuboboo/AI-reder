@@ -16,14 +16,10 @@ from app.db import SessionLocal, init_db
 from app.models import ArtifactVerification, CrawlStatus, DiscoveryEvent, EventType, CrawlRun, TencentVersionObservation, VersionChangeCandidate, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, MonitoringCheck, NotificationOutbox, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceExclusion, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
 from app.services.collector_runner import _lease_owner_alive
 from app.services.heartbeat import heartbeat_context
-from app.services.runtime_monitoring import ensure_utc
+from app.timeutil import ensure_utc, utcnow
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger(__name__)
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 BACKUP_DIR = Path(os.getenv("RADAR_BACKUP_DIR", "E:\\backup\\radar"))

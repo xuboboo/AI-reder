@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import StaticPool
 
 from app.collectors.base import CollectedItem, CollectorError, SourceHTTPError
-from app.collectors.microsoft import MicrosoftStoreCollector
+from app.collectors.microsoft import NEW_RELEASES_URL, MicrosoftStoreCollector
 from app.config import Settings
 from app.models import (
     Base,
@@ -116,7 +116,7 @@ def make_collector(
     fetch,
 ) -> MicrosoftStoreCollector:
     build_workbook(tmp_path, rows)
-    settings = Settings(
+    settings = Settings(_env_file=None,
         microsoft_list_file=str(tmp_path / "list.xlsx"),
         # No real pacing wanted in tests; the fallback delay would otherwise
         # sleep 2s per detail page.
@@ -160,6 +160,8 @@ async def test_full_displaycatalog_outage_keeps_completed_and_reports_reason(tmp
     calls: list[str] = []
 
     async def fake_fetch(url: str):
+        if url == NEW_RELEASES_URL:
+            return _FakeResponse("<html></html>", url)
         calls.append(url)
         raise SourceHTTPError(
             "displaycatalog 429 too many requests",
@@ -212,6 +214,8 @@ async def test_full_displaycatalog_outage_keeps_completed_and_reports_reason(tmp
 # ----------------------------------------------------------------------
 async def test_fallback_only_failure_reports_detail_fallback_reason(tmp_path: Path) -> None:
     async def fake_fetch(url: str):
+        if url == NEW_RELEASES_URL:
+            return _FakeResponse("<html></html>", url)
         if "bigIds=" in url:
             # The batch succeeds and resolves one of the two requested ids;
             # resolved_any=True means this is NOT an empty-batch outage.

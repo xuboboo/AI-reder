@@ -12,16 +12,20 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 --shell /usr/sbin/nologin radar
 
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# Complete, exact Python 3.12 runtime pins; test packages live in requirements-dev.txt.
+COPY requirements.txt requirements.lock.txt ./
+RUN pip install --no-cache-dir --no-deps -r requirements.lock.txt && pip check
 
-COPY . .
-RUN mkdir -p /app/data/snapshots /app/data/imports \
+# Allowlist runtime assets. Even newly created development/secret files cannot
+# accidentally enter a layer through a broad COPY . . operation.
+COPY --chown=radar:radar app/ ./app/
+COPY --chown=radar:radar alembic/ ./alembic/
+COPY --chown=radar:radar alembic.ini ./
+RUN mkdir -p /app/data/snapshots /app/data/imports /app/data/artifacts \
     && chown -R radar:radar /app
 
 USER radar
 EXPOSE 8000
-
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 # PROXY_TRUSTED_IPS must name ONLY the reverse proxy in front of this

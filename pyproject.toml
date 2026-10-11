@@ -4,11 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pc-software-radar"
-version = "6.0.0"
+dynamic = ["version"]
 description = "Distributed PC software discovery, evidence and update monitoring radar"
 readme = "README.zh-CN.md"
 requires-python = ">=3.12"
 license = {text = "MIT"}
+
+[tool.setuptools.dynamic]
+version = {attr = "app.version.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["app*"]

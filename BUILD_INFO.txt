@@ -1,14 +1,28 @@
 Product: PC Software Radar
-Version: 6.0.0
-Edition: Self-hosted SaaS-grade Ultimate MVP · Quality Gate & Artifact Verification
-Build date: 2026-08-06
+Version: 6.0.2
+Build date: 2026-10-11
 Architecture: FastAPI + PostgreSQL + NATS JetStream + distributed workers
-Alembic head: 20260806_0003
+Alembic head: 20261009_0017
+Migration revisions: 18
+Database tables: 35
+Compose services: 20 total / 18 default
+Optional profiles: observability (prometheus), https (caddy)
+Active sources: tencent, qihoo360, lenovo
+Retired sources: microsoft (history/collector retained)
+Automated tests: 682 passed / 0 failed / 0 skipped
+Runtime image user: 10001
+Runtime image tag: pc-software-radar:audit-6.0.2
+Runtime image digest: sha256:88c819083ce0221bbc4ea6390debab10ca7ce867ccafb173986758448551fe88
+Python/JavaScript/diff checks: passed
+PostgreSQL schema differences: 0
+Runtime image forbidden files: 0
+Isolated NATS role permissions: passed
+Isolated HTTP smoke: passed
+Isolated resource cleanup: passed
+Source checkpoint secret/zip/reverse-patch checks: passed
+Production stack restarted: no
+Live business database modified: no
 Payment/billing modules: none
-
-Automated tests: 53
-Database tables: 25
-Compose services: 17
-Quality gate: enabled
-Artifact verification: SHA-256 + Windows Authenticode metadata
-Signed webhook: HMAC-SHA256
+Current audit: docs/AUDIT_20261011.md
+Verification: VALIDATION.md
+Machine-checkable facts: docs/RELEASE_FACTS_20261011.json

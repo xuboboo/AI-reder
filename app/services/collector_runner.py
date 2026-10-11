@@ -48,7 +48,7 @@ from app.services.entity_resolution import resolve_or_create_software
 from app.services.normalization import clean_text, has_cjk, normalize_name, stable_fingerprint, strip_display_brackets
 from app.services.notifications import enqueue_event_notifications
 from app.services.snapshots import store_snapshot
-from app.services.runtime_monitoring import ensure_utc
+from app.timeutil import ensure_utc, utcnow
 from app.services.source_health import (
     ensure_source_state,
     prepare_source_run,
@@ -241,10 +241,6 @@ def _apply_detail_backoff(listing: StoreListing, item: CollectedItem) -> None:
         return
     if any(key in meta for key in BACKOFF_KEYS):
         listing.raw_metadata = {key: value for key, value in meta.items() if key not in BACKOFF_KEYS}
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _pid_alive(pid: int) -> bool:
@@ -693,7 +689,7 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
     # not fetchable) and microsoft batched detail pages all flow through
     # collector.fetch_detail_for_recheck (microsoft's hits apps.microsoft.com —
     # operator-curated watch lists are small, so the page volume stays polite).
-    if source not in COLLECTOR_TYPES or source not in {"tencent", "qihoo360", "lenovo", "microsoft"}:
+    if source not in COLLECTOR_TYPES:
         stats["skipped"] = -3
         return stats
     if not getattr(settings, f"{source}_enabled", True):
@@ -3988,10 +3984,6 @@ async def _upsert_item(
     if await _recent_same_entity_announcement(session, listing, listing.version_claimed):
         await session.flush()
         return UpsertOutcome("changed")
-    # Chain consolidation: retract the intermediate coarse announcement that
-    # this confirmed build completes (22.41 -> 22.51 followed by
-    # 22.51.0.0 -> 22.52.0.0 becomes one 22.41 -> 22.52.0.0 event).
-    old_version = await _collapse_superseded_chain(session, listing, old_version)
     # Metadata anti-flap: list-page and detail-page sources supply different
     # spellings of the same field (luban coarse version vs build version, list
     # vs detail descriptions) and toggle between them every round. A field that
@@ -4074,6 +4066,12 @@ async def _upsert_item(
         if todays >= settings.version_events_daily_cap_per_source:
             await session.flush()
             return UpsertOutcome("changed")
+    # Consolidation mutates existing events, so only perform it after all
+    # suppression gates accepted a real version event. Otherwise a capped
+    # update (or a metadata-only pass) could retract already-announced history
+    # and even free the daily budget before checking the cap.
+    if version_changed:
+        old_version = await _collapse_superseded_chain(session, listing, old_version)
     event = DiscoveryEvent(
         listing_id=listing.id,
         event_type=EventType.STORE_VERSION_CHANGED if version_changed else EventType.STORE_METADATA_CHANGED,
@@ -4082,6 +4080,7 @@ async def _upsert_item(
         changed_fields=changed_fields,
         evidence_snapshot_id=snapshot.id if snapshot else None,
         version_candidate_id=(strict_candidate_id if strict_tencent_mode and version_changed else None),
+        created_at=utcnow(),
     )
     session.add(event)
     await session.flush()

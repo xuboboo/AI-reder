@@ -14,7 +14,7 @@ from app.metrics import TASKS_CREATED
 from app.models import TaskRecord, TaskStatus
 from app.routing import subject_matches_lane
 from app.services.heartbeat import live_lanes
-from app.services.runtime_monitoring import ensure_utc
+from app.timeutil import ensure_utc, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -23,10 +23,6 @@ logger = logging.getLogger(__name__)
 # 文案，保证落库值与 ORM 刷写值一致。
 CLAIM_DEFECT_ERROR = "任务多次投递后仍无消费者领取，已自动失败"
 NO_LIVE_CONSUMER_ERROR = "任务所在车道无存活消费者且超时未认领，已自动失败"
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 async def create_task(

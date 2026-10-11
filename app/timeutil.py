@@ -12,6 +12,11 @@ _NAIVE_ISO_RE = re.compile(
 )
 
 
+def utcnow() -> datetime:
+    """Return an aware UTC timestamp for storage and deterministic patching."""
+    return datetime.now(timezone.utc)
+
+
 def ensure_utc(value: datetime | None) -> datetime | None:
     """Normalize to timezone-aware UTC. SQLite often returns naive datetimes."""
     if value is None:

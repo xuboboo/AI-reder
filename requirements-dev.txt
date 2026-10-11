@@ -1,0 +1,5 @@
+# Production versions (including transitive dependencies) remain identical
+# to the audited runtime lock. Install this file for development and tests.
+-r requirements.lock.txt
+pytest==9.1.1
+pytest-asyncio==1.4.0

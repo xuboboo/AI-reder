@@ -1,3 +1,4 @@
+param([switch]$PlanOnly)
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 if (!(Test-Path .venv\Scripts\python.exe)) { throw "Run scripts\setup-windows.ps1 first" }
@@ -7,13 +8,50 @@ $root = (Get-Location).Path
 $logsDir = Join-Path $root "logs"
 New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
 
-# Guard against double-launch: kill any leftover service processes from a previous
-# stack (any Python interpreter), otherwise two scheduler/dispatcher generations
-# fight over NATS subjects, SQLite and source leases.
-Get-CimInstance Win32_Process -Filter "Name like '%python%'" | Where-Object {
-  $_.CommandLine -match 'app\.workers\.|app\.scheduler|app\.notifier|app\.main:app|uvicorn app\.main'
-} | ForEach-Object {
-  Write-Host "killing leftover service pid=$($_.ProcessId) ($($_.CommandLine.Substring(0, [Math]::Min(90, $_.CommandLine.Length))))"
+# Guard against double-launch without terminating unrelated tools that use
+# conventional Python module names (for example another app's app.workers).
+# A service belongs to this stack only when its interpreter is inside this
+# project venv, or its process ancestry includes our own launcher scripts.
+$allProcesses = @(Get-CimInstance Win32_Process)
+$processById = @{}
+foreach ($process in $allProcesses) {
+  $processById[[int]$process.ProcessId] = $process
+}
+$pythonRoot = [IO.Path]::GetFullPath((Join-Path $root ".venv")).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+$ownedLauncherMarkers = @(
+  [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "start-windows.ps1")),
+  [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "_run_service.ps1"))
+)
+function Test-ProjectServiceProcess($process) {
+  $servicePattern = 'app\.workers\.|app\.scheduler|app\.notifier|app\.main:app|uvicorn app\.main'
+  $command = [string]$process.CommandLine
+  if ($command -notmatch $servicePattern) { return $false }
+  $executable = [string]$process.ExecutablePath
+  if ($executable.StartsWith($pythonRoot, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+  if ($command.IndexOf($pythonRoot, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+
+  $ancestorId = [int]$process.ParentProcessId
+  for ($depth = 0; $depth -lt 5 -and $ancestorId -gt 0; $depth++) {
+    $ancestor = $processById[$ancestorId]
+    if (-not $ancestor) { break }
+    $ancestorExecutable = [string]$ancestor.ExecutablePath
+    if ($ancestorExecutable.StartsWith($pythonRoot, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    $ancestorCommand = [string]$ancestor.CommandLine
+    foreach ($marker in $ownedLauncherMarkers) {
+      if ($ancestorCommand.IndexOf($marker, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    }
+    $ancestorId = [int]$ancestor.ParentProcessId
+  }
+  return $false
+}
+$projectServices = @($allProcesses | Where-Object { Test-ProjectServiceProcess $_ })
+if ($PlanOnly) {
+  $projectServices | ForEach-Object { Write-Host "would stop project service pid=$($_.ProcessId) ($($_.Name))" }
+  Write-Host "Project service processes selected: $($projectServices.Count); no processes or data changed."
+  return
+}
+$projectServices | ForEach-Object {
+  Write-Host "killing project service pid=$($_.ProcessId) ($($_.Name))"
   Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
 }
 Start-Sleep -Seconds 1

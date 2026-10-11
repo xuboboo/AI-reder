@@ -23,8 +23,10 @@ from app.services.runtime_monitoring import (
     collect_source_health,
     collect_task_health,
     derive_overall_status,
-    utcnow,
 )
+
+from app.source_registry import ACTIVE_SOURCE_KEYS
+from app.timeutil import utcnow
 
 router = APIRouter(prefix="/api/v1/system/monitoring", tags=["runtime-monitoring"])
 
@@ -106,7 +108,7 @@ async def runtime_monitoring_timeline(
     notifications = _rows_as_objects(notification_result.all(), ["created_at", "sent_at", "status"])
     probe_result = await session.execute(
         select(SourceHealthSample.created_at, SourceHealthSample.success)
-        .where(SourceHealthSample.created_at >= cutoff)
+        .where(SourceHealthSample.source.in_(ACTIVE_SOURCE_KEYS), SourceHealthSample.created_at >= cutoff)
         .order_by(SourceHealthSample.created_at.desc())
         .limit(50000)
     )

@@ -15,11 +15,9 @@ from app.config import Settings
 from app.db import SessionLocal
 from app.models import ServiceHeartbeat
 
+from app.timeutil import utcnow
+
 logger = logging.getLogger(__name__)
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def instance_id(service_name: str) -> str:

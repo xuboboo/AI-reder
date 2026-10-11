@@ -19,10 +19,7 @@ from app.metrics import ARTIFACT_VERIFICATIONS
 from app.models import ArtifactStatus, ArtifactVerification, SoftwareLibraryItem, TaskRecord
 from app.services.normalization import normalize_name
 from app.services.url_safety import assert_post_connect_safe, ensure_safe_source_url
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+from app.timeutil import utcnow
 
 
 def public_artifact_metadata(value: dict[str, object] | None) -> dict[str, object]:

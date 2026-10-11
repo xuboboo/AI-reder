@@ -164,8 +164,8 @@ async def test_padding_extension_of_fuller_base_stays_silent(session) -> None:
 # ---------------------------------------------------------------------------
 # P5：verified 下架（microsoft 404×2）受 notify 基线门。
 # harness 对照 tests/test_microsoft_delisting.py；这里只关心门语义：
-# 状态翻转（is_active=False / pending 清空）无条件，事件 + outbox 仅在
-# notify=True 时产生。
+# 状态翻转（is_active=False / pending 清空）无条件；notify=True 才记录事件，
+# retired 来源无论通知开关如何都不进入 outbox。
 # ---------------------------------------------------------------------------
 
 
@@ -246,10 +246,13 @@ async def test_delist_double_404_notify_off_stays_silent(session, monkeypatch) -
     assert (await session.scalars(select(DiscoveryEvent))).all() == []
 
 
-async def test_delist_double_404_notify_on_emits_event_and_outbox(session, monkeypatch) -> None:
-    """notify=True 双 404：1 条 STORE_DISAPPEARED，且事件确实进入通知管线
-    （outbox 有对应 event_id 的行）。生产映射把 STORE_DISAPPEARED 硬编码为
-    不推送，这里仅为观察 notify 门是否放行而临时打开该开关。"""
+async def test_delist_double_404_notify_on_retired_source_stays_outbox_silent(session, monkeypatch) -> None:
+    """notify=True 双 404：退休来源仍记录下架事实，但不进入通知 Outbox。
+
+    Microsoft collector is retained for history/compatibility, while the
+    source registry blocks retired-source notifications even if the event
+    feature flag is enabled in a direct collector test.
+    """
     from app.config import Settings
     from app.models import EventType as _ET, NotificationOutbox
     from app.services import collector_runner, notifications
@@ -271,12 +274,12 @@ async def test_delist_double_404_notify_on_emits_event_and_outbox(session, monke
     await session.refresh(listing)
     assert listing.is_active is True
 
-    # 第二次连续 404（notify=True）：恰好 1 条下架事件 + 对应 outbox 行。
+    # 第二次连续 404（notify=True）：恰好 1 条下架事件，退休来源无 outbox 行。
     outcome = await _upsert_item(session, _ms_404_item(), notify=True)
     await session.flush()
     await session.refresh(listing)
     assert outcome.status == "changed"
-    assert outcome.notification_count == 1
+    assert outcome.notification_count == 0
     assert listing.is_active is False
     events = (
         await session.scalars(
@@ -286,13 +289,13 @@ async def test_delist_double_404_notify_on_emits_event_and_outbox(session, monke
     assert len(events) == 1
     assert events[0].changed_fields == ["is_active"]
     assert events[0].old_version == "2.0.0.0"
+    # Retired-source notifications are blocked by the lifecycle registry.
     outbox_rows = (
         await session.scalars(
             select(NotificationOutbox).where(NotificationOutbox.event_id == events[0].id)
         )
     ).all()
-    assert len(outbox_rows) == 1
-    assert outbox_rows[0].channel_key == "env:webhook"
+    assert outbox_rows == []
 
     # 复活路径不受影响：detail-verified 到达即重新激活，且不新增下架事件。
     await _upsert_item(session, _ms_enriched_item("2.1.0.0"), notify=True)

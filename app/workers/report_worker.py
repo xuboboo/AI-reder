@@ -13,23 +13,13 @@ from app.services.email_report import run_report_and_record
 from app.services.heartbeat import heartbeat_context
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+from app.timeutil import ensure_utc, utcnow
+
 logger = logging.getLogger(__name__)
 
 # A claimed report must finish well within 10 minutes; anything older is an
 # abandoned claim from a crashed worker and can be safely retried.
 CLAIM_STALE_MINUTES = 10
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def ensure_utc(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
 
 
 async def maybe_run_reports() -> dict[str, int]:

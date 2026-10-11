@@ -6,19 +6,15 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from app.collectors import COLLECTOR_TYPES
 from app.config import get_settings
 from app.db import SessionLocal, init_db
 from app.models import SourceHealthStatus, SourceState
 from app.services.heartbeat import heartbeat_context
-from app.services.runtime_monitoring import ensure_utc
+from app.timeutil import ensure_utc, utcnow
 from app.services.source_health import ensure_source_state, run_source_probe
+from app.source_registry import ACTIVE_SOURCE_KEYS
 
 logger = logging.getLogger(__name__)
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _source_enabled(settings, source: str) -> bool:
@@ -28,11 +24,7 @@ def _source_enabled(settings, source: str) -> bool:
 async def _ensure_states() -> None:
     settings = get_settings()
     async with SessionLocal() as session:
-        for source in COLLECTOR_TYPES:
-            # 审计补丁（2026-10-11）：下线的源不再重建状态行——否则来源健康
-            # 中心/数据源页会复活已下线源（微软下线后 15:35 即复生一例）。
-            if not _source_enabled(settings, source):
-                continue
+        for source in ACTIVE_SOURCE_KEYS:
             await ensure_source_state(session, source, settings)
         await session.commit()
 
@@ -44,7 +36,7 @@ async def _due_sources() -> list[str]:
         rows = list((await session.scalars(select(SourceState).order_by(SourceState.next_probe_at))).all())
     due: list[str] = []
     for row in rows:
-        if row.source not in COLLECTOR_TYPES:
+        if row.source not in ACTIVE_SOURCE_KEYS:
             continue
         if not _source_enabled(settings, row.source):
             continue

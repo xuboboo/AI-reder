@@ -18,6 +18,8 @@ from app.config import Settings, get_settings
 from app.models import ImportBatch, ImportStatus, MonitorSourceType, SoftwareLibraryItem, TaskRecord
 from app.services.normalization import normalize_name
 
+from app.timeutil import utcnow
+
 logger = logging.getLogger(__name__)
 
 HEADER_ALIASES = {
@@ -56,10 +58,6 @@ SOURCE_ALIASES = {
     "manual": MonitorSourceType.MANUAL,
     "手动": MonitorSourceType.MANUAL,
 }
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _split_list(value: Any) -> list[str]:

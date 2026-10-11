@@ -7,6 +7,7 @@ from app.algorithms.identity import score_identity
 from app.models import StoreListing
 from app.resolvers.base import ResolverContext
 from app.services.normalization import normalize_name, like_escape
+from app.source_registry import ACTIVE_SOURCE_KEYS
 
 
 class CatalogResolver:
@@ -22,7 +23,11 @@ class CatalogResolver:
         name_keys = [value for value in [normalized, *aliases] if value]
         patterns = list(dict.fromkeys([f"%{key}%" for key in name_keys] + ([f"%{raw_name}%"] if raw_name else [])))
 
-        filters = [StoreListing.is_active.is_(True), StoreListing.version_claimed.is_not(None)]
+        filters = [
+            StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
+            StoreListing.is_active.is_(True),
+            StoreListing.version_claimed.is_not(None),
+        ]
         match_clauses = []
         for key in name_keys:
             match_clauses.append(StoreListing.normalized_name == key)

@@ -1,4 +1,7 @@
-# Detection Timeline 检测时效一览
+# 检测时效历史说明（2026-09-05）
+
+> 本页为历史配置下的估计，不是当前端到端时效承诺；微软来源已 retired。当前来源与验收见 [AUDIT_20261011.md](AUDIT_20261011.md)。
+
 
 > 本文档描述「华军软件园软件雷达」当前配置下，版本更新与新软件从源站变化到系统感知的上限时效。
 > 配置基准：2026-09-05（TENCENT/QIHOO360_INTERVAL_MINUTES=120，LENOVO_INTERVAL_MINUTES=60，

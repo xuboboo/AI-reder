@@ -30,9 +30,11 @@ from app.models import (
     SourceState,
     WatchRule,
 )
+from app.source_registry import RETIRED_SOURCE_KEYS, active_source_names
+from app.timeutil import ensure_utc, utcnow
 
 logger = logging.getLogger(__name__)
-SOURCE_NAMES = {"tencent": "腾讯软件中心", "qihoo360": "360 软件开放平台", "lenovo": "联想应用商店"}
+SOURCE_NAMES = active_source_names()
 
 
 @dataclass(slots=True)
@@ -57,19 +59,6 @@ class ProbeResult:
     detail_channel_error: str | None = None
 
 
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def ensure_utc(value: datetime | None) -> datetime | None:
-    """SQLite often returns naive datetimes even for timezone=True columns."""
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
-
-
 def parse_retry_after(value: str | None, now: datetime | None = None) -> int | None:
     if not value:
         return None
@@ -87,7 +76,7 @@ def parse_retry_after(value: str | None, now: datetime | None = None) -> int | N
 
 
 def _source_enabled(settings: Settings, source: str) -> bool:
-    return bool(getattr(settings, f"{source}_enabled", True))
+    return source not in RETIRED_SOURCE_KEYS and bool(getattr(settings, f"{source}_enabled", True))
 
 
 def default_source_policy(settings: Settings, source: str) -> dict[str, Any]:
@@ -182,6 +171,8 @@ async def _enqueue_transition_notifications(
     state: SourceState,
     settings: Settings,
 ) -> int:
+    if state.source in RETIRED_SOURCE_KEYS:
+        return 0
     if not settings.notifications_enabled or not settings.source_health_notify_transitions:
         return 0
     event_type = {

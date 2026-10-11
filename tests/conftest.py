@@ -12,6 +12,13 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from app.config import Settings
+
+# Test collection imports modules with cached Settings objects. Disable dotenv
+# loading BEFORE those imports so an operator's channels/DB/toggles cannot
+# affect a test run. Config-loading tests explicitly supply their temp env file.
+Settings.model_config = {**Settings.model_config, "env_file": None}
+
 from app.models import Base, SoftwareLibraryItem, User, UserRole, Workspace
 from app.services.normalization import normalize_name
 

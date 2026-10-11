@@ -18,10 +18,8 @@ from sqlalchemy import and_, delete, desc, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.collectors import COLLECTOR_TYPES
 from app.config import Settings, get_settings
 from app.db import get_session
-from app.services.notifications import SOURCE_NAMES as CATALOG_SOURCE_NAMES
 from app.models import (
     ApiKey,
     AuditLog,
@@ -114,22 +112,12 @@ from app.services.source_health import (
     source_health_snapshot,
     update_source_policy,
 )
+from app.source_registry import ACTIVE_SOURCE_KEYS, ACTIVE_SOURCES, active_source_short_names
 from app.services.notifications import send_channel_config, send_test_notifications, test_payload
 
+from app.timeutil import ensure_utc, utcnow
+
 router = APIRouter(prefix="/api/v1")
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def ensure_utc(value: datetime | None) -> datetime | None:
-    """SQLite often returns naive datetimes even for timezone=True columns."""
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
 
 
 def _notification_scope(user: User):
@@ -333,12 +321,15 @@ async def change_password(
     user: User = Depends(require_csrf),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, str]:
-    if not verify_password(data.current_password, user.password_hash):
+    # Authentication owns a separate session; mutate the row attached to the
+    # route's committing session rather than silently losing the password edit.
+    row = await session.get(User, user.id)
+    if row is None or not verify_password(data.current_password, row.password_hash):
         raise HTTPException(status_code=400, detail="当前密码不正确")
     if data.current_password == data.new_password:
         raise HTTPException(status_code=400, detail="新密码不能与当前密码相同")
-    user.password_hash = hash_password(data.new_password)
-    user.token_version = (user.token_version or 0) + 1
+    row.password_hash = hash_password(data.new_password)
+    row.token_version = (row.token_version or 0) + 1
     await write_audit(session, action="auth.password_changed", user=user, request=request, resource_type="user", resource_id=user.id)
     await session.commit()
     return {"status": "password_changed"}
@@ -385,30 +376,58 @@ async def dashboard_stats(
     seven_days = today - timedelta(days=6)
     fourteen_days = today - timedelta(days=13)
 
-    total_software = int(await session.scalar(select(func.count()).select_from(SoftwareEntity)) or 0)
+    total_software = int(
+        await session.scalar(
+            select(func.count(func.distinct(StoreListing.software_id)))
+            .select_from(StoreListing)
+            .where(StoreListing.is_active.is_(True), StoreListing.source.in_(ACTIVE_SOURCE_KEYS))
+        )
+        or 0
+    )
     total_listings = int(
-        await session.scalar(select(func.count()).select_from(StoreListing).where(StoreListing.is_active.is_(True))) or 0
+        await session.scalar(
+            select(func.count()).select_from(StoreListing).where(
+                StoreListing.is_active.is_(True), StoreListing.source.in_(ACTIVE_SOURCE_KEYS)
+            )
+        )
+        or 0
     )
     new_today = int(
         await session.scalar(
-            select(func.count()).select_from(DiscoveryEvent).where(
+            select(func.count())
+            .select_from(DiscoveryEvent)
+            .join(DiscoveryEvent.listing)
+            .where(
                 DiscoveryEvent.event_type == EventType.STORE_FIRST_SEEN,
                 DiscoveryEvent.created_at >= today,
+                StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
             )
         )
         or 0
     )
     updates_today = int(
         await session.scalar(
-            select(func.count()).select_from(DiscoveryEvent).where(
+            select(func.count())
+            .select_from(DiscoveryEvent)
+            .join(DiscoveryEvent.listing)
+            .where(
                 DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
                 DiscoveryEvent.created_at >= today,
+                StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
             )
         )
         or 0
     )
     events_7d = int(
-        await session.scalar(select(func.count()).select_from(DiscoveryEvent).where(DiscoveryEvent.created_at >= seven_days))
+        await session.scalar(
+            select(func.count())
+            .select_from(DiscoveryEvent)
+            .join(DiscoveryEvent.listing)
+            .where(
+                DiscoveryEvent.created_at >= seven_days,
+                StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
+            )
+        )
         or 0
     )
     pending = int(
@@ -437,18 +456,30 @@ async def dashboard_stats(
         or 0
     )
     success_rate = round((sent / (sent + dead) * 100), 1) if sent + dead else 100.0
-    source_states = list((await session.scalars(select(SourceState))).all())
+    source_states = list(
+        (
+            await session.scalars(
+                select(SourceState).where(SourceState.source.in_(ACTIVE_SOURCE_KEYS))
+            )
+        ).all()
+    )
     active_cutoff = now - timedelta(days=2)
     active_sources = sum(
         1
         for row in source_states
-        if (last_success := ensure_utc(row.last_success_at)) is not None and last_success >= active_cutoff
+        if row.source in ACTIVE_SOURCE_KEYS
+        and (last_success := ensure_utc(row.last_success_at)) is not None
+        and last_success >= active_cutoff
     )
 
     rows = (
         await session.execute(
             select(func.date(DiscoveryEvent.created_at), DiscoveryEvent.event_type, func.count())
-            .where(DiscoveryEvent.created_at >= fourteen_days)
+            .join(DiscoveryEvent.listing)
+            .where(
+                DiscoveryEvent.created_at >= fourteen_days,
+                StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
+            )
             .group_by(func.date(DiscoveryEvent.created_at), DiscoveryEvent.event_type)
             .order_by(func.date(DiscoveryEvent.created_at))
         )
@@ -472,7 +503,7 @@ async def dashboard_stats(
     source_rows = (
         await session.execute(
             select(StoreListing.source, func.count(StoreListing.id))
-            .where(StoreListing.is_active.is_(True))
+            .where(StoreListing.is_active.is_(True), StoreListing.source.in_(ACTIVE_SOURCE_KEYS))
             .group_by(StoreListing.source)
             .order_by(desc(func.count(StoreListing.id)))
         )
@@ -480,7 +511,10 @@ async def dashboard_stats(
     category_rows = (
         await session.execute(
             select(StoreListing.category, func.count(StoreListing.id))
-            .where(StoreListing.category.is_not(None), StoreListing.category != "")
+            .where(
+                StoreListing.category.is_not(None), StoreListing.category != "",
+                StoreListing.is_active.is_(True), StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
+            )
             .group_by(StoreListing.category)
             .order_by(desc(func.count(StoreListing.id)))
             .limit(8)
@@ -495,7 +529,7 @@ async def dashboard_stats(
         notifications_pending=pending,
         notification_success_rate=success_rate,
         active_sources=active_sources,
-        source_total=len(COLLECTOR_TYPES),
+        source_total=len(ACTIVE_SOURCE_KEYS),
         trend=list(trend_map.values()),
         source_breakdown=[{"source": source, "count": int(count)} for source, count in source_rows],
         top_categories=[{"category": category, "count": int(count)} for category, count in category_rows],
@@ -512,6 +546,7 @@ async def list_events(
     since: datetime | None = None,
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
+    include_retired: bool = False,
 ) -> list[dict[str, Any]]:
     # Store events (global discovery log) + monitor-library events (per-workspace),
     # merged into one timeline so the events page can filter and acknowledge both.
@@ -533,6 +568,8 @@ async def list_events(
         .order_by(desc(DiscoveryEvent.created_at))
         .limit(window)
     )
+    if not include_retired:
+        statement = statement.where(StoreListing.source.in_(ACTIVE_SOURCE_KEYS))
     if source:
         statement = statement.where(StoreListing.source == source)
     if event_type:
@@ -636,11 +673,14 @@ async def list_listings(
     category: str | None = None,
     active: bool | None = None,
     detail_state: Literal["live", "dead", "placeholder"] | None = None,
+    include_retired: bool = False,
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
 ) -> list[StoreListing]:
     del user
-    statement = select(StoreListing).order_by(desc(StoreListing.last_seen_at)).offset(offset).limit(limit)
+    statement = select(StoreListing).order_by(desc(StoreListing.last_seen_at), StoreListing.id).offset(offset).limit(limit)
+    if not include_retired:
+        statement = statement.where(StoreListing.source.in_(ACTIVE_SOURCE_KEYS))
     if source:
         statement = statement.where(StoreListing.source == source)
     if q:
@@ -670,15 +710,30 @@ async def export_listings(
     q: str | None = None,
     detail_state: Literal["live", "dead", "placeholder"] | None = None,
     dedup: bool | None = None,
+    include_retired: bool = False,
+    limit: Annotated[int, Query(ge=1, le=10000)] = 10000,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Response:
     """CSV export of listings (filtered like /listings) for offline review.
 
     Useful for triaging entries whose store detail page is dead (verified 404)
     without paging through the UI. Set dedup=true to collapse pure duplicate
-    copies (same source + normalized name + version) into one row each.
+    copies (same source + normalized name + version) into one row each. The
+    export is bounded and paged with `limit` (default/maximum 10,000 scanned
+    rows) and `offset`. Deduplication applies within each page, after filtering.
+    The stable id tie-breaker prevents overlapping pages for equal timestamps.
     """
     del user
-    statement = select(StoreListing).order_by(desc(StoreListing.last_seen_at))
+    # Project only CSV fields: raw_metadata/descriptions may be much larger
+    # than the exported values and must not be loaded for every catalog row.
+    statement = select(
+        StoreListing.source, StoreListing.store_item_id, StoreListing.name,
+        StoreListing.normalized_name, StoreListing.publisher_claimed,
+        StoreListing.version_claimed, StoreListing.category, StoreListing.detail_url,
+        StoreListing.is_active, StoreListing.first_seen_at, StoreListing.last_seen_at,
+    ).order_by(desc(StoreListing.last_seen_at), StoreListing.id).offset(offset).limit(limit)
+    if not include_retired:
+        statement = statement.where(StoreListing.source.in_(ACTIVE_SOURCE_KEYS))
     if source:
         statement = statement.where(StoreListing.source == source)
     if q:
@@ -691,12 +746,16 @@ async def export_listings(
             statement = statement.where(no_detail, func.length(StoreListing.store_item_id) >= 6)
         else:
             statement = statement.where(no_detail, func.length(StoreListing.store_item_id) < 6)
-    rows = list((await session.scalars(statement)).all())
+    try:
+        async with asyncio.timeout(30):
+            rows = list((await session.execute(statement)).all())
+    except TimeoutError:
+        raise HTTPException(status_code=503, detail="导出查询超时，请缩小筛选范围或分页重试") from None
 
     if dedup:
         # 同来源+归一化名称+版本一致的纯副本只保留最新一条
         seen: set[tuple[str, str, str]] = set()
-        deduped: list[StoreListing] = []
+        deduped = []
         for r in rows:
             key = (r.source, r.normalized_name or r.name, r.version_claimed or "")
             if key in seen:
@@ -721,7 +780,11 @@ async def export_listings(
     return Response(
         content=buffer.getvalue(),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="listings.csv"'},
+        headers={
+            "Content-Disposition": 'attachment; filename="listings.csv"',
+            "X-Export-Limit": str(limit),
+            "X-Export-Offset": str(offset),
+        },
     )
 
 
@@ -730,11 +793,19 @@ async def list_software(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
     q: str | None = None,
+    include_retired: bool = False,
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
 ) -> list[SoftwareEntity]:
     del user
-    statement = select(SoftwareEntity).order_by(desc(SoftwareEntity.last_seen_at)).offset(offset).limit(limit)
+    statement = select(SoftwareEntity).order_by(desc(SoftwareEntity.last_seen_at), SoftwareEntity.id).offset(offset).limit(limit)
+    if not include_retired:
+        statement = statement.where(
+            select(StoreListing.id).where(
+                StoreListing.software_id == SoftwareEntity.id,
+                StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
+            ).exists()
+        )
     if q:
         statement = statement.where(SoftwareEntity.canonical_name.ilike(f"%{like_escape(q.strip())}%", escape="\\"))
     return list((await session.scalars(statement)).all())
@@ -745,10 +816,13 @@ async def list_crawl_runs(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
     source: str | None = None,
+    include_retired: bool = False,
     limit: int = Query(50, ge=1, le=500),
 ) -> list[CrawlRun]:
     del user
-    statement = select(CrawlRun).order_by(desc(CrawlRun.started_at)).limit(limit)
+    statement = select(CrawlRun).order_by(desc(CrawlRun.started_at), CrawlRun.id).limit(limit)
+    if not include_retired:
+        statement = statement.where(CrawlRun.source.in_(ACTIVE_SOURCE_KEYS))
     if source:
         statement = statement.where(CrawlRun.source == source)
     return list((await session.scalars(statement)).all())
@@ -759,31 +833,31 @@ async def list_source_states(
     user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)
 ) -> list[SourceState]:
     del user
-    for source in COLLECTOR_TYPES:
+    for source in ACTIVE_SOURCE_KEYS:
         await ensure_source_state(session, source)
     await session.commit()
-    return list((await session.scalars(select(SourceState).order_by(SourceState.source))).all())
+    statement = select(SourceState).where(SourceState.source.in_(ACTIVE_SOURCE_KEYS)).order_by(SourceState.source)
+    return list((await session.scalars(statement)).all())
 
 
-SOURCE_SHORT_NAMES = {"tencent": "腾讯", "qihoo360": "360", "lenovo": "联想"}
+SOURCE_SHORT_NAMES = active_source_short_names()
 
 
 @router.get("/sources")
 async def list_catalog_sources(user: User = Depends(get_current_user)) -> dict[str, list[dict[str, str]]]:
     """Catalog source registry for the dashboard filter dropdowns.
 
-    `store` lists the live store collectors (dynamic: adding a collector to
-    COLLECTOR_TYPES automatically surfaces it here); `extended` adds the
-    non-store sources the notification-rule picker offers.
+    `store` lists active store collectors from the canonical source registry;
+    `extended` adds the non-store sources offered by notification rules.
     """
     del user
     store = [
         {
-            "key": source,
-            "name": CATALOG_SOURCE_NAMES.get(source, source),
-            "short": SOURCE_SHORT_NAMES.get(source, source),
+            "key": definition.key,
+            "name": definition.name,
+            "short": definition.short_name,
         }
-        for source in COLLECTOR_TYPES
+        for definition in ACTIVE_SOURCES
     ]
     return {
         "store": store,
@@ -803,8 +877,8 @@ async def list_source_health_samples(
     limit: int = Query(300, ge=1, le=2000),
 ) -> list[SourceHealthSample]:
     del user
-    if source not in COLLECTOR_TYPES:
-        raise HTTPException(status_code=404, detail="未知数据源")
+    if source not in ACTIVE_SOURCE_KEYS:
+        raise HTTPException(status_code=404, detail="未知或已下线的数据源")
     cutoff = utcnow() - timedelta(hours=hours)
     return list((await session.scalars(
         select(SourceHealthSample)
@@ -822,8 +896,8 @@ async def list_source_health_events(
     limit: int = Query(100, ge=1, le=1000),
 ) -> list[SourceHealthEvent]:
     del user
-    if source not in COLLECTOR_TYPES:
-        raise HTTPException(status_code=404, detail="未知数据源")
+    if source not in ACTIVE_SOURCE_KEYS:
+        raise HTTPException(status_code=404, detail="未知或已下线的数据源")
     return list((await session.scalars(
         select(SourceHealthEvent).where(SourceHealthEvent.source == source).order_by(desc(SourceHealthEvent.created_at)).limit(limit)
     )).all())
@@ -837,8 +911,8 @@ async def get_source_health_summary(
     hours: int = Query(24, ge=1, le=720),
 ) -> dict[str, Any]:
     del user
-    if source not in COLLECTOR_TYPES:
-        raise HTTPException(status_code=404, detail="未知数据源")
+    if source not in ACTIVE_SOURCE_KEYS:
+        raise HTTPException(status_code=404, detail="未知或已下线的数据源")
     snapshot = await source_health_snapshot(session, source, hours=hours)
     state_row = snapshot.pop("state")
     return {**snapshot, "state": SourceStateOut.model_validate(state_row).model_dump(mode="json")}
@@ -853,8 +927,8 @@ async def probe_source_now(
 ) -> dict[str, Any]:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
-    if source not in COLLECTOR_TYPES:
-        raise HTTPException(status_code=404, detail="未知数据源")
+    if source not in ACTIVE_SOURCE_KEYS:
+        raise HTTPException(status_code=404, detail="未知或已下线的数据源")
     await write_audit(session, action="source.probe_requested", user=user, request=request, resource_type="source", resource_id=source)
     await session.commit()
     result = await run_source_probe(source, manual=True)
@@ -878,8 +952,8 @@ async def cooldown_source(
 ) -> SourceState:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
-    if source not in COLLECTOR_TYPES:
-        raise HTTPException(status_code=404, detail="未知数据源")
+    if source not in ACTIVE_SOURCE_KEYS:
+        raise HTTPException(status_code=404, detail="未知或已下线的数据源")
     row = await manual_cooldown(session, source, minutes=payload.minutes, reason=payload.reason)
     await write_audit(session, action="source.cooldown", user=user, request=request, resource_type="source", resource_id=source, metadata=payload.model_dump())
     await session.commit()
@@ -896,8 +970,8 @@ async def half_open_source(
 ) -> SourceState:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
-    if source not in COLLECTOR_TYPES:
-        raise HTTPException(status_code=404, detail="未知数据源")
+    if source not in ACTIVE_SOURCE_KEYS:
+        raise HTTPException(status_code=404, detail="未知或已下线的数据源")
     row = await force_half_open(session, source)
     await write_audit(session, action="source.half_open", user=user, request=request, resource_type="source", resource_id=source)
     await session.commit()
@@ -916,8 +990,8 @@ async def change_source_mode(
 ) -> SourceState:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
-    if source not in COLLECTOR_TYPES:
-        raise HTTPException(status_code=404, detail="未知数据源")
+    if source not in ACTIVE_SOURCE_KEYS:
+        raise HTTPException(status_code=404, detail="未知或已下线的数据源")
     mapping = {
         "enable": SourceHealthStatus.HEALTHY,
         "healthy": SourceHealthStatus.HEALTHY,
@@ -943,8 +1017,8 @@ async def patch_source_policy(
 ) -> SourceState:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
-    if source not in COLLECTOR_TYPES:
-        raise HTTPException(status_code=404, detail="未知数据源")
+    if source not in ACTIVE_SOURCE_KEYS:
+        raise HTTPException(status_code=404, detail="未知或已下线的数据源")
     changes = payload.model_dump(exclude_none=True)
     row = await update_source_policy(session, source, changes)
     await write_audit(session, action="source.policy_updated", user=user, request=request, resource_type="source", resource_id=source, metadata=changes)
@@ -988,8 +1062,8 @@ async def trigger_crawl(
 ) -> CrawlRunOut:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
-    if source not in COLLECTOR_TYPES:
-        raise HTTPException(status_code=404, detail=f"未知数据源：{source}")
+    if source not in ACTIVE_SOURCE_KEYS:
+        raise HTTPException(status_code=404, detail=f"未知或已下线的数据源：{source}")
     await write_audit(session, action="source.crawl_requested", user=user, request=request, resource_type="source", resource_id=source)
     await session.commit()
     # 预检查来源租约：持有者是存活进程时立即返回 skipped（与 run_collector 同逻辑），
@@ -1084,8 +1158,8 @@ async def reset_baseline(
 ) -> dict[str, str]:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
-    if source not in COLLECTOR_TYPES:
-        raise HTTPException(status_code=404, detail=f"未知数据源：{source}")
+    if source not in ACTIVE_SOURCE_KEYS:
+        raise HTTPException(status_code=404, detail=f"未知或已下线的数据源：{source}")
     state = await session.get(SourceState, source)
     if state is None:
         state = SourceState(source=source)
@@ -1554,6 +1628,7 @@ async def update_team_user(
         setattr(row, key, value)
     if password:
         row.password_hash = hash_password(password)
+        row.token_version = (row.token_version or 0) + 1
     if row.id == user.id and row.is_active is False:
         raise HTTPException(status_code=400, detail="不能停用当前登录账号")
     await write_audit(session, action="team.user_updated", user=user, request=request, resource_type="user", resource_id=row.id)
@@ -1690,9 +1765,11 @@ async def system_config(
         "environment": settings.environment,
         "warnings": settings.production_warnings() if user.role in {UserRole.OWNER, UserRole.ADMIN} else [],
         "sources": {
-            "tencent": {"enabled": settings.tencent_enabled, "interval_minutes": settings.tencent_interval_minutes},
-            "qihoo360": {"enabled": settings.qihoo360_enabled, "interval_minutes": settings.qihoo360_interval_minutes},
-            "lenovo": {"enabled": settings.lenovo_enabled, "interval_minutes": settings.lenovo_interval_minutes},
+            definition.key: {
+                "enabled": getattr(settings, definition.enabled_setting),
+                "interval_minutes": getattr(settings, definition.interval_setting),
+            }
+            for definition in ACTIVE_SOURCES
         },
         "environment_channels": settings.enabled_notification_channels(),
         "notifications_enabled": settings.notifications_enabled,

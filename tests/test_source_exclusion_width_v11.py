@@ -37,6 +37,7 @@ def alembic_env(tmp_path, monkeypatch):
     teardown 恢复 env 后再清一次，防止 tmp 地址泄漏给后续测试。
     """
     cfg = Config(str(ROOT / "alembic.ini"))
+    cfg.attributes["configure_logger"] = False
     cfg.set_main_option("script_location", str(ROOT / "alembic"))
 
     class _Env:

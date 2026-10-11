@@ -32,11 +32,15 @@ from app.models import (
     NotificationChannel,
     NotificationOutbox,
     SoftwareEntity,
+    StoreListing,
     SoftwareHeatRun,
     SoftwareHeatSettings,
     SoftwareHeatSnapshot,
 )
 from app.security import decrypt_secret
+
+from app.source_registry import ACTIVE_SOURCE_KEYS, RETIRED_SOURCE_KEYS
+from app.timeutil import ensure_utc, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -49,18 +53,6 @@ FENGCHAO_REGIONS = [
     23000, 24000, 25000, 26000, 27000, 28000, 29000, 30000, 31000, 32000,
     33000, 34000, 35000, 36000, 300000,
 ]
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def ensure_utc(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
 
 
 # --------------------------------------------------------------------------
@@ -181,7 +173,19 @@ def _clean_keyword(raw: str) -> str:
 async def collect_keywords(session: Any, limit: int | None = None) -> list[tuple[str, str]]:
     """Fresh full snapshot of software entity names (requirement: never reuse a
     previous keyword list; new software must be covered by the current run)."""
-    stmt = select(SoftwareEntity.id, SoftwareEntity.canonical_name)
+    # Keep independent/manual entities, but never query products known only
+    # through retired stores. Shared entities with an active listing stay live.
+    retired_listing = select(StoreListing.id).where(
+        StoreListing.software_id == SoftwareEntity.id,
+        StoreListing.source.in_(RETIRED_SOURCE_KEYS),
+    ).exists()
+    active_listing = select(StoreListing.id).where(
+        StoreListing.software_id == SoftwareEntity.id,
+        StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
+    ).exists()
+    stmt = select(SoftwareEntity.id, SoftwareEntity.canonical_name).where(
+        or_(~retired_listing, active_listing)
+    ).order_by(SoftwareEntity.id)
     if limit:
         stmt = stmt.limit(limit)
     rows = list((await session.execute(stmt)).all())

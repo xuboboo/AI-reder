@@ -9,6 +9,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+from app.collectors import COLLECTOR_TYPES
 from app.config import get_settings
 from app.db import SessionLocal, init_db
 from app.models import CrawlRun, CrawlStatus, SourceState
@@ -19,6 +20,7 @@ from app.services.collector_runner import (
     run_collector,
 )
 from app.services.heartbeat import heartbeat_context
+from app.source_registry import SOURCE_REGISTRY
 
 logger = logging.getLogger(__name__)
 
@@ -244,17 +246,14 @@ async def scheduler_loop() -> None:
     settings = get_settings()
     await init_db()
     loop = asyncio.get_running_loop()
+    source_definitions = [SOURCE_REGISTRY[source] for source in COLLECTOR_TYPES]
     intervals = {
-        "tencent": max(settings.tencent_interval_minutes, 1) * 60,
-        "qihoo360": max(settings.qihoo360_interval_minutes, 1) * 60,
-        "lenovo": max(settings.lenovo_interval_minutes, 1) * 60,
-        "microsoft": max(settings.microsoft_interval_minutes, 1) * 60,
+        definition.key: max(int(getattr(settings, definition.interval_setting)), 1) * 60
+        for definition in source_definitions
     }
     enabled = {
-        "tencent": settings.tencent_enabled,
-        "qihoo360": settings.qihoo360_enabled,
-        "lenovo": settings.lenovo_enabled,
-        "microsoft": settings.microsoft_enabled,
+        definition.key: bool(getattr(settings, definition.enabled_setting, True))
+        for definition in source_definitions
     }
     next_run = {source: 0.0 for source in intervals}
     independent_schedule = bool(getattr(settings, "collector_independent_schedule", False))
@@ -265,27 +264,17 @@ async def scheduler_loop() -> None:
     # Hot lane mirrors the watch lane: one background task per source, with
     # hot_running as the single-source re-entry debounce. Only used when
     # settings.hot_recheck_background is on.
-    hot_running = {"tencent": False, "qihoo360": False, "lenovo": False}
+    hot_running = {source: False for source in COLLECTOR_TYPES}
     hot_tasks: set[asyncio.Task] = set()
-    # Watch lane: operator-curated list, staggered per source so both never
-    # run at once, backgrounded (a 3000-item run would block the loop for
-    # ~40+ min otherwise). 0 disables the lane entirely.
+    # Watch lane: operator-curated list, staggered per active source so passes
+    # interleave instead of piling up at one instant.
     watch_recheck_seconds = max(settings.watch_recheck_minutes, 1) * 60
+    offsets = {"tencent": 0, "qihoo360": 1800, "lenovo": 2700}
     next_watch = {
-        "tencent": 0.0,
-        "qihoo360": loop.time() + 1800 if watch_recheck_seconds > 0 else 0.0,
-        # Lenovo joins the watch lane staggered between qihoo360 and microsoft
-        # so the passes interleave instead of piling up at one instant.
-        "lenovo": loop.time() + 2700 if watch_recheck_seconds > 0 else 0.0,
-        # Stagger microsoft behind qihoo360 so the two never overlap.
-        "microsoft": loop.time() + 3600 if watch_recheck_seconds > 0 else 0.0,
+        source: loop.time() + offsets.get(source, 0) if watch_recheck_seconds > 0 else 0.0
+        for source in COLLECTOR_TYPES
     }
-    watch_running = {
-        "tencent": False,
-        "qihoo360": False,
-        "lenovo": False,
-        "microsoft": False,
-    }
+    watch_running = {source: False for source in COLLECTOR_TYPES}
     # asyncio keeps only a weak reference to a running task: without a strong
     # one here the watch pass can be garbage-collected mid-run.
     watch_tasks: set[asyncio.Task] = set()
@@ -371,12 +360,7 @@ async def scheduler_loop() -> None:
                 # Fast-lane: re-check hot lists between full rounds so popular
                 # software build-level updates surface within ~1h, not ~4h. All
                 # sources share one cadence but keep independent candidate sets.
-                if (
-                    enabled["tencent"]
-                    or enabled["qihoo360"]
-                    or enabled["lenovo"]
-                    or enabled["microsoft"]
-                ) and now >= next_hot_recheck:
+                if any(enabled.values()) and now >= next_hot_recheck:
                     if settings.hot_recheck_background:
                         # Backgrounded like the watch lane: a 3×300-detail pass
                         # (minutes at request pacing) must not freeze due full
@@ -385,7 +369,7 @@ async def scheduler_loop() -> None:
                         # stays stable (interval, not interval + pass time);
                         # single-source re-entry is debounced by hot_running.
                         next_hot_recheck = now + hot_recheck_seconds
-                        for hot_source in ("tencent", "qihoo360", "lenovo"):
+                        for hot_source in COLLECTOR_TYPES:
                             if not enabled.get(hot_source) or hot_running[hot_source]:
                                 continue
                             hot_running[hot_source] = True
@@ -396,7 +380,7 @@ async def scheduler_loop() -> None:
                         # Legacy inline path: sequential awaits keep strict
                         # ordering but block the loop; kept verbatim behind the
                         # switch as a one-flip rollback.
-                        for hot_source in ("tencent", "qihoo360", "lenovo"):
+                        for hot_source in COLLECTOR_TYPES:
                             if not enabled.get(hot_source):
                                 continue
                             try:
@@ -408,7 +392,7 @@ async def scheduler_loop() -> None:
                 # Watch lane: fire per source as an independent task so a long
                 # watch run never delays hot rechecks or full crawls.
                 if watch_recheck_seconds > 0:
-                    for w_source in ("tencent", "qihoo360", "lenovo", "microsoft"):
+                    for w_source in COLLECTOR_TYPES:
                         if not enabled.get(w_source):
                             continue
                         if now >= next_watch[w_source] and not watch_running[w_source]:

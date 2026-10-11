@@ -1,5 +1,7 @@
 # 系统架构
 
+当前版本与部署验收见 [AUDIT_20261011.md](AUDIT_20261011.md)。来源生命周期由 `app/source_registry.py` 统一定义。
+
 ## 1. 架构目标
 
 - 前台请求不执行慢速采集、Excel 解析或版本解析。
@@ -64,7 +66,7 @@ radar.task.search.windows
 ### Schedulers
 
 - Monitor Scheduler：领取到期自定义软件，并创建检查任务。
-- Collector Scheduler：执行腾讯、360 目录发现。
+- Collector Scheduler：执行腾讯、360、联想目录发现；微软采集器代码保留，但 retired 来源不会被调度。
 
 ## 3. 任务状态机
 

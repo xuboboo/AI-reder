@@ -45,6 +45,7 @@ def migrated_db_url(tmp_path, monkeypatch) -> str:
 
 def _alembic_config() -> Config:
     cfg = Config(str(ROOT / "alembic.ini"))
+    cfg.attributes["configure_logger"] = False
     # script_location 写绝对路径，让测试不依赖 pytest 的启动目录。
     cfg.set_main_option("script_location", str(ROOT / "alembic"))
     return cfg

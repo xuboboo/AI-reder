@@ -3,12 +3,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-from datetime import datetime
+from app.timeutil import utcnow
 from pathlib import Path
 
 from sqlalchemy import delete, select, update
 
 from app.collectors import COLLECTOR_TYPES
+from app.source_registry import ACTIVE_SOURCE_KEYS, active_source_short_names
 from app.db import SessionLocal, init_db
 from app.models import SourceExclusion, SourceState, StoreListing, WatchedItem
 from app.scheduler import scheduler_loop
@@ -36,7 +37,7 @@ async def _main() -> None:
     )
 
     crawl = subparsers.add_parser("crawl", help="Run a collector once")
-    crawl.add_argument("source", choices=["all", *COLLECTOR_TYPES.keys()])
+    crawl.add_argument("source", choices=["all", *ACTIVE_SOURCE_KEYS])
 
     subparsers.add_parser("scheduler", help="Run the recurring collector scheduler")
     subparsers.add_parser("notify-once", help="Deliver due notification outbox rows once")
@@ -44,7 +45,7 @@ async def _main() -> None:
 
     baseline = subparsers.add_parser("baseline", help="Inspect or reset source baselines")
     baseline.add_argument("action", choices=["status", "reset"])
-    baseline.add_argument("source", nargs="?", choices=[*COLLECTOR_TYPES.keys()])
+    baseline.add_argument("source", nargs="?", choices=[*ACTIVE_SOURCE_KEYS])
 
     exclusions = subparsers.add_parser(
         "exclusions",
@@ -53,17 +54,17 @@ async def _main() -> None:
     ex_sub = exclusions.add_subparsers(dest="ex_action", required=True)
     ex_sub.add_parser("list", help="Show all exclusions")
     ex_add = ex_sub.add_parser("add", help="Exclude a store item from collection")
-    ex_add.add_argument("source", choices=[*COLLECTOR_TYPES.keys()])
+    ex_add.add_argument("source", choices=[*ACTIVE_SOURCE_KEYS])
     ex_add.add_argument("store_item_id")
     ex_add.add_argument("--reason", default=None)
     ex_rm = ex_sub.add_parser("remove", help="Stop excluding a store item")
-    ex_rm.add_argument("source", choices=[*COLLECTOR_TYPES.keys()])
+    ex_rm.add_argument("source", choices=[*ACTIVE_SOURCE_KEYS])
     ex_rm.add_argument("store_item_id")
     ex_import = ex_sub.add_parser(
         "import-backup",
         help="Import store_item_ids from a backup JSON (e.g. data/backups/dead_listings.json)",
     )
-    ex_import.add_argument("source", choices=[*COLLECTOR_TYPES.keys()])
+    ex_import.add_argument("source", choices=[*ACTIVE_SOURCE_KEYS])
     ex_import.add_argument("backup_file")
     ex_import.add_argument("--reason", default="imported from bulk cleanup")
 
@@ -90,7 +91,7 @@ async def _main() -> None:
             raise SystemExit(
                 "拒绝执行：seed-demo 会写入假数据（example.com）。\n"
                 "若仅用于 UI 联调，请加参数：python -m app.cli seed-demo --i-know-this-is-fake\n"
-                "真实数据请用：python -m app.cli crawl tencent|qihoo360|lenovo|microsoft 或后台「采集」按钮。"
+                "真实数据请用：python -m app.cli crawl tencent|qihoo360|lenovo 或后台「采集」按钮。"
             )
         await bootstrap_default_workspace()
         print(json.dumps(await seed_demo_data(), ensure_ascii=False, indent=2))
@@ -248,7 +249,7 @@ async def _main() -> None:
             ]
             matches, unmatched = match_names(names, listings)
 
-            by_source: dict[str, int] = {"tencent": 0, "qihoo360": 0, "lenovo": 0, "microsoft": 0}
+            by_source: dict[str, int] = {source: 0 for source in ACTIVE_SOURCE_KEYS}
             matched_entries: dict[str, list[dict]] = {}
             for m in matches:
                 for h in m.hits:
@@ -257,7 +258,7 @@ async def _main() -> None:
                         {"source": h.source, "sid": h.store_item_id, "name": h.name}
                     )
 
-            now = datetime.utcnow().strftime("%Y%m%d_%H%M")
+            now = utcnow().strftime("%Y%m%d_%H%M")
             report = Path(r"C:\Users\YDSD\Desktop") / f"watch-import报告_{now}.txt"
             report_lines = [
                 "PC Software Radar — 关注名单导入报告",
@@ -265,7 +266,10 @@ async def _main() -> None:
                 f"总行数: {len(names)}",
                 f"去重后唯一名字: {len(matches) + len(unmatched)}",
                 f"匹配成功: {len(matches)} 个名字",
-                f"  腾讯命中: {by_source.get('tencent', 0)} 条 / 360命中: {by_source.get('qihoo360', 0)} 条 / 联想: {by_source.get('lenovo', 0)} 条 / 微软应用商店: {by_source.get('microsoft', 0)} 条",
+                "  " + " / ".join(
+                    f"{active_source_short_names().get(source, source)}命中: {by_source.get(source, 0)} 条"
+                    for source in ACTIVE_SOURCE_KEYS
+                ),
                 f"未匹配: {len(unmatched)} 个名字",
                 "",
                 "【匹配明细】",
@@ -345,7 +349,7 @@ async def _main() -> None:
             return
 
     if args.command == "crawl":
-        sources = list(COLLECTOR_TYPES) if args.source == "all" else [args.source]
+        sources = list(ACTIVE_SOURCE_KEYS) if args.source == "all" else [args.source]
         for source in sources:
             run = await run_collector(source)
             print(

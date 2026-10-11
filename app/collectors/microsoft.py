@@ -581,7 +581,7 @@ class MicrosoftStoreCollector(BaseCollector):
                     collected.setdefault(
                         pid,
                         CollectedItem(
-                            source=self.source, store_item_id=pid,
+                            source=self.source, store_item_id=pid, name=pid,
                             raw_metadata={"list_source": "new_releases"},
                         ),
                     )

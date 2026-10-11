@@ -41,11 +41,9 @@ from app.services.normalization import normalize_name, like_escape
 from app.routing import monitor_subject, search_subject
 from app.tasks import create_task
 
+from app.timeutil import utcnow
+
 router = APIRouter(prefix="/api/v1", tags=["software-library"])
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def safe_csv_cell(value: Any) -> Any:

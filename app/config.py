@@ -4,10 +4,13 @@ import json
 import secrets
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import Field, field_validator
+from dotenv import dotenv_values
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.version import __version__
 
 
 class Settings(BaseSettings):
@@ -18,8 +21,27 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    # Environment variables used by Docker Compose but not consumed directly
+    # by pydantic-settings. They are allowed in .env without being mistaken
+    # for misspelled application settings.
+    COMPOSE_ENV_KEYS: ClassVar[frozenset[str]] = frozenset({
+        "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD",
+        "NATS_USER", "NATS_PASSWORD", "NATS_WORKER_PASSWORD",
+        "NATS_BIND_ADDRESS", "NATS_CLIENT_PORT",
+        "NATS_MONITOR_BIND_ADDRESS", "NATS_MONITOR_PORT",
+        "PROMETHEUS_BIND_ADDRESS", "PROMETHEUS_PORT", "RADAR_DOMAIN",
+        "API_WORKERS", "PROXY_TRUSTED_IPS", "APP_PORT",
+    })
+
+    @field_validator("app_version")
+    @classmethod
+    def version_must_match_release(cls, value: str) -> str:
+        if value != __version__:
+            raise ValueError("APP_VERSION must match app.version.__version__; remove the override when upgrading")
+        return value
+
     app_name: str = "PC Software Radar"
-    app_version: str = "6.0.1"
+    app_version: str = __version__
     environment: str = "development"
     database_url: str = "sqlite+aiosqlite:///./data/radar.db"
     snapshot_dir: Path = Path("./data/snapshots")
@@ -47,6 +69,8 @@ class Settings(BaseSettings):
     bootstrap_admin_email: str = "admin@example.com"
     bootstrap_admin_password: str = "ChangeMe123!"
     bootstrap_admin_name: str = "管理员"
+    # Reserved compatibility field: self-service registration has no route in
+    # this self-hosted release; only owners create accounts through /team.
     allow_public_registration: bool = False
     trusted_hosts: list[str] = Field(default_factory=lambda: ["*"])
 
@@ -89,6 +113,8 @@ class Settings(BaseSettings):
     # Category pages are JS-rendered past page 1; the canonical full-inventory
     # source is the luban getSoftList API (used in collect()). Sitemap stays
     # empty: it only lists a subset and would reintroduce de-listed ids.
+    # Deprecated compatibility field, intentionally unused: the canonical
+    # list API already covers the catalog; setting this emits a diagnostic.
     tencent_sitemap_url: str = ""
     # Detail pages fetched per run for sitemap-only candidates; catalog backfill
     # completes over several runs, then steady-state cost drops to new items only.
@@ -231,7 +257,9 @@ class Settings(BaseSettings):
     # microsoft_detail_budget ids per crawl cost only budget/batch requests.
     # The collector re-reads the workbook every crawl; replace the file to
     # add/remove apps.
-    microsoft_enabled: bool = True
+    # Retired collector compatibility settings. These values are retained for
+    # parser/backfill tests only; source_registry.py controls runtime lifecycle.
+    microsoft_enabled: bool = False
     microsoft_interval_minutes: int = 120
     microsoft_list_file: Path = Path("./data/microsoft_store_list.xlsx")
     microsoft_displaycatalog_base: str = "https://displaycatalog.mp.microsoft.com"
@@ -582,7 +610,6 @@ class Settings(BaseSettings):
             ("tencent", self.tencent_detail_poll_budget, "TENCENT_SITEMAP_DETAIL_BUDGET"),
             ("qihoo360", self.qihoo360_detail_poll_budget, "QIHOO360_DETAIL_BUDGET"),
             ("lenovo", self.lenovo_detail_poll_budget, "LENOVO_DETAIL_BUDGET"),
-            ("microsoft", self.microsoft_detail_poll_budget, "MICROSOFT_DETAIL_BUDGET"),
         ):
             cap = self.detail_poll_effective_cap(source)
             if poll_budget > cap:
@@ -593,11 +620,37 @@ class Settings(BaseSettings):
                 )
         return warnings
 
+    def unknown_env_keys(self, env_path: Path | None = None) -> list[str]:
+        """Return .env keys ignored by Settings and not owned by Compose.
+
+        pydantic-settings intentionally ignores extras for compatibility with
+        Compose-only variables. Reporting the names prevents a misspelled
+        application setting from silently becoming a default, without ever
+        exposing values.
+        """
+        path = env_path or Path(".env")
+        if not path.is_file():
+            return []
+        try:
+            keys = dotenv_values(path, encoding="utf-8-sig", interpolate=False).keys()
+        except UnicodeDecodeError:
+            return ["<invalid UTF-8 .env>"]
+        known = {name.upper() for name in type(self).model_fields}
+        known.update(self.COMPOSE_ENV_KEYS)
+        return sorted({key.upper() for key in keys if key.upper() not in known})
+
     def production_warnings(self) -> list[str]:
         warnings: list[str] = []
+        if self.allow_public_registration:
+            warnings.append("ALLOW_PUBLIC_REGISTRATION 是预留兼容配置；当前版本仅支持所有者创建成员")
+        if self.tencent_sitemap_url:
+            warnings.append("TENCENT_SITEMAP_URL 是已废弃配置；腾讯目录仅使用列表 API")
         if self.webhook_signing_secret == "" and self.generic_webhook_url:
             warnings.append("WEBHOOK_SIGNING_SECRET should be configured for signed generic webhooks")
         warnings.extend(self.detail_poll_budget_warnings())
+        unknown = self.unknown_env_keys()
+        if unknown:
+            warnings.append(".env 中未识别的配置键（仅显示键名）：" + ", ".join(unknown[:20]))
         return warnings
 
     @staticmethod

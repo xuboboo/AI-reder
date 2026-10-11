@@ -14,11 +14,9 @@ from app.routing import monitor_subject
 from app.services.heartbeat import heartbeat_context
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+from app.timeutil import utcnow
+
 logger = logging.getLogger(__name__)
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 async def schedule_due_once() -> int:

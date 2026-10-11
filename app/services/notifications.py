@@ -28,17 +28,15 @@ from app.models import (
     WatchRule,
 )
 from app.security import decrypt_secret
+from app.source_registry import RETIRED_SOURCE_KEYS, active_source_names
+from app.timeutil import utcnow
 
 logger = logging.getLogger(__name__)
 # Webhook 渠道手动跟随重定向的上限：每一跳都要重新过 SSRF 校验，超限视为
 # 配置错误。单行发送预算（_per_row_send_budget_seconds）也按它推算，因此
 # 调整这个值会同步改变 claim 死线的长度。
 WEBHOOK_MAX_REDIRECTS = 5
-SOURCE_NAMES = {
-    "tencent": "腾讯软件中心",
-    "qihoo360": "360 软件开放平台",
-    "lenovo": "联想应用商店",
-}
+SOURCE_NAMES = active_source_names()
 EVENT_NAMES = {
     EventType.STORE_FIRST_SEEN.value: "发现新软件",
     EventType.STORE_VERSION_CHANGED.value: "软件版本更新",
@@ -65,10 +63,6 @@ class DeliveryResult:
     response_text: str
 
 
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
 def _event_is_enabled(event_type: EventType, settings: Settings) -> bool:
     return {
         EventType.STORE_FIRST_SEEN: settings.notify_new_software,
@@ -80,6 +74,8 @@ def _event_is_enabled(event_type: EventType, settings: Settings) -> bool:
 
 
 def _matches_global_filters(listing: StoreListing, settings: Settings) -> bool:
+    if listing.source in RETIRED_SOURCE_KEYS:
+        return False
     if settings.notification_source_allowlist and listing.source not in settings.notification_source_allowlist:
         return False
     if settings.notification_name_keywords:
@@ -571,6 +567,13 @@ async def process_pending_once(settings: Settings | None = None) -> dict[str, in
                 # claim 时的 attempt_count 快照：下方 CAS 用它证明行没有被
                 # 二次领取（二次领取会把它 +1）。
                 expected_attempts = row.attempt_count
+                if (row.payload_json or {}).get("source") in RETIRED_SOURCE_KEYS:
+                    won = await _complete_outbox_row(session, row.id, expected_attempts, {
+                        "status": NotificationStatus.DEAD,
+                        "last_error": "source retired: delivery suppressed; historical payload retained",
+                    })
+                    result["dead" if won else "lost"] += 1
+                    continue
                 try:
                     if row.channel_id:
                         channel = await session.get(NotificationChannel, row.channel_id)

@@ -254,7 +254,7 @@ button.mobile-menu { display: grid; }
 .source-health-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .source-health-name { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; }
 .source-logo { width: 27px; height: 27px; border-radius: 8px; display: grid; place-items: center; font-size: 10px; color: white; font-weight: 800; }
-.source-logo.tencent { background: #2785f6; }.source-logo.qihoo360 { background: #20b667; }.source-logo.lenovo { background: #e60012; }.source-logo.microsoft { background: #0067b8; }
+.source-logo.tencent { background: #2785f6; }.source-logo.qihoo360 { background: #20b667; }.source-logo.lenovo { background: #e60012; }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted-2); }
 .status-dot.healthy { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
 .status-dot.waiting { background: var(--orange); box-shadow: 0 0 0 3px var(--orange-soft); }
