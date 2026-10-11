@@ -61,6 +61,10 @@ _DETAIL_STATE_WINDOW = 12000
 _DETAIL_MAX_ANCHORS = 5
 
 DETAIL_URL_TEMPLATE = "https://apps.microsoft.com/detail/{pid}?hl=zh-CN&gl=CN"
+# 审计 M-2（2026-10-10）：商店"新发布"榜单页——自动发现通道的数据源
+NEW_RELEASES_URL = "https://apps.microsoft.com/store/category/new?hl=zh-CN&gl=CN"
+# 榜单页的详情链接形态（12~14 位小写字母数字产品 id）
+_NEW_RELEASE_PID_RE = re.compile(r"/detail/([0-9a-z]{12,14})[?\"\\)]")
 # A burst of consecutive 403s means the store detail host is blocking the
 # fallback channel, not that each individual product is independently bad.
 # Stop that run's remaining HTML fallbacks after a small confirmation window;
@@ -531,6 +535,22 @@ class MicrosoftStoreCollector(BaseCollector):
             base.version_claimed = version
         base.raw_metadata["detail_verified"] = True
         return base
+    async def _fetch_new_release_pids(self) -> set[str]:
+        """审计 M-2（2026-10-10）：抓取商店"新发布"榜单页并提取产品 id。
+
+        榜单页是 React 应用，产品列表在服务端渲染的首屏 HTML 中（实测
+        /store/category/new 返回 200 且含 22 个 /detail/ 链接）。抓取失败
+        返回空集合——调用方降级为仅工作簿主通道，不影响主发现流程。"""
+        async with httpx.AsyncClient(
+            timeout=20,
+            follow_redirects=True,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+        ) as client:
+            response = await client.get(NEW_RELEASES_URL)
+            response.raise_for_status()
+            body = response.text or ""
+        return set(_NEW_RELEASE_PID_RE.findall(body))
+
 
     # ------------------------------------------------------------------
     # Collection
@@ -541,6 +561,35 @@ class MicrosoftStoreCollector(BaseCollector):
         collected: dict[str, CollectedItem] = {}
         for item in rows:
             collected.setdefault(item.store_item_id, item)
+
+        # 审计 M-2（2026-10-10）：新发布发现通道——商店"新发布"榜单上的产品
+        # 自动进入发现管线，不再依赖运营手工维护工作簿。榜单 pid 不在
+        # collected（工作簿）也不在 known_ids（运营明确移除的行不复活）
+        # 时，作为无版本候选加入本轮（displaycatalog 批量富化补全元数据；
+        # 14 位 XP id 由详情回退兜底）。抓取失败不影响工作簿主通道。
+        if self.settings.microsoft_new_releases_enabled:
+            try:
+                new_pids = await self._fetch_new_release_pids()
+            except Exception as exc:
+                logger.warning("microsoft new-releases discovery failed: %s", exc)
+                new_pids = set()
+            fresh = sorted(
+                pid for pid in new_pids
+                if pid not in collected and pid not in self.known_ids
+            )
+            if fresh:
+                logger.info(
+                    "microsoft new-releases discovered %d new product ids: %s",
+                    len(fresh), fresh[:10],
+                )
+                for pid in fresh:
+                    collected.setdefault(
+                        pid,
+                        CollectedItem(
+                            source=self.source, store_item_id=pid,
+                            raw_metadata={"list_source": "new_releases"},
+                        ),
+                    )
 
         # Enrichment plan: genuinely new ids are ALWAYS enriched in the same
         # run (announcement freshness, same discipline as lenovo/qihoo360);

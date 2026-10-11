@@ -259,6 +259,10 @@ class Settings(BaseSettings):
     # Max detail-page fallback fetches per run; deferred ids stay unverified
     # and are retried first on the next run's poll rotation.
     microsoft_detail_fallback_budget: int = 1500
+    # 审计 M-2（2026-10-10）：商店"新发布"榜单自动发现通道开关——榜单上的
+    # 新产品自动进入发现管线，不再依赖运营手工维护 Excel 清单。抓取失败
+    # 自动降级为仅工作簿主通道。
+    microsoft_new_releases_enabled: bool = True
     # Per-id exponential backoff after the detail-page fallback answers 403
     # (bot protection): the id leaves the poll rotation until the window
     # lapses, then re-probes once — 6h doubling to the 7d cap means a doomed
