@@ -29,6 +29,10 @@ async def _ensure_states() -> None:
     settings = get_settings()
     async with SessionLocal() as session:
         for source in COLLECTOR_TYPES:
+            # 审计补丁（2026-10-11）：下线的源不再重建状态行——否则来源健康
+            # 中心/数据源页会复活已下线源（微软下线后 15:35 即复生一例）。
+            if not _source_enabled(settings, source):
+                continue
             await ensure_source_state(session, source, settings)
         await session.commit()
 
