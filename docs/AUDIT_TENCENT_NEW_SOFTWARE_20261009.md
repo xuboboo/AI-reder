@@ -348,3 +348,5 @@
 **M-3（长期）**：评估 displaycatalog 全目录枚举能力；如支持，微软可像其他三源一样全量自动发现。
 
 **M-4（顺手）**：enrichment 降级已连续多日每日交替（DEGRADED↔HEALTHY），displaycatalog 主通道正常、仅 apps.microsoft.com HTML 回退被封——已知且可接受，无需处理。
+
+**M-2 执行跟进（2026-10-11 00:5x，已上线）**：新发布自动发现通道已实现（commit 9d1eeab）——采集器每轮抓取商店新发布榜单页（/store/category/new，实测 200 + 22 个产品 id），榜单 pid 不在工作簿且不在目录的作为新发现候选进入 enrichment（displaycatalog 批量补全；14 位 XP id 详情回退兜底）。开关 microsoft_new_releases_enabled（默认开）、抓取失败自动降级仅工作簿主通道。回归测试 test_ms_new_releases_v12（pid 提取 + fresh 过滤）。09:24 CST 调度器重启已加载，下轮微软爬取即生效。
