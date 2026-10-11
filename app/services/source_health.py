@@ -32,7 +32,7 @@ from app.models import (
 )
 
 logger = logging.getLogger(__name__)
-SOURCE_NAMES = {"tencent": "腾讯软件中心", "qihoo360": "360 软件开放平台", "lenovo": "联想应用商店", "microsoft": "微软应用商店"}
+SOURCE_NAMES = {"tencent": "腾讯软件中心", "qihoo360": "360 软件开放平台", "lenovo": "联想应用商店"}
 
 
 @dataclass(slots=True)

@@ -38,7 +38,6 @@ SOURCE_NAMES = {
     "tencent": "腾讯软件中心",
     "qihoo360": "360 软件开放平台",
     "lenovo": "联想应用商店",
-    "microsoft": "微软应用商店",
 }
 EVENT_NAMES = {
     EventType.STORE_FIRST_SEEN.value: "发现新软件",
