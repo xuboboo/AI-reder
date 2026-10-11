@@ -20,6 +20,8 @@ cookies.txt
 .local-admin-credentials.txt
 *.log
 data/backups/
+# 数据源下线归档（本地产物，不入库）
+archives/
 data/imports/
 data/artifacts/
 data/nats/
