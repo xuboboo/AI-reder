@@ -21,6 +21,10 @@ $py = Join-Path $root ".venv\Scripts\python.exe"
 $logFile = Join-Path $root "logs\qihoo360-weekly.log"
 $lockFile = Join-Path $root "logs\qihoo360-weekly.lock"
 $auditDir = if ($env:Q360_AUDIT_DIR) { $env:Q360_AUDIT_DIR } else { "E:\radar-qihoo360\snapshots" }
+# 任务计划程序的默认 CWD 是 system32——脚本内全部相对路径（python 参数、
+# 快照输出、日志）必须锚定仓库根目录，否则 capture 直接找不到文件（
+# 2026-10-11 首跑即因此 exit 2）。
+Set-Location $root
 
 function Write-WeeklyLog([string]$message) {
     try {

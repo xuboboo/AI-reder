@@ -252,7 +252,21 @@ def capture(categories: list[tuple[str, str]] | None = None) -> Path:
                 except Exception as exc:
                     page_errors.append(f"{slug}: {url} ({exc})")
                     print(f"  page failed {slug}: {url} ({exc})", flush=True)
-                pg.wait_for_timeout(PAGE_DELAY_MS)
+                    # 崩溃韧性（2026-10-11）：渲染进程崩溃（TargetClosedError） 会毒化共享页面——重开新页继续剩余 url，而不是丢弃整轮。
+                    try:
+                        pg = ctx.new_page()
+                    except Exception as reopen_exc:
+                        page_errors.append(f"{slug}: page reopen failed ({reopen_exc})")
+                        break
+                try:
+                    pg.wait_for_timeout(PAGE_DELAY_MS)
+                except Exception as exc:
+                    page_errors.append(f"{slug}: delay interrupted ({exc})")
+                    try:
+                        pg = ctx.new_page()
+                    except Exception as reopen_exc:
+                        page_errors.append(f"{slug}: page reopen failed ({reopen_exc})")
+                        break
             category_stats[slug] = {
                 "name": name,
                 "data_total": 0,
@@ -293,6 +307,10 @@ def compare(snapshot_path: Path | None = None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
+    import sys as _sys
+    _root = Path(__file__).resolve().parent.parent
+    if str(_root) not in _sys.path:
+        _sys.path.insert(0, str(_root))
     from app.config import get_settings
     from app.db import SessionLocal
     from app.models import SourceExclusion, SourceState, StoreListing
