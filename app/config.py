@@ -335,6 +335,14 @@ class Settings(BaseSettings):
     # 播报质量日报（2026-10-10）：近 24 小时四项核心指标（死链率/重复播报/
     # 发现时延/conflict 候选）每日一条推送，channel_key 按天去重。
     quality_report_enabled: bool = True
+    # 审计 N-1（2026-10-10，360 专项）：仅 detail_url 变化的事件静默化——
+    # 310 个无链接行被走查逐步补齐详情链接时产生 375 条事件刷屏。列值照常
+    # 更新，只是不发事件。与 description-only 抑制对称。
+    events_suppress_detailurl_only: bool = False
+    # 审计 N-2（2026-10-10，三源共有缺口）：版本事件无洪泛帽——上游批量
+    # 更新时 feed 会刷屏。每源单日 version 事件达到该上限后静默（列值照常
+    # 更新），次日自动恢复。0 = 关闭（默认，当前峰值 23/天远未触发）。
+    version_events_daily_cap_per_source: int = 0
     # Opt-in softening of the 48h init-tail blind window. Off (default): rows
     # first seen inside the window are marked announced-silently forever — a
     # genuine product entering the catalog in that window is never announced

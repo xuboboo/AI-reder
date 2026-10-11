@@ -4048,6 +4048,32 @@ async def _upsert_item(
     ):
         await session.flush()
         return UpsertOutcome("changed")
+    # 审计 N-1（2026-10-10，360 专项）：仅 detail_url 变化的事件静默化——
+    # 310 个无链接行被走查逐步补齐链接时产生 375 条事件刷屏（占元数据事件
+    # 77%）。列值照常更新，只是不发事件。与 description-only 抑制对称。
+    if (
+        getattr(settings, "events_suppress_detailurl_only", False)
+        and not version_changed
+        and changed_fields == ["detail_url"]
+    ):
+        await session.flush()
+        return UpsertOutcome("changed")
+    # 审计 N-2（2026-10-10，三源共有缺口）：版本事件无洪泛帽——上游批量更新
+    # （数百条/日）会刷屏。达到每源单日上限后静默（列值照常更新），次日自动
+    # 恢复。0 = 关闭（当前三源峰值 ≤23/天远未触发，机制就绪防患）。
+    if version_changed and settings.version_events_daily_cap_per_source > 0:
+        todays = await session.scalar(
+            select(func.count()).select_from(DiscoveryEvent)
+            .join(StoreListing, StoreListing.id == DiscoveryEvent.listing_id)
+            .where(
+                StoreListing.source == item.source,
+                DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
+                DiscoveryEvent.created_at >= utcnow().replace(hour=0, minute=0, second=0, microsecond=0),
+            )
+        ) or 0
+        if todays >= settings.version_events_daily_cap_per_source:
+            await session.flush()
+            return UpsertOutcome("changed")
     event = DiscoveryEvent(
         listing_id=listing.id,
         event_type=EventType.STORE_VERSION_CHANGED if version_changed else EventType.STORE_METADATA_CHANGED,
