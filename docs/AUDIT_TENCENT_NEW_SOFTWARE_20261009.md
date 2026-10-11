@@ -350,3 +350,5 @@
 **M-4（顺手）**：enrichment 降级已连续多日每日交替（DEGRADED↔HEALTHY），displaycatalog 主通道正常、仅 apps.microsoft.com HTML 回退被封——已知且可接受，无需处理。
 
 **M-2 执行跟进（2026-10-11 00:5x，已上线）**：新发布自动发现通道已实现（commit 9d1eeab）——采集器每轮抓取商店新发布榜单页（/store/category/new，实测 200 + 22 个产品 id），榜单 pid 不在工作簿且不在目录的作为新发现候选进入 enrichment（displaycatalog 批量补全；14 位 XP id 详情回退兜底）。开关 microsoft_new_releases_enabled（默认开）、抓取失败自动降级仅工作簿主通道。回归测试 test_ms_new_releases_v12（pid 提取 + fresh 过滤）。09:24 CST 调度器重启已加载，下轮微软爬取即生效。
+
+**M-2 数据源限制(2026-10-11 补记，如实交付)**：通道机制已建成并运行，但执行中发现首轮接入的数据源（/store/category/new 页面）实为**热门应用精选**（22 个全是微信/QQ/WPS 等成熟应用，全部已在目录）而非时间序新发布列表——当前不会产生新发现。真正的"新发布"数据被微软签名机制保护：displaycatalog 浏览查询 400（需签名 JWT）、storeedgefd 分类 API Judge 拒绝匿名、category/new 静态页为 JS 壳（无数据）、productCollections 猜测 id 全 404。**结论：微软商店的新发布没有可靠的匿名数据源。** 建议：新软件发现维持"运营人工清单"模式（17k 清单本身即筛选结果，业务价值密度高），M-2 通道基础设施保留（数据源就绪后开关即用）；版本更新检测不受影响（displaycatalog 主通道全自动）。若业务上确需微软新品自动发现，两条可行路径：微软合作伙伴中心 API（需账号）或继续逆向商店签名方案（不确定）。
