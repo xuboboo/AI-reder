@@ -541,14 +541,9 @@ class MicrosoftStoreCollector(BaseCollector):
         榜单页是 React 应用，产品列表在服务端渲染的首屏 HTML 中（实测
         /store/category/new 返回 200 且含 22 个 /detail/ 链接）。抓取失败
         返回空集合——调用方降级为仅工作簿主通道，不影响主发现流程。"""
-        async with httpx.AsyncClient(
-            timeout=20,
-            follow_redirects=True,
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
-        ) as client:
-            response = await client.get(NEW_RELEASES_URL)
-            response.raise_for_status()
-            body = response.text or ""
+        # 走采集器共享通道（self.fetch，带节流与健康检查）。
+        response = await self.fetch(NEW_RELEASES_URL)
+        body = response.text or ""
         return set(_NEW_RELEASE_PID_RE.findall(body))
 
 
