@@ -52,11 +52,13 @@ def test_release_version_has_one_authority():
 
 
 def test_reserved_configuration_is_explicit_in_diagnostics(monkeypatch):
-    settings = Settings(_env_file=None, allow_public_registration=True, tencent_sitemap_url="https://example.com/sitemap.xml")
+    settings = Settings(_env_file=None, allow_public_registration=True, tencent_sitemap_url="https://example.com/sitemap.xml", tencent_version_decision_mode="shadow")
     monkeypatch.setattr(Settings, "unknown_env_keys", lambda _self, *_args: [])
     warnings = "\n".join(settings.production_warnings())
     assert "ALLOW_PUBLIC_REGISTRATION" in warnings
     assert "TENCENT_SITEMAP_URL" in warnings
+    assert "TENCENT_VERSION_DECISION_MODE=shadow" in warnings
+    assert "软件动态页查看" in warnings
 
 
 @pytest.mark.parametrize("value", [

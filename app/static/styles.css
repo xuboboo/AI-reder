@@ -236,6 +236,8 @@ button.mobile-menu { display: grid; }
 .donut-item strong { font-size: 11px; }
 
 .activity-list { min-height: 320px; }
+.check-row { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.check-row input { accent-color: var(--primary); }
 .activity-item { display: grid; grid-template-columns: 38px minmax(0,1fr) auto; gap: 12px; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--line); cursor: pointer; transition: .16s; }
 .activity-item:last-child { border-bottom: 0; }
 .activity-item:hover { background: var(--surface-2); }

@@ -105,6 +105,7 @@ class ListingOut(ORMModel):
     description: str | None
     first_seen_at: datetime
     last_seen_at: datetime
+    detail_verified_at: datetime | None
     is_active: bool
     raw_metadata: dict[str, Any]
 

@@ -645,6 +645,8 @@ class Settings(BaseSettings):
             warnings.append("ALLOW_PUBLIC_REGISTRATION 是预留兼容配置；当前版本仅支持所有者创建成员")
         if self.tencent_sitemap_url:
             warnings.append("TENCENT_SITEMAP_URL 是已废弃配置；腾讯目录仅使用列表 API")
+        if str(self.tencent_version_decision_mode).casefold() == "shadow":
+            warnings.append("TENCENT_VERSION_DECISION_MODE=shadow 只记录腾讯升级候选，不会据此生成版本更新事件；待确认候选可在软件动态页查看")
         if self.webhook_signing_secret == "" and self.generic_webhook_url:
             warnings.append("WEBHOOK_SIGNING_SECRET should be configured for signed generic webhooks")
         warnings.extend(self.detail_poll_budget_warnings())

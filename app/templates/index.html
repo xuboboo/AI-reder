@@ -146,20 +146,22 @@
         </section>
 
         <section class="page" data-page-panel="events">
-          <div class="page-heading compact"><div><span class="eyebrow">动态追踪</span><h1>软件动态</h1><p>追踪每一次首次收录、版本变化与元数据变化。</p></div></div>
+          <div class="page-heading compact"><div><span class="eyebrow">动态追踪</span><h1>软件动态</h1><p>优先查看新软件和版本更新；其他目录变动可切换查看。</p></div></div>
           <div class="filter-bar">
             <div class="search-input"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="events-query" placeholder="搜索软件名称"></div>
             <select id="events-source" class="card-select"><option value="">全部来源</option></select>
             <select id="events-type"><option value="">全部事件</option><option value="store_first_seen">新软件</option><option value="store_version_changed">版本更新</option><option value="store_metadata_changed">信息变化</option><option value="library_version_changed">监控库更新</option><option value="library_check_failed">监控失败</option><option value="library_check_recovered">监控恢复</option></select>
+            <label class="check-row"><input id="events-important-only" type="checkbox" checked>仅重要更新</label>
             <button class="button subtle" id="events-refresh">刷新</button>
           </div>
           <article class="card table-card"><div class="table-meta"><span id="events-meta">正在加载…</span><span class="data-note">“首次发现”表示首次进入雷达，不等于产品全球首发</span></div><div class="table-wrap"><table><thead><tr><th>动态</th><th>软件</th><th>版本</th><th>来源</th><th>分类</th><th>检测时间</th><th></th></tr></thead><tbody id="events-table"></tbody></table></div></article>
+          <article class="card table-card" style="margin-top:16px"><div class="card-header"><div><h2>待确认版本</h2><p>列表已出现较高版本，但详情证据尚未完成一致确认。</p></div><button class="button subtle" id="candidate-refresh">刷新</button></div><div class="table-wrap"><table><thead><tr><th>状态</th><th>软件</th><th>版本</th><th>来源</th><th>等待</th><th>详情证据</th><th>最近观测</th></tr></thead><tbody id="candidate-table"><tr><td colspan="7" class="empty-state">正在加载…</td></tr></tbody></table></div></article>
         </section>
 
         <section class="page" data-page-panel="catalog">
           <div class="page-heading compact"><div><span class="eyebrow">软件目录</span><h1>软件目录</h1><p>跨来源聚合的软件条目和最近版本信息。</p></div></div>
           <div class="filter-bar"><div class="search-input grow"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="catalog-query" placeholder="搜索软件或开发商"></div><select id="catalog-source"><option value="">全部来源</option></select><select id="catalog-active"><option value="">全部状态</option><option value="true">活跃</option><option value="false">疑似下架</option></select><select id="catalog-detail"><option value="">全部详情</option><option value="live">有详情地址</option><option value="dead">详情页已失效</option><option value="placeholder">占位条目</option></select><button class="button subtle" id="catalog-export">导出 CSV</button><button class="button subtle" id="catalog-refresh">刷新</button></div>
-          <article class="card table-card"><div class="table-meta"><span id="catalog-meta">正在加载…</span><span>点击软件查看详情与证据</span></div><div class="table-wrap"><table><thead><tr><th>软件</th><th>版本</th><th>来源</th><th>分类</th><th>商店日期</th><th>最近见到</th><th>状态</th><th>详情</th></tr></thead><tbody id="catalog-table"></tbody></table></div></article>
+          <article class="card table-card"><div class="table-meta"><span id="catalog-meta">正在加载…</span><span>“版本校验”表示详情页最后一次成功核对版本；点击软件查看证据</span></div><div class="table-wrap"><table><thead><tr><th>软件</th><th>版本</th><th>来源</th><th>分类</th><th>商店日期</th><th>版本校验</th><th>最近见到</th><th>状态</th><th>详情</th></tr></thead><tbody id="catalog-table"></tbody></table></div></article>
         </section>
 
 

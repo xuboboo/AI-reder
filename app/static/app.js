@@ -329,7 +329,7 @@ async function loadPage(page) {
 
 async function loadOverview() {
   const [stats, events, sources, config] = await Promise.all([
-    api('/dashboard/stats'), api('/events?limit=8'), api('/source-states'), api('/system/config')
+    api('/dashboard/stats'), api('/events?limit=8&important_only=true'), api('/source-states'), api('/system/config')
   ]);
   Object.assign(state, {stats, events, sources, config});
   renderOverviewMetrics(stats);
@@ -506,8 +506,15 @@ function updateNavBadges(stats) {
 async function loadEvents() {
   const params = new URLSearchParams({limit:'300'});
   const q = $('#events-query').value.trim(); const source = $('#events-source').value; const type = $('#events-type').value;
+  const importantOnly = $('#events-important-only').checked;
+  params.set('important_only', String(importantOnly));
   if (q) params.set('q',q); if (source) params.set('source',source); if (type) params.set('event_type',type);
   state.events = await api(`/events?${params}`); renderEventsTable();
+  await loadVersionCandidates();
+}
+async function loadVersionCandidates() {
+  const rows = await api('/version-candidates?limit=200');
+  $('#candidate-table').innerHTML = rows.length ? rows.map(row => `<tr><td><span class="badge ${row.status==='conflict'?'failed':'waiting'}">${row.status==='conflict'?'来源冲突':'待确认'}</span></td><td><strong>${escapeHtml(row.name)}</strong><small class="table-sub">${escapeHtml(row.store_item_id)}</small></td><td><span class="version-change">${escapeHtml(row.old_version||'—')} → ${escapeHtml(row.candidate_version)}</span></td><td>${escapeHtml(SOURCE_NAMES[row.source]||row.source)}</td><td>${row.age_hours>=72?`<strong class="error-text">${row.age_hours} 小时</strong>`:`${row.age_hours} 小时`}</td><td>${row.matching_detail_count}/${row.detail_observation_count} 匹配 · ${row.observation_count} 次观测</td><td title="${escapeHtml(row.last_observed_at)}">${escapeHtml(relativeTime(row.last_observed_at))}</td></tr>`).join('') : '<tr><td colspan="7" class="empty-state">没有待确认版本</td></tr>';
 }
 function renderEventsTable() {
   $('#events-meta').textContent = `显示 ${state.events.length} 条动态`;
@@ -585,13 +592,13 @@ function renderCatalog() {
   const shown = deduped.slice(0, state.catalogDedupShown || pageSize);
   $('#catalog-meta').textContent = `合并显示 ${deduped.length} 个软件（原始 ${raw.length} 条记录已去重）`;
   const loadMore = deduped.length > shown.length
-    ? `<tr><td class="empty-state" colspan="8"><button class="button subtle" id="catalog-load-more">加载更多（剩余 ${deduped.length - shown.length}）</button></td></tr>`
+    ? `<tr><td class="empty-state" colspan="9"><button class="button subtle" id="catalog-load-more">加载更多（剩余 ${deduped.length - shown.length}）</button></td></tr>`
     : '';
   $('#catalog-table').innerHTML = shown.length ? shown.map((item,index)=>{
     const extra = item._other_sources || [];
     const extrasHtml = extra.length ? `<span class="catalog-extra-sources" title="${escapeHtml(extra.map(e=>`${SOURCE_NAMES[e.source]||e.source}:${e.version_claimed||'最新'}`).join(' · '))}">+${extra.length} 条来源</span>` : '';
-    return `<tr data-index="${index}"><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small></div></div></td><td><strong>${escapeHtml(item.version_claimed || '未知')}</strong></td><td>${sourceBadge(item.source)}${extrasHtml}</td><td>${escapeHtml(categoryDisplay(item))}</td><td>${formatDate(item.store_date,false)}</td><td>${escapeHtml(relativeTime(item.last_seen_at))}</td><td>${statusBadge(item.is_active ? 'active' : 'inactive')}</td><td>${detailStateBadge(item.detail_url_state)}</td></tr>\``;
-  }).join('') + loadMore : '<tr><td class="empty-state" colspan="8">暂无软件条目</td></tr>';
+    return `<tr data-index="${index}"><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small></div></div></td><td><strong>${escapeHtml(item.version_claimed || '未知')}</strong></td><td>${sourceBadge(item.source)}${extrasHtml}</td><td>${escapeHtml(categoryDisplay(item))}</td><td>${formatDate(item.store_date,false)}</td><td title="${escapeHtml(item.detail_verified_at||'详情版本尚未成功校验')}">${item.detail_verified_at?escapeHtml(relativeTime(item.detail_verified_at)):'未验证'}</td><td>${escapeHtml(relativeTime(item.last_seen_at))}</td><td>${statusBadge(item.is_active ? 'active' : 'inactive')}</td><td>${detailStateBadge(item.detail_url_state)}</td></tr>`;
+  }).join('') + loadMore : '<tr><td class="empty-state" colspan="9">暂无软件条目</td></tr>';
   $$('tr[data-index]', $('#catalog-table')).forEach(row => row.addEventListener('click', () => openDetail(deduped[Number(row.dataset.index)])));
   const more = $('#catalog-load-more');
   if (more) more.addEventListener('click', () => { state.catalogDedupShown = (state.catalogDedupShown || pageSize) + pageSize; renderCatalog(); });
@@ -1247,7 +1254,7 @@ function wireEvents(){
     }
   });
   ['events-query','catalog-query'].forEach(id=>{$(`#${id}`).addEventListener('input',()=>{clearTimeout(listSearchTimer);listSearchTimer=setTimeout(()=>id==='events-query'?loadEvents():loadCatalog(),300);});});
-  ['events-source','events-type'].forEach(id=>$(`#${id}`).addEventListener('change',loadEvents)); $('#events-refresh').addEventListener('click',loadEvents);
+  ['events-source','events-type','events-important-only'].forEach(id=>$(`#${id}`).addEventListener('change',loadEvents)); $('#events-refresh').addEventListener('click',loadEvents); $('#candidate-refresh').addEventListener('click',()=>loadVersionCandidates().catch(e=>toast('候选加载失败',e.message,'error')));
   ['catalog-source','catalog-active','catalog-detail'].forEach(id=>$(`#${id}`).addEventListener('change',loadCatalog)); $('#catalog-refresh').addEventListener('click',loadCatalog); $('#catalog-export').addEventListener('click',exportCatalog);
   $$('[data-close-dialog]').forEach(el=>el.addEventListener('click',()=>{const d=el.closest('dialog');if(d){try{d.close('cancel');}catch{}}})); $$('[data-close-drawer]').forEach(el=>el.addEventListener('click',closeDetail));
   $('#add-channel').addEventListener('click',openChannelModal); $('#channel-type').addEventListener('change',e=>$('#channel-fields').innerHTML=channelFieldMarkup(e.target.value));

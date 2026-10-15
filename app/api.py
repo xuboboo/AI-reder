@@ -44,6 +44,7 @@ from app.models import (
     SourceHealthStatus,
     SourceState,
     StoreListing,
+    VersionChangeCandidate,
     User,
     UserRole,
     WatchRule,
@@ -544,6 +545,7 @@ async def list_events(
     event_type: str | None = None,
     q: str | None = None,
     since: datetime | None = None,
+    important_only: bool = False,
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     include_retired: bool = False,
@@ -556,6 +558,7 @@ async def list_events(
     # well (as this used to) skipped rows: page 2 asked each source for its own
     # rows 100-200 and then sliced [100:200] off the 200-row merge, so the real
     # rows 100-200 of the combined feed were never returned.
+    important_only = important_only and event_type != EventType.STORE_METADATA_CHANGED.value
     window = offset + limit
     statement = (
         select(DiscoveryEvent)
@@ -568,6 +571,16 @@ async def list_events(
         .order_by(desc(DiscoveryEvent.created_at))
         .limit(window)
     )
+    if important_only:
+        statement = statement.where(
+            DiscoveryEvent.event_type.in_(
+                [
+                    EventType.STORE_FIRST_SEEN,
+                    EventType.STORE_VERSION_CHANGED,
+                    EventType.STORE_DISAPPEARED,
+                ]
+            )
+        )
     if not include_retired:
         statement = statement.where(StoreListing.source.in_(ACTIVE_SOURCE_KEYS))
     if source:
@@ -620,7 +633,13 @@ async def list_events(
         )
 
     monitor: list[dict[str, Any]] = []
-    if not event_type or event_type.startswith("library_"):
+    if important_only:
+        monitor_event_types = ["library_version_changed", "review_pending"]
+    elif not event_type or event_type.startswith("library_"):
+        monitor_event_types = None
+    else:
+        monitor_event_types = []
+    if monitor_event_types is None or monitor_event_types:
         monitor_stmt = (
             select(
                 MonitorEvent,
@@ -637,6 +656,8 @@ async def list_events(
         )
         if event_type:
             monitor_stmt = monitor_stmt.where(MonitorEvent.event_type == event_type)
+        if monitor_event_types:
+            monitor_stmt = monitor_stmt.where(MonitorEvent.event_type.in_(monitor_event_types))
         if q:
             monitor_stmt = monitor_stmt.where(
                 SoftwareLibraryItem.name.ilike(f"%{like_escape(q.strip())}%", escape="\\")
@@ -662,6 +683,61 @@ async def list_events(
 
     merged = sorted(store + monitor, key=lambda e: e["created_at"], reverse=True)
     return merged[offset : offset + limit]
+
+
+@router.get("/version-candidates", response_model=None)
+async def list_version_candidates(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    source: str | None = None,
+    status_filter: str | None = Query(default=None, alias="status"),
+    limit: int = Query(100, ge=1, le=500),
+) -> list[dict[str, Any]]:
+    """Expose unresolved catalog version evidence so a quiet feed is explainable."""
+    del user
+    statement = (
+        select(VersionChangeCandidate, StoreListing.name, StoreListing.store_item_id)
+        .join(StoreListing, StoreListing.id == VersionChangeCandidate.listing_id)
+        .where(
+            StoreListing.is_active.is_(True),
+            StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
+            VersionChangeCandidate.status.in_(["pending", "conflict"]),
+        )
+        .order_by(VersionChangeCandidate.pending_since.asc().nullsfirst(), VersionChangeCandidate.first_observed_at.asc())
+        .limit(limit)
+    )
+    if source:
+        if source not in ACTIVE_SOURCE_KEYS:
+            raise HTTPException(404, "未知或已下线的数据源")
+        statement = statement.where(VersionChangeCandidate.source == source)
+    if status_filter:
+        if status_filter not in {"pending", "conflict"}:
+            raise HTTPException(422, "status 只能是 pending 或 conflict")
+        statement = statement.where(VersionChangeCandidate.status == status_filter)
+    now = utcnow()
+    rows = (await session.execute(statement)).all()
+    return [
+        {
+            "id": row[0].id,
+            "source": row[0].source,
+            "listing_id": row[0].listing_id,
+            "store_item_id": row[2],
+            "name": row[1],
+            "old_version": row[0].old_version,
+            "candidate_version": row[0].candidate_version,
+            "status": row[0].status,
+            "first_observed_at": row[0].first_observed_at,
+            "last_observed_at": row[0].last_observed_at,
+            "pending_since": row[0].pending_since,
+            "age_hours": round(max(0.0, (now - ensure_utc(row[0].pending_since or row[0].first_observed_at)).total_seconds() / 3600), 1),
+            "observation_count": row[0].observation_count,
+            "detail_observation_count": row[0].detail_observation_count,
+            "matching_detail_count": row[0].matching_detail_count,
+            "conflict_count": row[0].conflict_count,
+            "resolution_reason": row[0].resolution_reason,
+        }
+        for row in rows
+    ]
 
 
 @router.get("/listings", response_model=list[ListingOut])
