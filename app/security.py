@@ -2,25 +2,39 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 import jwt
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import Cookie, Depends, Header, HTTPException, Request, status
+from fastapi import Cookie, Depends, Header, HTTPException, Request, Security, status
+from fastapi.security import APIKeyHeader
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
-from app.models import ApiKey, User, UserRole, Workspace
+from app.models import (
+    API_KEY_SCOPE_CATALOG_READ,
+    API_KEY_SCOPE_FULL,
+    ApiKey,
+    ApiKeyRateWindow,
+    User,
+    UserRole,
+    Workspace,
+)
 from app.timeutil import ensure_utc, utcnow
+
+logger = logging.getLogger(__name__)
 
 password_hash = PasswordHasher()
 COOKIE_NAME = "radar_access"
 CSRF_COOKIE_NAME = "radar_csrf"
+
+API_KEY_PREFIX = "psr_"
 
 
 async def _get_session_dependency():
@@ -93,6 +107,32 @@ def hash_api_key(raw_key: str) -> str:
     return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
 
+def api_key_scopes(row: ApiKey) -> list[str]:
+    """Normalize the scopes column; NULL (pre-0018 rows) means full access."""
+    if not row.scopes:
+        return [API_KEY_SCOPE_FULL]
+    return list(row.scopes)
+
+
+def extract_api_key(
+    authorization: str | None,
+    x_api_key: str | None,
+) -> str | None:
+    """Pull a raw API key from X-API-Key or a Bearer header.
+
+    The Bearer slot is shared with session JWTs, so only tokens carrying the
+    ``psr_`` key prefix are treated as API keys; anything else falls through
+    (the caller decides whether that is an error or a cookie session).
+    """
+    if x_api_key:
+        return x_api_key.strip()
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        if token.startswith(API_KEY_PREFIX):
+            return token
+    return None
+
+
 async def _require_active_workspace(session: AsyncSession, workspace_id: str) -> None:
     workspace = await session.get(Workspace, workspace_id)
     if workspace is None or not workspace.is_active:
@@ -131,6 +171,13 @@ async def get_current_user(
         expires_at = ensure_utc(row.expires_at)
         if expires_at is not None and expires_at <= utcnow():
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="无效 API Key")
+        if API_KEY_SCOPE_FULL not in api_key_scopes(row):
+            # Scoped keys (e.g. catalog:read) must never act as a user on
+            # internal endpoints; their surface is app/open_api.py only.
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="此 API Key 仅限开放数据接口使用",
+            )
         await _require_active_workspace(session, row.workspace_id)
         # A key remains bound to its original workspace even if its creator
         # later moves. Only an orphaned key can use an owner of THAT workspace.
@@ -155,6 +202,109 @@ async def get_current_user(
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="请先登录")
     return await _user_from_token(token, session, settings)
+
+
+async def _load_active_api_key(raw_key: str, session: AsyncSession) -> ApiKey:
+    key_hash = hash_api_key(raw_key)
+    row = await session.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash, ApiKey.is_active.is_(True)))
+    if row is None:
+        raise _unauthorized("无效 API Key")
+    expires_at = ensure_utc(row.expires_at)
+    if expires_at is not None and expires_at <= utcnow():
+        raise _unauthorized("无效 API Key")
+    await _require_active_workspace(session, row.workspace_id)
+    return row
+
+
+def _unauthorized(detail: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=detail,
+        headers={"WWW-Authenticate": "ApiKey"},
+    )
+
+
+# Declared as a FastAPI security scheme (not a bare Header) so the OpenAPI
+# document renders the padlock and shows integrators the exact header name.
+open_api_key_header = APIKeyHeader(
+    name="X-API-Key",
+    auto_error=False,
+    description="开放数据 API Key（psr_ 前缀；catalog:read 或 full scope）",
+)
+
+
+async def get_open_api_key(
+    session: AsyncSession = Depends(_get_session_dependency),
+    settings: Settings = Depends(get_settings),
+    authorization: Annotated[str | None, Header()] = None,
+    x_api_key: Annotated[str | None, Security(open_api_key_header)] = None,
+) -> ApiKey:
+    """Auth dependency for the public read-only data API (app/open_api.py).
+
+    Accepts only API keys carrying the ``catalog:read`` scope (``full`` keys
+    are honored as a superset); session cookies are deliberately not an
+    authentication path here so external consumers get one predictable
+    contract. Also enforces the per-key hourly quota.
+    """
+    raw_key = extract_api_key(authorization, x_api_key)
+    if not raw_key:
+        raise _unauthorized("缺少 API Key，请通过 X-API-Key 头提供")
+    row = await _load_active_api_key(raw_key, session)
+    scopes = api_key_scopes(row)
+    if API_KEY_SCOPE_CATALOG_READ not in scopes and API_KEY_SCOPE_FULL not in scopes:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="此 API Key 无权访问开放数据接口")
+
+    limit = settings.open_api_rate_limit_per_hour
+    allowed, retry_after = await _consume_rate_window(session, row.id, limit)
+    row.last_used_at = utcnow()
+    try:
+        # Counted in its own commit so handler failures cannot erase the
+        # quota accounting, mirroring last_used_at in get_current_user.
+        await session.commit()
+    except Exception:
+        # Quota accounting must never take the data API down; fail open.
+        await session.rollback()
+        logger.exception("open-api rate window commit failed; failing open")
+        allowed, retry_after = True, None
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="API Key 已达每小时调用上限，请稍后重试",
+            headers={"Retry-After": str(retry_after)},
+        )
+    return row
+
+
+async def _consume_rate_window(
+    session: AsyncSession,
+    api_key_id: str,
+    limit_per_hour: int,
+) -> tuple[bool, int]:
+    """Bump the fixed-hour counter for a key; return (allowed, retry_after).
+
+    Windows align to clock hours so the reset point is predictable for
+    consumers. Counting is best-effort under concurrent writers (SELECT then
+    increment); the quota is a protective bound, not an exact ledger.
+    """
+    if limit_per_hour <= 0:
+        return True, 0
+    now = utcnow()
+    window_start = now.replace(minute=0, second=0, microsecond=0)
+    row = await session.get(ApiKeyRateWindow, api_key_id)
+    if row is None:
+        session.add(ApiKeyRateWindow(api_key_id=api_key_id, window_started_at=window_start, request_count=1))
+        count = 1
+    elif ensure_utc(row.window_started_at) < window_start:
+        row.window_started_at = window_start
+        row.request_count = 1
+        count = 1
+    else:
+        row.request_count += 1
+        count = row.request_count
+    if count <= limit_per_hour:
+        return True, 0
+    retry_after = max(1, int((window_start + timedelta(hours=1) - now).total_seconds()))
+    return False, retry_after
 
 
 def require_role(*roles: UserRole):

@@ -2,14 +2,14 @@ Product: PC Software Radar
 Version: 6.0.2
 Build date: 2026-10-11
 Architecture: FastAPI + PostgreSQL + NATS JetStream + distributed workers
-Alembic head: 20261009_0017
+Alembic head: 20261019_0018
 Migration revisions: 18
-Database tables: 35
+Database tables: 36
 Compose services: 20 total / 18 default
 Optional profiles: observability (prometheus), https (caddy)
 Active sources: tencent, qihoo360, lenovo
 Retired sources: microsoft (history/collector retained)
-Automated tests: 682 passed / 0 failed / 0 skipped
+Automated tests: 699 passed / 0 failed / 0 skipped
 Runtime image user: 10001
 Runtime image tag: pc-software-radar:audit-6.0.2
 Runtime image digest: sha256:88c819083ce0221bbc4ea6390debab10ca7ce867ccafb173986758448551fe88

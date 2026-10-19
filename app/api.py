@@ -1738,12 +1738,13 @@ async def create_api_key(
         key_hash=hash_api_key(raw),
         created_by_user_id=user.id,
         expires_at=expires_at,
+        scopes=[data.scope],
     )
     session.add(row)
     await session.flush()
-    await write_audit(session, action="api_key.created", user=user, request=request, resource_type="api_key", resource_id=row.id, metadata={"name": row.name})
+    await write_audit(session, action="api_key.created", user=user, request=request, resource_type="api_key", resource_id=row.id, metadata={"name": row.name, "scope": data.scope})
     await session.commit()
-    return ApiKeyCreated(id=row.id, name=row.name, prefix=row.prefix, key=raw, created_at=row.created_at, expires_at=row.expires_at)
+    return ApiKeyCreated(id=row.id, name=row.name, prefix=row.prefix, key=raw, created_at=row.created_at, expires_at=row.expires_at, scope=data.scope)
 
 
 @router.delete("/api-keys/{key_id}")

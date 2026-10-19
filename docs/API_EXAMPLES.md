@@ -267,3 +267,57 @@ X-Radar-Signature: v1=<HMAC-SHA256>
 ```
 
 参考接收器：`examples/webhook_receiver.py`。完整规则见 `docs/WEBHOOK_SECURITY.md`。
+
+## 开放数据 API（/api/v1/open）
+
+面向外部系统（下载站、看板等）的**只读目录查询接口**。与内部接口的区别：
+
+- 认证只认 API Key：`X-API-Key: psr_...` 或 `Authorization: Bearer psr_...`，不接受登录 Cookie。
+- Key 需具备 `catalog:read` scope（`full` 为超集）；scoped Key 调用任何内部接口都会被 403 拒绝。
+- 每个 Key 默认每小时 1200 次调用（`OPEN_API_RATE_LIMIT_PER_HOUR` 可调，0 为不限）；超限返回 `429` 与 `Retry-After` 秒数。
+- 所有列表接口返回统一 envelope：`{"total", "limit", "offset", "items"}`。
+- 只暴露全局目录（active 来源、active 条目）；监控软件库等 workspace 私有数据不在开放面内。
+- OpenAPI schema 见 `/openapi.json`（`API_DOCS_ENABLED=false` 可关闭）；认证头格式以 schema 里的 `APIKeyHeader` 为准。
+
+创建只读 Key（Owner/Admin，后台 → 团队 → 创建 API Key，权限选「只读目录」）：
+
+```bash
+curl -X POST -b cookies.txt \
+  -H "X-CSRF-Token: $CSRF" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"下载站集成","scope":"catalog:read"}' \
+  http://127.0.0.1:8000/api/v1/api-keys
+```
+
+查询目录条目（分页 + 过滤）：
+
+```bash
+curl -H "X-API-Key: psr_..." \
+  "http://127.0.0.1:8000/api/v1/open/listings?q=会议&source=tencent&limit=50&offset=0"
+```
+
+条目详情（含描述、系统要求）：
+
+```bash
+curl -H "X-API-Key: psr_..." \
+  http://127.0.0.1:8000/api/v1/open/listings/<listing-id>
+```
+
+条目版本事件历史 / 全局事件流：
+
+```bash
+curl -H "X-API-Key: psr_..." \
+  "http://127.0.0.1:8000/api/v1/open/listings/<listing-id>/events?event_type=store_version_changed"
+
+curl -H "X-API-Key: psr_..." \
+  "http://127.0.0.1:8000/api/v1/open/events?source=lenovo&since=2026-10-18T00:00:00Z"
+```
+
+归一软件实体与来源健康：
+
+```bash
+curl -H "X-API-Key: psr_..." "http://127.0.0.1:8000/api/v1/open/software?q=会议"
+curl -H "X-API-Key: psr_..." "http://127.0.0.1:8000/api/v1/open/sources"
+```
+
+错误响应带机器可读码：`404` → `{"detail":{"code":"listing_not_found",...}}`，未知来源 → `{"detail":{"code":"unknown_source",...}}`；无效/缺失 Key 返回 `401` 并附 `WWW-Authenticate: ApiKey`。

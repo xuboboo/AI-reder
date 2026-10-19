@@ -21,6 +21,7 @@ from app.api import router
 from app.heat_api import router as heat_router
 from app.library_api import router as library_router
 from app.monitoring_api import router as monitoring_router
+from app.open_api import router as open_router
 from app.quality_api import router as quality_router
 from app.config import get_settings
 from app.db import SessionLocal, init_db
@@ -89,9 +90,14 @@ app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     lifespan=lifespan,
+    # OpenAPI schema exposes only route and schema structure (no data), which
+    # API_EXAMPLES.md already tells integrators to consult. The CDN-hosted
+    # Swagger UI is left off: the global CSP (script-src 'self') would block
+    # its third-party scripts and render it broken anyway; API_DOCS_ENABLED
+    # turns the schema off for operators who prefer a closed surface.
     docs_url=None,
     redoc_url=None,
-    openapi_url=None,
+    openapi_url="/openapi.json" if settings.api_docs_enabled else None,
     default_response_class=UTCJSONResponse,
 )
 app.add_middleware(GZipMiddleware, minimum_size=800)
@@ -101,6 +107,7 @@ app.include_router(heat_router)
 app.include_router(library_router)
 app.include_router(monitoring_router)
 app.include_router(quality_router)
+app.include_router(open_router)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 

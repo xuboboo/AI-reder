@@ -77,6 +77,13 @@ class Settings(BaseSettings):
     # Optional legacy administrator API key for automation.
     admin_api_key: str = ""
 
+    # Public read-only data API (app/open_api.py): per-key hourly quota for
+    # catalog:read keys (0 disables the quota) and the OpenAPI/docs surface.
+    # The docs page exposes only route/schema structure, but operators can
+    # still turn it off.
+    open_api_rate_limit_per_hour: int = 1200
+    api_docs_enabled: bool = True
+
     tencent_enabled: bool = True
     tencent_interval_minutes: int = 60
     # Tencent release decisions are observed without changing the legacy event

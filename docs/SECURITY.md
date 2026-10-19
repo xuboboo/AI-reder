@@ -8,6 +8,7 @@
 - 登录失败窗口限流（数据库共享，多 Worker 生效），失败登录写审计。
 - Owner/Admin/Viewer 工作区权限（单租户部署时可忽略租户维度）。
 - API Key 只保存 SHA-256，明文只显示一次。
+- API Key 按权限域（scope）分级：`full` 继承创建者访问内部全部接口（历史行为）；`catalog:read` 只能调用 `/api/v1/open` 开放数据接口，访问任何内部端点被 403 拒绝。开放数据接口另有按 Key 的每小时调用配额（`OPEN_API_RATE_LIMIT_PER_HOUR`，0 不限），超限返回 429 + Retry-After，计数含被拒请求且独立提交（Handler 失败不回滚计数，配额组件故障时放行）。
 - 通知渠道密钥使用 Fernet 加密后入库。
 - 审计日志记录登录（含失败）和关键变更。
 - Trusted Host、CSP、X-Frame-Options、Referrer-Policy 和 Permissions-Policy。

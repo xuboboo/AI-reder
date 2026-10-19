@@ -1,5 +1,12 @@
 # 更新日志
 
+## 未发布
+
+- 新增开放数据 API `/api/v1/open`：只读目录查询（listings 详情/事件、全局事件流、归一软件实体、来源健康、meta），统一 `{total, limit, offset, items}` 分页 envelope 与机器可读错误码。
+- API Key 新增权限域：`catalog:read` 只读 Key 只能调用开放数据接口，访问内部端点一律 403；`full`（含历史 NULL 行为不变）保持继承创建者。后台创建 API Key 时可选择权限。
+- 开放数据接口按 Key 每小时限流（`OPEN_API_RATE_LIMIT_PER_HOUR`，默认 1200，0 不限），DB 共享计数，429 返回 `Retry-After`。
+- 开放 OpenAPI schema `/openapi.json`（`API_DOCS_ENABLED=false` 可关闭；CDN 版 Swagger UI 因全局 CSP 保持关闭）；迁移 0018 新增 `api_keys.scopes` 与 `api_key_rate_windows`。
+
 ## 6.0.2 · 2026-10-11
 
 - 统一来源注册表：腾讯、360、联想为 active，微软永久 retired；保留采集器、历史数据与工作簿归档。

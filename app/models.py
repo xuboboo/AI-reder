@@ -200,9 +200,19 @@ class User(Base):
     workspace: Mapped[Workspace] = relationship(back_populates="users")
 
 
+# API key access scopes (see ApiKey.scopes).
+API_KEY_SCOPE_FULL = "full"
+API_KEY_SCOPE_CATALOG_READ = "catalog:read"
+
+
 class ApiKey(Base):
     __tablename__ = "api_keys"
 
+    # Access scopes. Legacy rows (and NULL) mean ["full"]: the key acts as its
+    # creator on every internal endpoint. ["catalog:read"] keys are limited to
+    # the public read-only data API (app/open_api.py) and are rejected by all
+    # internal endpoints, so a key handed to an external consumer can never
+    # inherit owner/admin powers.
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(160))
@@ -210,9 +220,27 @@ class ApiKey(Base):
     key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    scopes: Mapped[list[str] | None] = mapped_column(JSON, default=lambda: [API_KEY_SCOPE_FULL])
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ApiKeyRateWindow(Base):
+    """Fixed-hour request counter backing the public-data-API per-key quota.
+
+    One row per (key, current window). DB-backed instead of in-memory so the
+    quota survives API restarts and stays correct if the api service ever
+    scales beyond one replica.
+    """
+
+    __tablename__ = "api_key_rate_windows"
+
+    api_key_id: Mapped[str] = mapped_column(
+        ForeignKey("api_keys.id", ondelete="CASCADE"), primary_key=True
+    )
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    request_count: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class AuditLog(Base):

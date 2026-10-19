@@ -398,6 +398,10 @@ class TeamUserUpdate(BaseModel):
 class ApiKeyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+    # "full" keys act as their creator on every internal endpoint (legacy
+    # behaviour); "catalog:read" keys are limited to the public read-only
+    # data API (/api/v1/open/*) and rejected everywhere else.
+    scope: Literal["full", "catalog:read"] = "full"
 
 
 class ApiKeyCreated(BaseModel):
@@ -407,6 +411,7 @@ class ApiKeyCreated(BaseModel):
     key: str
     created_at: datetime
     expires_at: datetime | None
+    scope: str = "full"
 
 
 class ApiKeyOut(ORMModel):
@@ -414,6 +419,7 @@ class ApiKeyOut(ORMModel):
     name: str
     prefix: str
     is_active: bool
+    scopes: list[str] = Field(default_factory=lambda: ["full"])
     last_used_at: datetime | None
     expires_at: datetime | None
     created_at: datetime
@@ -427,3 +433,78 @@ class AuditLogOut(ORMModel):
     ip_address: str | None
     metadata_json: dict[str, Any]
     created_at: datetime
+
+
+# ---- Public read-only data API (app/open_api.py) ----
+#
+# Deliberately separate from the internal UI schemas: external consumers get a
+# stable, documented surface (OpenAPI) while internal shapes keep evolving.
+
+
+class OpenListingOut(ORMModel):
+    id: str
+    source: str
+    store_item_id: str
+    name: str
+    publisher_claimed: str | None
+    version_claimed: str | None
+    category: str | None
+    license_type: str | None
+    icon_url: str | None
+    detail_url: str | None
+    software_id: str | None
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+
+class OpenListingDetailOut(OpenListingOut):
+    os_claimed: str | None
+    description: str | None
+    store_date: datetime | None
+
+
+class OpenEventOut(BaseModel):
+    id: str
+    event_type: EventType
+    old_version: str | None
+    new_version: str | None
+    changed_fields: list[str]
+    created_at: datetime
+    listing: OpenListingOut
+
+
+class OpenSoftwareOut(BaseModel):
+    id: str
+    canonical_name: str
+    publisher: str | None
+    verification_status: VerificationStatus
+    confidence: float
+    first_seen_at: datetime
+    last_seen_at: datetime
+    listing_count: int
+
+
+class OpenSourceOut(BaseModel):
+    source: str
+    name: str
+    short_name: str
+    health_status: SourceHealthStatus | None = None
+    last_success_at: datetime | None = None
+    consecutive_failures: int = 0
+
+
+class OpenMetaOut(BaseModel):
+    app_name: str
+    app_version: str
+    auth: str
+    rate_limit_per_hour: int
+    endpoints: list[str]
+
+
+class OpenPage(BaseModel):
+    """Standard pagination envelope for every list response."""
+
+    total: int
+    limit: int
+    offset: int
+    items: list[Any]

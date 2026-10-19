@@ -6,11 +6,11 @@
 
 | 项目 | 结果 |
 |---|---|
-| 全量 pytest | **682 passed，0 failed，0 skipped** |
+| 全量 pytest | **699 passed，0 failed，0 skipped** |
 | Python compileall | 通过（app、tests、scripts） |
 | 前端 JavaScript 语法 | 通过（app.js、login.js） |
-| Alembic revision / head | 18 / `20261009_0017` |
-| ORM 业务表 | 35（不含 alembic_version） |
+| Alembic revision / head | 19 / `20261019_0018` |
+| ORM 业务表 | 36（不含 alembic_version） |
 | Compose 服务 | 20 全声明 / 18 默认；另有 observability、https 各 1 个 |
 | active 商店来源 | tencent、qihoo360、lenovo |
 | retired 商店来源 | microsoft |
@@ -25,7 +25,7 @@
 | 本地源码检查点 | 394 个源文件；当前 .env 凭据精确匹配 0；ZIP 完整性及反向 patch 检查通过；不含业务数据 |
 | diff 格式检查 | `git diff --check` 通过 |
 
-最终全量回归实测为 `682 passed in 193.40s`。最终镜像为 `pc-software-radar:audit-6.0.2`，Docker 镜像标识为 `sha256:88c819083ce0221bbc4ea6390debab10ca7ce867ccafb173986758448551fe88`；隔离验收使用该镜像，结束后的独立容器及网络反查均为空。
+最终全量回归实测为 `699 passed in 212.68s`（2026-10-19，开放数据 API 变更后）。最终镜像为 `pc-software-radar:audit-6.0.2`，Docker 镜像标识为 `sha256:88c819083ce0221bbc4ea6390debab10ca7ce867ccafb173986758448551fe88`；隔离验收使用该镜像，结束后的独立容器及网络反查均为空。
 
 可机读事实见 [docs/RELEASE_FACTS_20261011.json](docs/RELEASE_FACTS_20261011.json)，当前审计、剩余边界及回滚说明见 [docs/AUDIT_20261011.md](docs/AUDIT_20261011.md)。旧验证文档里的 53/68 测试、25 表、旧迁移 head 和 17 服务数已经由本次实测替换。
 
