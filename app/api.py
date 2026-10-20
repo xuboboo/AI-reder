@@ -22,6 +22,8 @@ from app.config import Settings, get_settings
 from app.db import get_session
 from app.models import (
     ApiKey,
+    ApiKeyRateWindow,
+    ApiRequestLog,
     AuditLog,
     ChannelType,
     CrawlRun,
@@ -55,6 +57,9 @@ from app.schemas import (
     ApiKeyCreate,
     ApiKeyCreated,
     ApiKeyOut,
+    ApiKeyUsageOut,
+    ApiRequestLogOut,
+    ApiRequestLogPage,
     AuditLogOut,
     ChangePasswordIn,
     CrawlRunOut,
@@ -1722,6 +1727,150 @@ async def list_api_keys(user: User = Depends(get_current_user), session: AsyncSe
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
     return list((await session.scalars(select(ApiKey).where(ApiKey.workspace_id == user.workspace_id).order_by(desc(ApiKey.created_at)))).all())
+
+
+@router.get("/api-keys/usage", response_model=list[ApiKeyUsageOut])
+async def api_keys_usage(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> list[ApiKeyUsageOut]:
+    """Per-key quota snapshot for the 开放 API console: current-hour count
+    against the global rate limit, active webhook subscriptions against the
+    per-key ceiling, 24h request volume from the access log."""
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    keys = list(
+        (
+            await session.scalars(
+                select(ApiKey).where(ApiKey.workspace_id == user.workspace_id).order_by(desc(ApiKey.created_at))
+            )
+        ).all()
+    )
+    if not keys:
+        return []
+    key_ids = [key.id for key in keys]
+    now = utcnow()
+    current_window = now.replace(minute=0, second=0, microsecond=0)
+    # 与 external_api 的记账同款：按 key 取回后用 ensure_utc 在 Python 里比对
+    # 窗口，避免 SQLite/PG 时间格式差异让 SQL 等值比较失配。
+    window_counts: dict[str, int] = {}
+    for row in (
+        await session.scalars(select(ApiKeyRateWindow).where(ApiKeyRateWindow.api_key_id.in_(key_ids)))
+    ).all():
+        if ensure_utc(row.window_started_at) == current_window:
+            window_counts[row.api_key_id] = int(row.request_count)
+    sub_rows = (
+        await session.execute(
+            select(WatchRule.created_by_api_key_id, func.count())
+            .where(WatchRule.created_by_api_key_id.in_(key_ids), WatchRule.is_enabled.is_(True))
+            .group_by(WatchRule.created_by_api_key_id)
+        )
+    ).all()
+    active_subs = {key_id: int(count) for key_id, count in sub_rows}
+    log_rows = (
+        await session.execute(
+            select(ApiRequestLog.api_key_id, func.count())
+            .where(
+                ApiRequestLog.api_key_id.in_(key_ids),
+                ApiRequestLog.created_at >= now - timedelta(hours=24),
+            )
+            .group_by(ApiRequestLog.api_key_id)
+        )
+    ).all()
+    logs_24h = {key_id: int(count) for key_id, count in log_rows}
+    return [
+        ApiKeyUsageOut(
+            id=key.id,
+            name=key.name,
+            prefix=key.prefix,
+            is_active=key.is_active,
+            scopes=key.scopes if key.scopes is not None else ["full"],
+            last_used_at=key.last_used_at,
+            expires_at=key.expires_at,
+            created_at=key.created_at,
+            requests_this_hour=window_counts.get(key.id, 0),
+            requests_24h=logs_24h.get(key.id, 0),
+            rate_limit_per_hour=settings.open_api_rate_limit_per_hour,
+            active_subscriptions=active_subs.get(key.id, 0),
+            subscription_limit=settings.open_api_max_subscriptions_per_key,
+        )
+        for key in keys
+    ]
+
+
+@router.get("/api-request-logs", response_model=ApiRequestLogPage)
+async def list_api_request_logs(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    api_key_id: str | None = None,
+    status_class: Literal["2xx", "3xx", "4xx", "5xx"] | None = None,
+    path: str | None = Query(None, max_length=200),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+) -> ApiRequestLogPage:
+    """Paginated open-API access log for the console. Keyed rows are scoped to
+    the caller's workspace; anonymous/rejected attempts (NULL key) are shown to
+    every workspace admin since the open surface is shared infrastructure."""
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    conditions = []
+    if api_key_id == "anonymous":
+        conditions.append(ApiRequestLog.api_key_id.is_(None))
+    elif api_key_id:
+        conditions.append(ApiRequestLog.api_key_id == api_key_id)
+    if status_class:
+        if status_class == "2xx":
+            conditions.append(ApiRequestLog.status_code.between(200, 299))
+        elif status_class == "3xx":
+            conditions.append(ApiRequestLog.status_code.between(300, 399))
+        elif status_class == "4xx":
+            conditions.append(ApiRequestLog.status_code.between(400, 499))
+        else:
+            conditions.append(ApiRequestLog.status_code >= 500)
+    if path:
+        # 参数化 LIKE：like_escape 处理通配符，值走绑定参数，与列表页同款。
+        conditions.append(ApiRequestLog.path.ilike(f"%{like_escape(path.strip())}%", escape="\\"))
+    workspace_scope = or_(
+        ApiKey.workspace_id == user.workspace_id, ApiRequestLog.api_key_id.is_(None)
+    )
+    total = int(
+        (
+            await session.scalar(
+                select(func.count())
+                .select_from(ApiRequestLog)
+                .outerjoin(ApiKey, ApiRequestLog.api_key_id == ApiKey.id)
+                .where(*conditions, workspace_scope)
+            )
+        )
+        or 0
+    )
+    rows = (
+        await session.execute(
+            select(ApiRequestLog, ApiKey.name, ApiKey.prefix)
+            .outerjoin(ApiKey, ApiRequestLog.api_key_id == ApiKey.id)
+            .where(*conditions, workspace_scope)
+            .order_by(desc(ApiRequestLog.created_at), desc(ApiRequestLog.id))
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+    items = [
+        ApiRequestLogOut(
+            id=log.id,
+            api_key_id=log.api_key_id,
+            key_name=key_name,
+            key_prefix=key_prefix,
+            method=log.method,
+            path=log.path,
+            status_code=log.status_code,
+            duration_ms=log.duration_ms,
+            client_ip=log.client_ip,
+            created_at=log.created_at,
+        )
+        for log, key_name, key_prefix in rows
+    ]
+    return ApiRequestLogPage(items=items, total=total, limit=limit, offset=offset)
 
 
 @router.post("/api-keys", response_model=ApiKeyCreated)

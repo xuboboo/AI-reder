@@ -426,6 +426,36 @@ class ApiKeyOut(ORMModel):
     created_at: datetime
 
 
+class ApiKeyUsageOut(ApiKeyOut):
+    """Per-key quota snapshot for the operator console (开放 API 管控页)."""
+
+    requests_this_hour: int = 0
+    requests_24h: int = 0
+    rate_limit_per_hour: int
+    active_subscriptions: int = 0
+    subscription_limit: int
+
+
+class ApiRequestLogOut(BaseModel):
+    id: str
+    api_key_id: str | None
+    key_name: str | None
+    key_prefix: str | None
+    method: str
+    path: str
+    status_code: int
+    duration_ms: int
+    client_ip: str | None
+    created_at: datetime
+
+
+class ApiRequestLogPage(BaseModel):
+    items: list[ApiRequestLogOut]
+    total: int
+    limit: int
+    offset: int
+
+
 class AuditLogOut(ORMModel):
     id: str
     action: str

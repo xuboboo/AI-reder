@@ -58,6 +58,9 @@
         <button class="nav-item" data-page="heat" title="软件热度">
           <svg viewBox="0 0 24 24"><path d="M12 21a7 7 0 0 1-7-7c0-4.2 3.3-7.4 7-10.5C15.7 6.6 19 9.8 19 14a7 7 0 0 1-7 7Zm0-4a3 3 0 0 0 3-3c0-1.9-1.3-3.3-3-4.9-1.7 1.6-3 3-3 4.9a3 3 0 0 0 3 3Z"/></svg><span>软件热度</span>
         </button>
+        <button class="nav-item admin-only" data-page="apiconsole" title="开放 API 管控">
+          <svg viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg><span>开放 API</span>
+        </button>
         <button class="nav-item admin-only" data-page="team" title="团队与审计">
           <svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm13 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>团队与审计</span>
         </button>
@@ -281,6 +284,21 @@
           <article class="card table-card"><div class="table-wrap"><table><thead><tr><th>状态</th><th>渠道</th><th>软件</th><th>事件</th><th>尝试</th><th>创建时间</th><th>错误</th><th></th></tr></thead><tbody id="notifications-table"></tbody></table></div></article>
         </section>
 
+        <section class="page admin-only" data-page-panel="apiconsole">
+          <div class="page-heading compact"><div><span class="eyebrow">开放平台</span><h1>开放 API 管控</h1><p>管理外部调用者的 API Key、实时配额与调用日志；吊销立即生效并写入审计日志。</p></div><div class="heading-actions"><button class="button primary" id="open-api-console-key">创建 API Key</button><button class="button subtle" id="apiconsole-refresh">刷新</button></div></div>
+          <div class="mini-metrics" id="apiconsole-metrics"></div>
+          <article class="card table-card">
+            <div class="card-header"><div><h2>API Keys 与配额</h2><p>本小时请求量按 UTC 整点窗口计数；订阅数为该 Key 名下的活跃 webhook 订阅。</p></div></div>
+            <div class="table-wrap"><table><thead><tr><th>Key</th><th>权限</th><th>状态</th><th>本小时 / 限额</th><th>24h 调用</th><th>订阅 / 上限</th><th>最近使用</th><th>到期</th><th></th></tr></thead><tbody id="apiusage-table"><tr><td colspan="9" class="empty-state">正在加载…</td></tr></tbody></table></div>
+          </article>
+          <article class="card table-card">
+            <div class="card-header"><div><h2>调用日志</h2><p>开放 API（/api/v1/open）的逐次调用记录；匿名行代表未携带或携带无效 Key 的请求。</p></div></div>
+            <div class="filter-bar"><select id="apilogs-key"><option value="">全部 Key</option><option value="anonymous">匿名 / 未授权</option></select><select id="apilogs-status"><option value="">全部状态</option><option value="2xx">2xx 成功</option><option value="3xx">3xx 跳转</option><option value="4xx">4xx 客户端错误</option><option value="5xx">5xx 服务端错误</option></select><div class="search-input"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="apilogs-path" placeholder="路径包含…"></div><button class="button subtle" id="apilogs-refresh">刷新</button></div>
+            <div class="table-meta"><span id="apilogs-meta">正在加载…</span><div class="table-pager"><button class="button subtle" id="apilogs-prev">上一页</button><span id="apilogs-page">第 1 页</span><button class="button subtle" id="apilogs-next">下一页</button></div></div>
+            <div class="table-wrap"><table><thead><tr><th>时间</th><th>Key</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th><th>IP</th></tr></thead><tbody id="apilogs-table"><tr><td colspan="7" class="empty-state">正在加载…</td></tr></tbody></table></div>
+          </article>
+        </section>
+
         <section class="page admin-only" data-page-panel="team">
           <div class="page-heading compact"><div><span class="eyebrow">工作区安全</span><h1>团队与审计</h1><p>管理成员、API Key 和关键操作审计。</p></div><button class="button primary owner-only" id="add-user">添加成员</button></div>
           <div class="dashboard-grid">
@@ -330,7 +348,7 @@
 
   <dialog class="modal small" id="password-modal"><form method="dialog" id="password-form"><div class="modal-header"><div><span class="eyebrow">账户安全</span><h2>修改登录密码</h2></div><button type="button" class="icon-button" value="cancel" data-close-dialog>×</button></div><div class="modal-body"><label>当前密码<input name="current_password" type="password" minlength="8" required autocomplete="current-password"></label><label>新密码<input name="new_password" type="password" minlength="10" required autocomplete="new-password"></label><label>确认新密码<input name="confirm_password" type="password" minlength="10" required autocomplete="new-password"></label></div><div class="modal-footer"><button type="button" class="button subtle" value="cancel" data-close-dialog>取消</button><button class="button primary" type="submit" value="default">更新密码</button></div></form></dialog>
 
-  <dialog class="modal small" id="api-key-modal"><form method="dialog" id="api-key-form"><div class="modal-header"><div><span class="eyebrow">API 访问</span><h2>创建 API Key</h2></div><button type="button" class="icon-button" value="cancel" data-close-dialog>×</button></div><div class="modal-body"><label>名称<input name="name" required placeholder="例如：内部自动化"></label><label>权限<select name="scope"><option value="full">完全访问（内部全部接口）</option><option value="catalog:read">只读目录（仅开放数据 API）</option></select></label><label>有效期<select name="expires_in_days"><option value="">永不过期</option><option value="30">30 天</option><option value="90">90 天</option><option value="365">1 年</option></select></label></div><div class="modal-footer"><button type="button" class="button subtle" value="cancel" data-close-dialog>取消</button><button class="button primary" type="submit" value="default">创建</button></div></form></dialog>
+  <dialog class="modal small" id="api-key-modal"><form method="dialog" id="api-key-form"><div class="modal-header"><div><span class="eyebrow">API 访问</span><h2>创建 API Key</h2></div><button type="button" class="icon-button" value="cancel" data-close-dialog>×</button></div><div class="modal-body"><label>名称<input name="name" required placeholder="例如：内部自动化"></label><label>权限<select name="scope"><option value="full">完全访问（内部全部接口）</option><option value="catalog:read">只读目录（仅开放数据 API）</option><option value="catalog:webhook">目录 + Webhook（开放 API 订阅）</option></select></label><label>有效期<select name="expires_in_days"><option value="">永不过期</option><option value="30">30 天</option><option value="90">90 天</option><option value="365">1 年</option></select></label></div><div class="modal-footer"><button type="button" class="button subtle" value="cancel" data-close-dialog>取消</button><button class="button primary" type="submit" value="default">创建</button></div></form></dialog>
 
   <dialog class="modal small" id="secret-modal"><div class="modal-header"><div><span class="eyebrow">只显示一次</span><h2>保存你的 API Key</h2></div><button type="button" class="icon-button" data-close-secret>×</button></div><div class="modal-body"><p>出于安全原因，关闭后无法再次查看完整 Key。</p><div class="secret-box"><code id="secret-value"></code><button type="button" class="button subtle" id="copy-secret">复制</button></div></div></dialog>
 

@@ -33,6 +33,7 @@ import hashlib
 import json
 import logging
 import secrets
+import time
 import uuid as uuid_module
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -58,6 +59,7 @@ from app.models import (
     API_KEY_SCOPE_FULL,
     ApiKey,
     ApiKeyRateWindow,
+    ApiRequestLog,
     ChannelType,
     DiscoveryEvent,
     EventType,
@@ -777,6 +779,54 @@ async def _open_rate_headers(request: Request, call_next):
 
 
 # ---------------------------------------------------------------------------
+# Per-request access log for the operator console (api_request_logs).
+# Ping is exempt: it is the liveness probe and must stay "不查库、不限流".
+# Best-effort like the quota accounting — a logging failure never fails the
+# request. api_key_id stays NULL for anonymous/rejected attempts (401/403).
+# ---------------------------------------------------------------------------
+
+_PING_PATH = "/api/v1/ping"
+
+
+async def _write_open_access_log(
+    request: Request, status_code: int, duration_ms: int, info: dict | None
+) -> None:
+    try:
+        user_agent = (request.headers.get("user-agent") or "").strip()[:300]
+        # app_db.SessionLocal is read lazily, mirroring _compensate_304 above:
+        # tests rebind it on the module.
+        async with app_db.SessionLocal() as session:
+            session.add(
+                ApiRequestLog(
+                    api_key_id=str(info["key_id"]) if info else None,
+                    method=request.method[:8],
+                    path=request.url.path[:500],
+                    status_code=status_code,
+                    duration_ms=max(0, duration_ms),
+                    client_ip=request.client.host if request.client else None,
+                    user_agent=user_agent or None,
+                )
+            )
+            await session.commit()
+    except Exception:
+        logger.debug("open-api access log write failed", exc_info=True)
+
+
+async def _open_access_log(request: Request, call_next):
+    started = time.perf_counter()
+    response = await call_next(request)
+    try:
+        path = request.url.path
+        if _is_open_path(path) and path != _PING_PATH:
+            info = getattr(request.state, "open_rate_limit", None)
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            await _write_open_access_log(request, response.status_code, duration_ms, info)
+    except Exception:
+        logger.debug("open-api access log middleware failed", exc_info=True)
+    return response
+
+
+# ---------------------------------------------------------------------------
 # Unified error envelope (5.4). Open paths only; internal endpoints keep the
 # FastAPI defaults verbatim.
 # ---------------------------------------------------------------------------
@@ -906,6 +956,7 @@ def setup_external_api(app, settings: Settings | None = None) -> None:
     app.include_router(router)
     app.include_router(ping_router)
     app.middleware("http")(_open_rate_headers)
+    app.middleware("http")(_open_access_log)
     _install_error_envelope(app)
     _install_schema_trim(app)
     _install_docs(app, settings)

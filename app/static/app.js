@@ -10,6 +10,7 @@ const state = {
   page: 'overview', me: null, csrf: '', stats: null, config: null,
   events: [], listings: [], sources: [], runs: [], notifications: [], channels: [], rules: [], team: [], apiKeys: [], audits: [],
   library: [], libraryStats: null, libraryOffset: 0, libraryLimit: 50, imports: [], tasks: [], activeSearch: null,
+  apiKeyUsage: [], apiLogs: null, apiLogsOffset: 0, apiLogsLimit: 50,
   sourceSummaries: {}, sourceHealthSamples: [], sourceHealthEvents: [], selectedHealthSource: 'tencent',
   runtimeSummary: null, runtimeTimeline: null, monitoringTimer: null,
   qualitySummary: null, reviews: [], artifacts: [], activeReview: null,
@@ -170,6 +171,8 @@ async function handleDelegatedAction(event) {
       return void loadNotificationsPage();
     }
     if (action === 'revoke-key') return void revokeApiKey(id);
+    if (action === 'enable-key') return void enableApiKey(id);
+    if (action === 'logs-for-key') return void filterLogsForKey(id);
     if (action === 'library-check') return void checkLibraryItem(id, btn);
     if (action === 'library-edit') return void openLibraryModal(state.library.find(x => x.id === id));
     if (action === 'library-delete') return void deleteLibraryItem(id);
@@ -300,6 +303,7 @@ async function loadMe() {
 function setPage(page, updateHash = true) {
   if (!$(`[data-page-panel="${page}"]`)) page = 'overview';
   if (page === 'monitoring' && !['owner','admin'].includes(state.me?.user?.role)) page = 'overview';
+  if (page === 'apiconsole' && !['owner','admin'].includes(state.me?.user?.role)) page = 'overview';
   if (page !== 'monitoring' && state.monitoringTimer) { clearInterval(state.monitoringTimer); state.monitoringTimer = null; }
   state.page = page;
   $$('.page').forEach(panel => panel.classList.toggle('is-active', panel.dataset.pagePanel === page));
@@ -324,6 +328,7 @@ async function loadPage(page) {
   if (page === 'sources') return loadSources();
   if (page === 'notifications') return loadNotificationsPage();
   if (page === 'team') return loadTeam();
+  if (page === 'apiconsole') return loadApiConsole();
   if (page === 'settings') return loadSettings();
 }
 
@@ -807,7 +812,86 @@ async function loadTeam() {
 function renderTeam(){ $('#team-table').innerHTML=state.team.map(user=>`<tr><td><div class="software-cell"><span class="avatar">${escapeHtml(initials(user.display_name))}</span><div><strong>${escapeHtml(user.display_name)}</strong><small>${escapeHtml(user.email)}</small></div></div></td><td><span class="badge source">${ROLE_NAMES[user.role]}</span></td><td>${statusBadge(user.is_active?'active':'inactive')}</td><td>${relativeTime(user.last_login_at)}</td><td>${formatDate(user.created_at,false)}</td></tr>`).join('')||'<tr><td class="empty-state" colspan="5">暂无成员</td></tr>'; }
 function renderApiKeys(){ $('#api-key-list').innerHTML=state.apiKeys.length?state.apiKeys.map(key=>{const scoped=(key.scopes||[]).includes('catalog:read')&&!(key.scopes||[]).includes('full');const badge=scoped?'<span class="badge source" title="只能调用 /api/v1/open 开放数据接口">只读目录</span>':'';return `<div class="api-key-item"><div><strong>${escapeHtml(key.name)}</strong> ${badge}<small>${escapeHtml(key.prefix)}… · ${key.last_used_at?'最近使用 '+relativeTime(key.last_used_at):'从未使用'}</small></div><button type="button" class="row-action" data-action="revoke-key" data-id="${key.id}" title="吊销">×</button></div>`;}).join(''):'<div class="empty-state">暂无 API Key</div>'; }
 function renderAudits(){ $('#audit-table').innerHTML=state.audits.length?state.audits.map(log=>`<tr><td>${formatDate(log.created_at)}</td><td><code>${escapeHtml(log.action)}</code></td><td>${escapeHtml([log.resource_type,log.resource_id].filter(Boolean).join(' · ')||'—')}</td><td>${escapeHtml(log.ip_address||'—')}</td><td>${escapeHtml(JSON.stringify(log.metadata_json||{}).slice(0,120))}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="5">暂无审计记录</td></tr>'; }
-async function revokeApiKey(id){const ok=await confirmDialog({title:'吊销 API Key',message:'吊销后，使用该 Key 的脚本与外部系统将立即无法调用接口。',confirmText:'立即吊销',danger:true});if(!ok)return;try{await api(`/api-keys/${id}`,{method:'DELETE'});toast('API Key 已吊销','','success');loadTeam();}catch(e){toast('操作失败',e.message,'error');}}
+async function revokeApiKey(id){const ok=await confirmDialog({title:'吊销 API Key',message:'吊销后，使用该 Key 的脚本与外部系统将立即无法调用接口。',confirmText:'立即吊销',danger:true});if(!ok)return;try{await api(`/api-keys/${id}`,{method:'DELETE'});toast('API Key 已吊销','','success');loadPage(state.page);}catch(e){toast('操作失败',e.message,'error');}}
+async function enableApiKey(id){try{await api(`/api-keys/${id}/enable`,{method:'POST'});toast('API Key 已重新启用','原有明文密钥继续有效','success');loadPage(state.page);}catch(e){toast('操作失败',e.message,'error');}}
+
+/* ===== 开放 API 管控（Key / 配额 / 调用日志） ===== */
+async function loadApiConsole(){
+  const [usage, logs] = await Promise.all([
+    api('/api-keys/usage'),
+    api(`/api-request-logs?${apiLogParams()}`),
+  ]);
+  state.apiKeyUsage = usage; state.apiLogs = logs;
+  renderApiConsoleMetrics(usage);
+  renderApiKeyUsage(usage);
+  renderApiLogs(logs);
+}
+function apiLogParams(){
+  const params = new URLSearchParams({limit:String(state.apiLogsLimit), offset:String(state.apiLogsOffset)});
+  const key = $('#apilogs-key').value; const status = $('#apilogs-status').value; const path = $('#apilogs-path').value.trim();
+  if (key) params.set('api_key_id', key);
+  if (status) params.set('status_class', status);
+  if (path) params.set('path', path);
+  return params;
+}
+function renderApiConsoleMetrics(rows){
+  const now = Date.now();
+  const activeCount = rows.filter(r => r.is_active && !(r.expires_at && parseInstant(r.expires_at).getTime() < now)).length;
+  const items = [
+    {l:'活跃 Key', v:`${activeCount} / ${rows.length}`},
+    {l:'本小时调用', v:compactNumber(rows.reduce((s,r)=>s+r.requests_this_hour,0))},
+    {l:'24 小时调用', v:compactNumber(rows.reduce((s,r)=>s+r.requests_24h,0))},
+    {l:'活跃 Webhook 订阅', v:rows.reduce((s,r)=>s+r.active_subscriptions,0)},
+  ];
+  $('#apiconsole-metrics').innerHTML = items.map(x=>`<div class="mini-metric"><span>${x.l}</span><strong>${x.v}</strong></div>`).join('');
+}
+function apiKeyScopeBadge(scopes){
+  const list = scopes || ['full'];
+  if (list.includes('full')) return '<span class="badge source" title="内部全部接口">完全访问</span>';
+  if (list.includes('catalog:webhook')) return '<span class="badge source" title="开放数据 API + 自有 Webhook 订阅">目录+Webhook</span>';
+  return '<span class="badge source" title="只能调用 /api/v1/open 开放数据接口">只读目录</span>';
+}
+function renderApiKeyUsage(rows){
+  const now = Date.now();
+  $('#apiusage-table').innerHTML = rows.length ? rows.map(row=>{
+    const expired = !!(row.expires_at && parseInstant(row.expires_at).getTime() < now);
+    const status = expired ? '<span class="badge dead" title="已过有效期，调用会返回 401">已过期</span>' : statusBadge(row.is_active?'active':'inactive');
+    const ratePct = row.rate_limit_per_hour > 0 ? Math.min(100, Math.round(row.requests_this_hour / row.rate_limit_per_hour * 100)) : 0;
+    const subPct = row.subscription_limit > 0 ? Math.min(100, Math.round(row.active_subscriptions / row.subscription_limit * 100)) : 0;
+    const rateTone = ratePct >= 90 ? 'error-text' : ratePct >= 70 ? '' : '';
+    const actions = row.is_active
+      ? `<button type="button" class="row-action" data-action="revoke-key" data-id="${row.id}" title="吊销">×</button>`
+      : `<button type="button" class="row-action" data-action="enable-key" data-id="${row.id}" title="重新启用">↻</button>`;
+    return `<tr><td><strong>${escapeHtml(row.name)}</strong><small class="table-sub">${escapeHtml(row.prefix)}…</small></td><td>${apiKeyScopeBadge(row.scopes)}</td><td>${status}</td><td><div class="usage-cell"><strong class="${rateTone}">${compactNumber(row.requests_this_hour)} / ${compactNumber(row.rate_limit_per_hour)}</strong><div class="progress"><span style="width:${ratePct}%"></span></div></div></td><td>${compactNumber(row.requests_24h)}</td><td><div class="usage-cell"><strong>${row.active_subscriptions} / ${row.subscription_limit}</strong><div class="progress"><span style="width:${subPct}%"></span></div></div></td><td>${relativeTime(row.last_used_at)}</td><td>${row.expires_at ? formatDate(row.expires_at,false) : '永不过期'}</td><td><button type="button" class="row-action" data-action="logs-for-key" data-id="${row.id}" title="查看该 Key 的调用日志">≡</button>${actions}</td></tr>`;
+  }).join('') : '<tr><td colspan="9" class="empty-state">还没有 API Key — 点击右上角「创建 API Key」签发第一把</td></tr>';
+  applyRoleVisibility();
+}
+function renderApiLogs(page){
+  state.apiLogsTotal = page.total;
+  const keySelect = $('#apilogs-key'); const selectedKey = keySelect.value;
+  keySelect.innerHTML = '<option value="">全部 Key</option><option value="anonymous">匿名 / 未授权</option>' + state.apiKeyUsage.map(k=>`<option value="${k.id}">${escapeHtml(k.name)}（${escapeHtml(k.prefix)}…）</option>`).join('');
+  keySelect.value = selectedKey;
+  $('#apilogs-meta').textContent = `共 ${compactNumber(page.total)} 条调用记录`;
+  const current = Math.floor(state.apiLogsOffset / state.apiLogsLimit) + 1;
+  $('#apilogs-page').textContent = `第 ${current} 页`;
+  $('#apilogs-prev').disabled = state.apiLogsOffset === 0;
+  $('#apilogs-next').disabled = state.apiLogsOffset + state.apiLogsLimit >= page.total;
+  $('#apilogs-table').innerHTML = page.items.length ? page.items.map(row=>{
+    const cls = row.status_code >= 500 ? 'failed' : row.status_code >= 400 ? 'pending' : 'succeeded';
+    const keyCell = row.key_name
+      ? `<strong>${escapeHtml(row.key_name)}</strong><small class="table-sub">${escapeHtml(row.key_prefix)}…</small>`
+      : '<span class="badge meta" title="未携带或携带无效 Key 的请求">匿名</span>';
+    const shown = row.path.length > 56 ? `${row.path.slice(0,56)}…` : row.path;
+    return `<tr><td title="${escapeHtml(row.created_at)}">${formatDate(row.created_at)}</td><td>${keyCell}</td><td><code>${escapeHtml(row.method)}</code></td><td><code title="${escapeHtml(row.path)}">${escapeHtml(shown)}</code></td><td><span class="badge ${cls}">${row.status_code}</span></td><td>${formatLatency(row.duration_ms)}</td><td>${escapeHtml(row.client_ip || '—')}</td></tr>`;
+  }).join('') : '<tr><td colspan="7" class="empty-state">暂无匹配的调用记录</td></tr>';
+}
+function filterLogsForKey(id){
+  // 该按钮只出现在管控页用量表格里，页面必已加载、Key 下拉必有该选项。
+  state.apiLogsOffset = 0;
+  $('#apilogs-key').value = id;
+  loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));
+  $('#apilogs-key').closest('.card').scrollIntoView({behavior:'smooth'});
+}
 
 async function loadSettings() { const canAdmin=['owner','admin'].includes(state.me?.user?.role); const [config,stats,runtime]=await Promise.all([api('/system/config'),api('/dashboard/stats'),canAdmin?api('/system/runtime-health'):Promise.resolve({instances:[],healthy_instance_count:0,stale_instance_count:0})]); Object.assign(state,{config,stats,runtime}); renderSettings(); }
 function renderSettings(){
@@ -1262,6 +1346,12 @@ function wireEvents(){
   $('#email-report-save').addEventListener('click',saveEmailReport); $('#email-report-test').addEventListener('click',testEmailReport); $('#email-report-send-now').addEventListener('click',sendEmailReportNow);
   $('#add-user').addEventListener('click',()=>{$('#user-form').reset();$('#user-modal').showModal();}); $('#user-form').addEventListener('submit',submitUser);
   $('#add-api-key').addEventListener('click',()=>{$('#api-key-form').reset();$('#api-key-modal').showModal();}); $('#api-key-form').addEventListener('submit',submitApiKey);
+  $('#open-api-console-key').addEventListener('click',()=>{$('#api-key-form').reset();$('#api-key-modal').showModal();});
+  $('#apiconsole-refresh').addEventListener('click',()=>loadApiConsole().catch(e=>toast('加载失败',e.message,'error'))); $('#apilogs-refresh').addEventListener('click',()=>loadApiConsole().catch(e=>toast('加载失败',e.message,'error')));
+  ['apilogs-key','apilogs-status'].forEach(id=>$(`#${id}`).addEventListener('change',()=>{state.apiLogsOffset=0;loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));}));
+  $('#apilogs-path').addEventListener('input',()=>{clearTimeout(listSearchTimer);listSearchTimer=setTimeout(()=>{state.apiLogsOffset=0;loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));},300);});
+  $('#apilogs-prev').addEventListener('click',()=>{state.apiLogsOffset=Math.max(0,state.apiLogsOffset-state.apiLogsLimit);loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));});
+  $('#apilogs-next').addEventListener('click',()=>{state.apiLogsOffset+=state.apiLogsLimit;loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));});
   $('#change-password').addEventListener('click',()=>{$('#password-form').reset();$('#password-modal').showModal();}); $('#password-form').addEventListener('submit',submitPassword);
   $$('[data-close-secret]').forEach(el=>el.addEventListener('click',()=>$('#secret-modal').close())); $('#copy-secret').addEventListener('click',()=>navigator.clipboard.writeText($('#secret-value').textContent).then(()=>toast('已复制','','success')));
   $('#test-env-notifications').addEventListener('click',async event=>{setLoading(event.currentTarget,true);try{const result=await api('/notifications/test-environment',{method:'POST'});toast('环境通知测试完成',JSON.stringify(result),'success');}catch(e){toast('测试失败',e.message,'error');}finally{setLoading(event.currentTarget,false);}});
@@ -1288,7 +1378,7 @@ function wireEvents(){
 async function submitChannel(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const type=fd.get('channel_type');const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const config={};for(const [key,value] of fd.entries())if(!['name','channel_type','is_enabled'].includes(key))config[key]=value;try{await api('/channels',{method:'POST',body:JSON.stringify({name:fd.get('name'),channel_type:type,is_enabled:fd.get('is_enabled')==='on',config})});$('#channel-modal').close();toast('通知渠道已创建','建议立即发送测试消息','success');loadNotificationsPage();}catch(e){toast('创建失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
 async function submitRule(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const id=fd.get('id');const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const split=value=>String(value||'').split(/[,，]/).map(s=>s.trim()).filter(Boolean);const body={name:fd.get('name'),is_enabled:fd.get('is_enabled')==='on',event_types:fd.getAll('event_types'),sources:fd.getAll('sources'),keywords:split(fd.get('keywords')),categories:split(fd.get('categories')),channel_ids:fd.getAll('channel_ids')};try{await api(id?`/watch-rules/${id}`:'/watch-rules',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('#rule-modal').close();toast('订阅规则已保存','','success');loadNotificationsPage();}catch(e){toast('保存失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
 async function submitUser(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const body=Object.fromEntries(new FormData(form));try{await api('/team',{method:'POST',body:JSON.stringify(body)});$('#user-modal').close();toast('成员已添加','','success');loadTeam();}catch(e){toast('添加失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
-async function submitApiKey(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const body={name:fd.get('name'),scope:fd.get('scope')||'full',expires_in_days:fd.get('expires_in_days')?Number(fd.get('expires_in_days')):null};try{const data=await api('/api-keys',{method:'POST',body:JSON.stringify(body)});$('#api-key-modal').close();$('#secret-value').textContent=data.key;$('#secret-modal').showModal();loadTeam();}catch(e){toast('创建失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
+async function submitApiKey(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const body={name:fd.get('name'),scope:fd.get('scope')||'full',expires_in_days:fd.get('expires_in_days')?Number(fd.get('expires_in_days')):null};try{const data=await api('/api-keys',{method:'POST',body:JSON.stringify(body)});$('#api-key-modal').close();$('#secret-value').textContent=data.key;$('#secret-modal').showModal();loadPage(state.page);}catch(e){toast('创建失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
 async function submitPassword(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);if(fd.get('new_password')!==fd.get('confirm_password')){toast('密码不一致','两次输入的新密码必须一致','error');return;}const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);try{await api('/auth/change-password',{method:'POST',body:JSON.stringify({current_password:fd.get('current_password'),new_password:fd.get('new_password')})});$('#password-modal').close();form.reset();toast('密码已更新','下次登录请使用新密码','success');}catch(e){toast('修改失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
 
 async function refreshCatalogSources(){
@@ -1322,7 +1412,7 @@ async function init(){
     if (page && page !== state.page) setPage(page, false);
   });
   try{await loadMe();applyRoleVisibility();await refreshCatalogSources();const params=new URLSearchParams(location.search);const page=params.get('page')||location.hash.slice(1)||'overview';setPage(page,false);const reviewId=params.get('review');if(page==='quality'&&reviewId){await loadQuality();await openReview(reviewId);}}catch(error){console.error(error);}
-  setInterval(()=>{if(document.visibilityState==='visible'&&['overview','events','notifications','sources'].includes(state.page))loadPage(state.page).catch(()=>{});},60000);
+  setInterval(()=>{if(document.visibilityState==='visible'&&['overview','events','notifications','sources','apiconsole'].includes(state.page))loadPage(state.page).catch(()=>{});},60000);
 }
 
 init();

@@ -13,7 +13,7 @@ from sqlalchemy import String, cast, delete, func, or_, select, update
 from app.collectors.qihoo360 import APPID_RE
 from app.config import get_settings
 from app.db import SessionLocal, init_db
-from app.models import ArtifactVerification, CrawlStatus, DiscoveryEvent, EventType, CrawlRun, TencentVersionObservation, VersionChangeCandidate, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, MonitoringCheck, NotificationOutbox, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceExclusion, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
+from app.models import ApiRequestLog, ArtifactVerification, CrawlStatus, DiscoveryEvent, EventType, CrawlRun, TencentVersionObservation, VersionChangeCandidate, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, MonitoringCheck, NotificationOutbox, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceExclusion, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
 from app.services.collector_runner import _lease_owner_alive
 from app.services.heartbeat import heartbeat_context
 from app.timeutil import ensure_utc, utcnow
@@ -559,6 +559,7 @@ async def cleanup_history() -> dict[str, int]:
     source_sample_before = now - timedelta(days=settings.source_health_sample_retention_days)
     source_event_before = now - timedelta(days=settings.source_health_event_retention_days)
     artifact_before = now - timedelta(days=settings.artifact_retention_days)
+    api_log_before = now - timedelta(days=max(1, settings.open_api_log_retention_days))
     cleaned_files = 0
     async with SessionLocal() as session:
         batches = list(
@@ -665,6 +666,10 @@ async def cleanup_history() -> dict[str, int]:
         login_attempt_result = await session.execute(
             delete(LoginAttempt).where(LoginAttempt.created_at < source_sample_before)
         )
+        # 开放 API 访问日志（管控面板数据源）：按 open_api_log_retention_days 保留。
+        api_log_result = await session.execute(
+            delete(ApiRequestLog).where(ApiRequestLog.created_at < api_log_before)
+        )
         await session.commit()
         return {
             "import_files": cleaned_files,
@@ -677,6 +682,7 @@ async def cleanup_history() -> dict[str, int]:
             "source_health_samples": int(source_sample_result.rowcount or 0),
             "source_health_events": int(source_event_result.rowcount or 0),
             "login_attempts": int(login_attempt_result.rowcount or 0),
+            "api_request_logs": int(api_log_result.rowcount or 0),
         }
 
 

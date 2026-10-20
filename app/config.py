@@ -89,6 +89,9 @@ class Settings(BaseSettings):
     # persistent outbound delivery pipeline that must stay capped.
     open_api_subscriptions_enabled: bool = True
     open_api_max_subscriptions_per_key: int = 10
+    # Operator-console per-request access log (api_request_logs): pruned by the
+    # maintenance worker; ping health checks are never logged.
+    open_api_log_retention_days: int = 30
 
     tencent_enabled: bool = True
     tencent_interval_minutes: int = 60

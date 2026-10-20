@@ -247,6 +247,32 @@ class ApiKeyRateWindow(Base):
     request_count: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class ApiRequestLog(Base):
+    """One row per request served by the open data API surface.
+
+    Written best-effort by the open-surface middleware (app/external_api.py)
+    for the operator console (调用日志/配额页). Rows with api_key_id NULL are
+    anonymous or rejected attempts (401/403 without an identified key); ping
+    is exempt so its health-check traffic never grows this table. Pruned by
+    the maintenance worker after open_api_log_retention_days.
+    """
+
+    __tablename__ = "api_request_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    api_key_id: Mapped[str | None] = mapped_column(
+        ForeignKey("api_keys.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    method: Mapped[str] = mapped_column(String(8))
+    path: Mapped[str] = mapped_column(String(500))
+    status_code: Mapped[int] = mapped_column(Integer, index=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    client_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    __table_args__ = (Index("ix_api_request_logs_key_created", "api_key_id", "created_at"),)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     __table_args__ = (Index("ix_audit_workspace_created", "workspace_id", "created_at"),)
