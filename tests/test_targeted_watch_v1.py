@@ -430,3 +430,171 @@ async def test_admin_endpoints_import_unmatched_delete_and_guard(harness: Harnes
     # 未登录 401。
     async with harness.client() as fresh:
         assert (await fresh.get(f"{PREFIX}/targeted-watch/entries")).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_open_targeted_software_mixed_events_last_update(harness: Harness) -> None:
+    """生产 500 回归：同一 entry 的多条绑定中部分 listing 从无事件时，
+    last_update 的 max(datetime, None) 不得崩溃。"""
+    raw = await harness.seed_key(scopes=["catalog:read"], workspace_id=harness.workspace_id)
+    async with harness.maker() as session:
+        await import_targeted_names(session, harness.workspace_id, ["微信"])
+        # wechat 绑定有版本变化事件；再造一个同名零事件 listing 并绑定。
+        extra_id = str(uuid4())
+        session.add(
+            StoreListing(
+                id=extra_id,
+                software_id=None,
+                source="lenovo",
+                store_item_id="L999999",
+                name="微信",
+                normalized_name="微信",
+                version_claimed="8.0.0",
+                content_fingerprint="b" * 64,
+                is_active=True,
+            )
+        )
+        session.add(
+            TargetedWatchMatch(
+                entry_id=(await session.scalar(
+                    select(TargetedWatchEntry.id).where(TargetedWatchEntry.name == "微信")
+                )),
+                listing_id=extra_id,
+                source="lenovo",
+                store_item_id="L999999",
+                listing_name="微信",
+                match_type="exact",
+            )
+        )
+        session.add(
+            DiscoveryEvent(
+                id=str(uuid4()),
+                listing_id=harness.listing_ids["wechat"],
+                event_type=EventType.STORE_VERSION_CHANGED,
+                old_version="8.0.48",
+                new_version="8.0.49",
+                created_at=T_EVENT,
+            )
+        )
+        await session.commit()
+    async with harness.client() as client:
+        response = await client.get(
+            f"{OPEN}/targeted/software?limit=50", headers={"X-API-Key": raw}
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+    assert len(body["items"]) == 1
+    assert body["items"][0]["last_update_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_summary_is_readonly_and_counts_zero_bindings(harness: Harness) -> None:
+    raw = await harness.seed_key(scopes=["catalog:read"], workspace_id=harness.workspace_id)
+    async with harness.maker() as session:
+        await import_targeted_names(session, harness.workspace_id, ["微信", "神秘新软件"])
+        await session.commit()
+    # 商店随后收录了"神秘新软件"——summary 只读，不得自动补配。
+    async with harness.maker() as session:
+        session.add(
+            StoreListing(
+                id=str(uuid4()),
+                software_id=None,
+                source="tencent",
+                store_item_id="777777",
+                name="神秘新软件",
+                normalized_name="神秘新软件",
+                version_claimed="1.0.0",
+                content_fingerprint="c" * 64,
+                is_active=True,
+            )
+        )
+        await session.commit()
+    async with harness.client() as client:
+        summary = (await client.get(f"{OPEN}/targeted/summary", headers={"X-API-Key": raw})).json()
+    assert summary["unmatched_names"] == 1, "summary 只读：新收录不在此处补配"
+    async with harness.maker() as session:
+        bindings = len(list((await session.scalars(select(TargetedWatchMatch))).all()))
+    assert bindings == 1, "summary 不得写绑定（微信 1 条；神秘新软件保持零绑定）"
+
+
+@pytest.mark.asyncio
+async def test_admin_unmatched_autobinds_new_listings(harness: Harness) -> None:
+    async with harness.client() as client:
+        csrf = await harness.login(client, OWNER_EMAIL, OWNER_PASSWORD)
+        headers = {"X-CSRF-Token": csrf}
+        await client.post(
+            f"{PREFIX}/targeted-watch/import",
+            json={"names": ["微信", "神秘新软件"]},
+            headers=headers,
+        )
+    async with harness.maker() as session:
+        session.add(
+            StoreListing(
+                id=str(uuid4()),
+                software_id=None,
+                source="tencent",
+                store_item_id="777778",
+                name="神秘新软件",
+                normalized_name="神秘新软件",
+                version_claimed="1.0.0",
+                content_fingerprint="d" * 64,
+                is_active=True,
+            )
+        )
+        await session.commit()
+    async with harness.client() as client:
+        csrf = await harness.login(client, OWNER_EMAIL, OWNER_PASSWORD)
+        unmatched = (
+            await client.get(
+                f"{PREFIX}/targeted-watch/unmatched", headers={"X-CSRF-Token": csrf}
+            )
+        ).json()
+    assert unmatched == [], "管理端重算应把新收录补配进既有条目"
+    async with harness.maker() as session:
+        new_binding = (
+            await session.scalar(
+                select(TargetedWatchMatch.listing_id).where(
+                    TargetedWatchMatch.store_item_id == "777778"
+                )
+            )
+        )
+    assert new_binding, "重算必须持久化新绑定"
+    raw = await harness.seed_key(scopes=["catalog:read"], workspace_id=harness.workspace_id)
+    async with harness.client() as client:
+        summary = (await client.get(f"{OPEN}/targeted/summary", headers={"X-API-Key": raw})).json()
+    assert summary["unmatched_names"] == 0 and summary["matched_listings"] == 2
+
+
+@pytest.mark.asyncio
+async def test_open_events_since_naive_is_utc(harness: Harness) -> None:
+    """/open/events 的 since 不带时区时按 UTC 解释（correctness-3 回归）。"""
+    raw = await harness.seed_key(scopes=["catalog:read"], workspace_id=harness.workspace_id)
+    async with harness.maker() as session:
+        session.add(
+            DiscoveryEvent(
+                id=str(uuid4()),
+                listing_id=harness.listing_ids["wechat"],
+                event_type=EventType.STORE_VERSION_CHANGED,
+                old_version="8.0.48",
+                new_version="8.0.49",
+                created_at=T_EVENT,
+            )
+        )
+        await session.commit()
+    async with harness.client() as client:
+        # 事件在 02:00Z：naive 03:00 按 UTC 必须排除（若被误读为
+        # Asia/Shanghai 则=前一日 19:00Z，会错误包含）。
+        excluded = (
+            await client.get(
+                f"{OPEN}/events?since=2026-10-20T03:00:00",
+                headers={"X-API-Key": raw},
+            )
+        ).json()
+        assert excluded["items"] == []
+        included = (
+            await client.get(
+                f"{OPEN}/events?since=2026-10-20T01:00:00",
+                headers={"X-API-Key": raw},
+            )
+        ).json()
+        assert len(included["items"]) == 1

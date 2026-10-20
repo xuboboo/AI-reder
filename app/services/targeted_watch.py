@@ -216,6 +216,29 @@ async def matched_listing_ids(session: AsyncSession, workspace_id: str) -> list[
     return list(rows)
 
 
+async def zero_binding_count(session: AsyncSession, workspace_id: str) -> int:
+    """当前仍无任何绑定的活跃条目数（纯 SQL，供开放 summary 只读调用）。
+
+    注意与 recompute_unmatched 的区别：这里不做匹配重算、不写库——商店新
+    收录的软件要等导入/管理端重算时才补配绑定，之后该计数自然下降。
+    """
+    matched_ids = select(TargetedWatchMatch.entry_id).join(
+        TargetedWatchEntry, TargetedWatchMatch.entry_id == TargetedWatchEntry.id
+    ).where(TargetedWatchEntry.workspace_id == workspace_id)
+    return int(
+        await session.scalar(
+            select(func.count())
+            .select_from(TargetedWatchEntry)
+            .where(
+                TargetedWatchEntry.workspace_id == workspace_id,
+                TargetedWatchEntry.is_active.is_(True),
+                TargetedWatchEntry.id.not_in(matched_ids),
+            )
+        )
+        or 0
+    )
+
+
 async def count_stats(session: AsyncSession, workspace_id: str) -> dict[str, int]:
     entries_total = int(
         await session.scalar(

@@ -327,10 +327,16 @@ async def open_targeted_software(
     listing_ids = [listing.id for _, listing in match_rows]
     last_update: dict[str, object] = {}
     if listing_ids:
+        # "最近更新"只统计更新语义事件（版本变化/疑似下架）——新收录不算更新。
         update_rows = (
             await session.execute(
                 select(DiscoveryEvent.listing_id, func.max(DiscoveryEvent.created_at))
-                .where(DiscoveryEvent.listing_id.in_(listing_ids))
+                .where(
+                    DiscoveryEvent.listing_id.in_(listing_ids),
+                    DiscoveryEvent.event_type.in_(
+                        [EventType.STORE_VERSION_CHANGED, EventType.STORE_DISAPPEARED]
+                    ),
+                )
                 .group_by(DiscoveryEvent.listing_id)
             )
         ).all()
@@ -350,10 +356,12 @@ async def open_targeted_software(
                 match_type=match.match_type,
             )
         )
+        # 混合绑定下部分 listing 可能没有任何事件（ts=None）——直接 max(datetime, None)
+        # 会 TypeError（生产实测 500），必须跳过 None 再比较。
         ts = last_update.get(listing.id)
-        entry_last[match.entry_id] = (
-            ts if entry_last[match.entry_id] is None else max(entry_last[match.entry_id], ts)
-        )
+        if ts is not None:
+            current = entry_last[match.entry_id]
+            entry_last[match.entry_id] = ts if current is None else max(current, ts)
     items = [
         OpenTargetedSoftwareOut(
             id=entry.id,
@@ -410,8 +418,10 @@ async def open_targeted_updates(
 
 @router.get("/targeted/summary", response_model=OpenTargetedSummaryOut, summary="定向库概览")
 async def open_targeted_summary(_key: _KEY, session: _PAGE_SESSION) -> OpenTargetedSummaryOut:
+    """只读概览。unmatched_names 是当前零绑定条目数（SQL 计数，不做匹配
+    重算——补配发生在名单导入与管理端重算，见 docs §5.18）。"""
     stats = await targeted_watch.count_stats(session, _key.workspace_id)
-    unmatched = await targeted_watch.recompute_unmatched(session, _key.workspace_id)
+    unmatched_count = await targeted_watch.zero_binding_count(session, _key.workspace_id)
     listing_ids = await targeted_watch.matched_listing_ids(session, _key.workspace_id)
     now = utcnow()
     window_counts: dict[str, int] = {"24h": 0, "7d": 0}
@@ -438,7 +448,7 @@ async def open_targeted_summary(_key: _KEY, session: _PAGE_SESSION) -> OpenTarge
         entries=stats["entries"],
         active_entries=stats["active_entries"],
         matched_listings=stats["matched_listings"],
-        unmatched_names=len(unmatched),
+        unmatched_names=unmatched_count,
         updates_24h=window_counts["24h"],
         updates_7d=window_counts["7d"],
         updates_24h_by_source=by_source,

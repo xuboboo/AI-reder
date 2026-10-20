@@ -1,7 +1,7 @@
 {
   "date": "2026-10-11",
   "version": "6.0.2",
-  "pytest_passed": 755,
+  "pytest_passed": 759,
   "pytest_failed": 0,
   "pytest_skipped": 0,
   "alembic_head": "20261020_0021",

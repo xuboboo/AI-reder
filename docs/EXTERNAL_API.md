@@ -873,7 +873,7 @@ assert hmac.compare_digest(expected, received_signature.removeprefix("v1="))
 
 语义说明：
 
-- 名单由运营在管理后台导入（每行一个软件名称），名称按归一形合并（"谷歌浏览器"与"谷歌浏览器Google Chrome"是同一条目的两种写法）；匹配不到目录条目的名称也会入账为**零绑定条目**并出现在 `summary.unmatched_names`，商店后续收录后自动补配。
+- 名单由运营在管理后台导入（每行一个软件名称），名称按归一形合并（"谷歌浏览器"与"谷歌浏览器Google Chrome"是同一条目的两种写法）；匹配不到目录条目的名称也会入账为**零绑定条目**并计入 `summary.unmatched_names`。商店后续收录后，在**重新导入或管理端"未匹配重算"时自动补配**（summary 为只读，不触发补配）。
 - 平台变体是不同条目（`微信` ≠ `微信网页版` ≠ `微信 For Mac`），跨来源同名软件各绑一条，任一来源更新都会进入 `updates`。
 - 未匹配名称由运营处置：补 `data/watch_aliases.txt` 手工映射或改名重导（管理后台导入 / `python -m app.cli targeted-watch import --file <名单>`）。
 
