@@ -400,8 +400,9 @@ class ApiKeyCreate(BaseModel):
     expires_in_days: int | None = Field(default=None, ge=1, le=3650)
     # "full" keys act as their creator on every internal endpoint (legacy
     # behaviour); "catalog:read" keys are limited to the public read-only
-    # data API (/api/v1/open/*) and rejected everywhere else.
-    scope: Literal["full", "catalog:read"] = "full"
+    # data API (/api/v1/open/*) and rejected everywhere else; "catalog:webhook"
+    # is catalog:read plus management of the key's own webhook subscriptions.
+    scope: Literal["full", "catalog:read", "catalog:webhook"] = "full"
 
 
 class ApiKeyCreated(BaseModel):
@@ -470,6 +471,9 @@ class OpenEventOut(BaseModel):
     new_version: str | None
     changed_fields: list[str]
     created_at: datetime
+    # Provenance entry point (EXTERNAL_API_DESIGN.md §6.8/§6.9): consumers
+    # walk event -> /evidence/{evidence_id} metadata -> /content body.
+    evidence_id: str | None = None
     listing: OpenListingOut
 
 
@@ -501,10 +505,81 @@ class OpenMetaOut(BaseModel):
     endpoints: list[str]
 
 
-class OpenPage(BaseModel):
-    """Standard pagination envelope for every list response."""
+class OpenPingOut(BaseModel):
+    pong: bool
+    version: str
+    generated_at: datetime
 
-    total: int
+
+class OpenSoftwareDetailOut(OpenSoftwareOut):
+    """Software entity detail: the entity plus all of its visible listings."""
+
+    listings: list[OpenListingOut] = Field(default_factory=list)
+
+
+class OpenEvidenceOut(BaseModel):
+    id: str
+    event_id: str | None = None
+    source: str
+    url: str
+    fetched_at: datetime
+    http_status: int | None = None
+    content_type: str | None = None
+    sha256: str
+    size_bytes: int | None = None
+    available_until: datetime | None = None
+
+
+class OpenSubscriptionCreate(BaseModel):
+    """Webhook subscription create request (scope: catalog:webhook / full).
+
+    ``signing_secret`` is server-generated and returned once in the response;
+    clients never supply their own key material.
+    """
+
+    name: str = Field(min_length=1, max_length=160)
+    url: str = Field(min_length=1, max_length=2000)
+    event_types: list[EventType] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
+    categories: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list, max_length=50)
+
+
+class OpenSubscriptionOut(BaseModel):
+    """Subscription as seen by its owning key (URL masked, secret never)."""
+
+    id: str
+    name: str
+    url: str
+    event_types: list[str] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
+    categories: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+    enabled: bool = True
+    created_at: datetime
+
+
+class OpenSubscriptionCreated(OpenSubscriptionOut):
+    """Creation response: signing_secret is returned exactly once."""
+
+    signing_secret: str
+
+
+class OpenPage(BaseModel):
+    """Standard pagination envelope for every list response.
+
+    Offset mode fills total/offset and leaves next_cursor null; cursor mode
+    (incremental event streams) skips the expensive count and returns
+    total=None/offset=None plus next_cursor/has_more. latest_cursor is the
+    dataset's current end-of-stream bookmark, always present on event
+    endpoints so clients can start incremental sync after a full pull.
+    """
+
+    generated_at: datetime
+    total: int | None = None
     limit: int
-    offset: int
+    offset: int | None = None
+    next_cursor: str | None = None
+    latest_cursor: str | None = None
+    has_more: bool = False
     items: list[Any]

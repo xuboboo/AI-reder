@@ -3,15 +3,30 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import secrets
+from datetime import timedelta
 from app.timeutil import utcnow
 from pathlib import Path
 
 from sqlalchemy import delete, select, update
 
 from app.collectors import COLLECTOR_TYPES
+from app.models import (
+    API_KEY_SCOPE_CATALOG_READ,
+    API_KEY_SCOPE_CATALOG_WEBHOOK,
+    API_KEY_SCOPE_FULL,
+    ApiKey,
+    NotificationChannel,
+    SourceExclusion,
+    SourceState,
+    StoreListing,
+    WatchRule,
+    WatchedItem,
+    Workspace,
+)
+from app.security import hash_api_key
 from app.source_registry import ACTIVE_SOURCE_KEYS, active_source_short_names
 from app.db import SessionLocal, init_db
-from app.models import SourceExclusion, SourceState, StoreListing, WatchedItem
 from app.scheduler import scheduler_loop
 from app.services.audit import write_audit
 from app.services.collector_runner import run_collector
@@ -75,6 +90,33 @@ async def _main() -> None:
     watch.add_argument("txt_path", nargs="?", default=r"C:\Users\YDSD\Downloads\当前严格热门PC软件_去重完整版.txt")
     watch.add_argument("--dry-run", action="store_true", help="Match and report only; do not write the database")
     watch.add_argument("--clear", action="store_true", help="Deactivate existing watch rows before importing")
+
+    api_key = subparsers.add_parser(
+        "api-key",
+        help="Issue / list / enable / revoke open-data API keys (stores hashes only)",
+    )
+    api_key_sub = api_key.add_subparsers(dest="api_key_action", required=True)
+    key_create = api_key_sub.add_parser("create", help="Issue a key; the plaintext is printed exactly once")
+    key_create.add_argument("--workspace-slug", default="default", help="Target workspace slug (default: bootstrap workspace)")
+    key_create.add_argument("--name", required=True, help="Remark name shown in listings/audit (never the key itself)")
+    key_create.add_argument(
+        "--scope",
+        choices=[API_KEY_SCOPE_CATALOG_READ, API_KEY_SCOPE_CATALOG_WEBHOOK, API_KEY_SCOPE_FULL],
+        default=API_KEY_SCOPE_CATALOG_READ,
+        help="catalog:read = open reads; catalog:webhook = + own subscriptions; full = internal superset (never hand out)",
+    )
+    key_create.add_argument("--expires-days", type=int, default=None, help="Optional expiry in days")
+    key_list = api_key_sub.add_parser("list", help="List keys (name/prefix/last_used_at; the key itself is not stored)")
+    key_list.add_argument("--all", action="store_true", help="Include revoked keys")
+    key_enable = api_key_sub.add_parser("enable", help="Re-enable a revoked key by id")
+    key_enable.add_argument("key_id")
+    key_revoke = api_key_sub.add_parser("revoke", help="Revoke a key by id (is_active=false)")
+    key_revoke.add_argument("key_id")
+    key_revoke.add_argument(
+        "--drop-subscriptions",
+        action="store_true",
+        help="Also disable the webhook subscriptions owned by this key",
+    )
 
     args = parser.parse_args()
     await init_db()
@@ -347,6 +389,127 @@ async def _main() -> None:
             await session.commit()
             print(f"已写入 {added} 条新关注条目，重新激活 {reactivated} 条（合并导入，已存在的自动跳过）")
             return
+
+    if args.command == "api-key":
+        async with SessionLocal() as session:
+            if args.api_key_action == "create":
+                workspace = (
+                    await session.scalar(select(Workspace).where(Workspace.slug == args.workspace_slug))
+                )
+                if workspace is None:
+                    raise SystemExit(f"工作区不存在：slug={args.workspace_slug}（先运行 python -m app.cli bootstrap）")
+                raw = "psr_" + secrets.token_urlsafe(36)
+                expires_at = (
+                    utcnow() + timedelta(days=args.expires_days) if args.expires_days else None
+                )
+                row = ApiKey(
+                    workspace_id=workspace.id,
+                    name=args.name.strip(),
+                    prefix=raw[:12],
+                    # Only the SHA-256 digest is stored; the plaintext exists in
+                    # this one response and can never be retrieved afterwards.
+                    key_hash=hash_api_key(raw),
+                    is_active=True,
+                    scopes=[args.scope],
+                    expires_at=expires_at,
+                )
+                session.add(row)
+                await session.flush()
+                await write_audit(
+                    session,
+                    action="api_key.created",
+                    workspace_id=workspace.id,
+                    resource_type="api_key",
+                    resource_id=row.id,
+                    metadata={"name": row.name, "scope": args.scope, "via": "cli"},
+                )
+                await session.commit()
+                print(
+                    json.dumps(
+                        {
+                            "id": row.id,
+                            "name": row.name,
+                            "prefix": row.prefix,
+                            "scope": args.scope,
+                            "workspace": workspace.slug,
+                            "expires_at": expires_at.isoformat() if expires_at else None,
+                            # 明文只打印这一次；数据库只存哈希。
+                            "key": raw,
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                )
+                return
+            if args.api_key_action == "list":
+                query = select(ApiKey).order_by(ApiKey.created_at)
+                if not args.all:
+                    query = query.where(ApiKey.is_active.is_(True))
+                rows = list((await session.scalars(query)).all())
+                print(
+                    json.dumps(
+                        [
+                            {
+                                "id": row.id,
+                                "name": row.name,
+                                "prefix": row.prefix,
+                                "scopes": row.scopes or ["full"],
+                                "is_active": row.is_active,
+                                "last_used_at": row.last_used_at.isoformat() if row.last_used_at else None,
+                                "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+                                "created_at": row.created_at.isoformat() if row.created_at else None,
+                            }
+                            for row in rows
+                        ],
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                )
+                return
+            if args.api_key_action == "enable":
+                row = await session.get(ApiKey, args.key_id)
+                if row is None:
+                    raise SystemExit(f"API Key 不存在：{args.key_id}")
+                row.is_active = True
+                await write_audit(
+                    session,
+                    action="api_key.enabled",
+                    workspace_id=row.workspace_id,
+                    resource_type="api_key",
+                    resource_id=row.id,
+                    metadata={"name": row.name, "via": "cli"},
+                )
+                await session.commit()
+                print(f"enabled: {row.prefix} {row.name}")
+                return
+            if args.api_key_action == "revoke":
+                row = await session.get(ApiKey, args.key_id)
+                if row is None:
+                    raise SystemExit(f"API Key 不存在：{args.key_id}")
+                row.is_active = False
+                dropped = 0
+                if args.drop_subscriptions:
+                    rules = list(
+                        (await session.scalars(select(WatchRule).where(WatchRule.created_by_api_key_id == row.id))).all()
+                    )
+                    for rule in rules:
+                        rule.is_enabled = False
+                        for channel_id in rule.channel_ids or []:
+                            channel = await session.get(NotificationChannel, channel_id)
+                            if channel is not None:
+                                channel.is_enabled = False
+                        dropped += 1
+                await write_audit(
+                    session,
+                    action="api_key.revoked",
+                    workspace_id=row.workspace_id,
+                    resource_type="api_key",
+                    resource_id=row.id,
+                    metadata={"name": row.name, "via": "cli", "dropped_subscriptions": dropped},
+                )
+                await session.commit()
+                print(f"revoked: {row.prefix} {row.name} (dropped subscriptions: {dropped})")
+                return
 
     if args.command == "crawl":
         sources = list(ACTIVE_SOURCE_KEYS) if args.source == "all" else [args.source]

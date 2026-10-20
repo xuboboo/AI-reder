@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -19,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings, get_settings
 from app.models import (
     API_KEY_SCOPE_CATALOG_READ,
+    API_KEY_SCOPE_CATALOG_WEBHOOK,
     API_KEY_SCOPE_FULL,
     ApiKey,
     ApiKeyRateWindow,
@@ -105,6 +107,16 @@ def decrypt_secret(value: str, settings: Settings | None = None) -> str:
 
 def hash_api_key(raw_key: str) -> str:
     return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+# Fixed stand-in hash for the "key not found" path of the open-data API: both
+# the hit and the miss branch run the same hmac.compare_digest so their timings
+# line up (same anti-enumeration trick as the dummy argon2 verify on login).
+_OPEN_API_DUMMY_HASH = hashlib.sha256(b"psr_open_api_dummy_key_not_a_real_secret").hexdigest()
+
+
+def _constant_time_key_matches(raw_key: str, stored_hash: str | None) -> bool:
+    return hmac.compare_digest(hash_api_key(raw_key), stored_hash or _OPEN_API_DUMMY_HASH)
 
 
 def api_key_scopes(row: ApiKey) -> list[str]:
@@ -205,9 +217,20 @@ async def get_current_user(
 
 
 async def _load_active_api_key(raw_key: str, session: AsyncSession) -> ApiKey:
+    """Resolve an API key for the open data API (constant-time verify).
+
+    The unique ``key_hash`` equality lookup only ever runs on a one-way hash,
+    so it leaks no byte-by-byte oracle; the row it selects is then re-checked
+    with ``hmac.compare_digest`` and the miss branch compares against a fixed
+    dummy hash, keeping both paths' work identical. Every failure says exactly
+    "无效 API Key" — no existence/expiry/revocation distinction to enumerate.
+    """
     key_hash = hash_api_key(raw_key)
     row = await session.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash, ApiKey.is_active.is_(True)))
     if row is None:
+        hmac.compare_digest(key_hash, _OPEN_API_DUMMY_HASH)
+        raise _unauthorized("无效 API Key")
+    if not hmac.compare_digest(key_hash, row.key_hash):
         raise _unauthorized("无效 API Key")
     expires_at = ensure_utc(row.expires_at)
     if expires_at is not None and expires_at <= utcnow():
@@ -229,33 +252,45 @@ def _unauthorized(detail: str) -> HTTPException:
 open_api_key_header = APIKeyHeader(
     name="X-API-Key",
     auto_error=False,
-    description="开放数据 API Key（psr_ 前缀；catalog:read 或 full scope）",
+    description="开放数据 API Key（psr_ 前缀；catalog:read / catalog:webhook / full scope）",
 )
 
 
 async def get_open_api_key(
+    request: Request,
     session: AsyncSession = Depends(_get_session_dependency),
     settings: Settings = Depends(get_settings),
     authorization: Annotated[str | None, Header()] = None,
     x_api_key: Annotated[str | None, Security(open_api_key_header)] = None,
 ) -> ApiKey:
-    """Auth dependency for the public read-only data API (app/open_api.py).
+    """Auth dependency for the public read-only data API (app/open_api.py,
+    app/external_api.py).
 
-    Accepts only API keys carrying the ``catalog:read`` scope (``full`` keys
-    are honored as a superset); session cookies are deliberately not an
-    authentication path here so external consumers get one predictable
-    contract. Also enforces the per-key hourly quota.
+    Accepts only API keys carrying ``catalog:read`` (the default handed to
+    external consumers), ``catalog:webhook`` (that plus subscription
+    management) or ``full`` (internal superset); session cookies are
+    deliberately not an authentication path here so external consumers get one
+    predictable contract. Also enforces the per-key hourly quota and records
+    the accounting snapshot on ``request.state`` so the global middleware can
+    add the X-RateLimit-* headers and compensate 304 responses.
     """
     raw_key = extract_api_key(authorization, x_api_key)
     if not raw_key:
         raise _unauthorized("缺少 API Key，请通过 X-API-Key 头提供")
     row = await _load_active_api_key(raw_key, session)
     scopes = api_key_scopes(row)
-    if API_KEY_SCOPE_CATALOG_READ not in scopes and API_KEY_SCOPE_FULL not in scopes:
+    allowed_scopes = {API_KEY_SCOPE_CATALOG_READ, API_KEY_SCOPE_CATALOG_WEBHOOK, API_KEY_SCOPE_FULL}
+    if not allowed_scopes.intersection(scopes):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="此 API Key 无权访问开放数据接口")
 
     limit = settings.open_api_rate_limit_per_hour
-    allowed, retry_after = await _consume_rate_window(session, row.id, limit)
+    allowed, retry_after, count, window_start = await _consume_rate_window(session, row.id, limit)
+    request.state.open_rate_limit = {
+        "key_id": row.id,
+        "limit": limit,
+        "count": count,
+        "window_started_at": window_start,
+    }
     row.last_used_at = utcnow()
     try:
         # Counted in its own commit so handler failures cannot erase the
@@ -279,17 +314,20 @@ async def _consume_rate_window(
     session: AsyncSession,
     api_key_id: str,
     limit_per_hour: int,
-) -> tuple[bool, int]:
-    """Bump the fixed-hour counter for a key; return (allowed, retry_after).
+) -> tuple[bool, int, int, datetime]:
+    """Bump the fixed-hour counter for a key.
 
-    Windows align to clock hours so the reset point is predictable for
-    consumers. Counting is best-effort under concurrent writers (SELECT then
-    increment); the quota is a protective bound, not an exact ledger.
+    Returns (allowed, retry_after, current_count, window_started_at): the
+    count and window feed the X-RateLimit-* headers and the 304 compensation
+    in app.external_api. Windows align to clock hours so the reset point is
+    predictable for consumers. Counting is best-effort under concurrent
+    writers (SELECT then increment); the quota is a protective bound, not an
+    exact ledger.
     """
-    if limit_per_hour <= 0:
-        return True, 0
     now = utcnow()
     window_start = now.replace(minute=0, second=0, microsecond=0)
+    if limit_per_hour <= 0:
+        return True, 0, 0, window_start
     row = await session.get(ApiKeyRateWindow, api_key_id)
     if row is None:
         session.add(ApiKeyRateWindow(api_key_id=api_key_id, window_started_at=window_start, request_count=1))
@@ -302,9 +340,9 @@ async def _consume_rate_window(
         row.request_count += 1
         count = row.request_count
     if count <= limit_per_hour:
-        return True, 0
+        return True, 0, count, window_start
     retry_after = max(1, int((window_start + timedelta(hours=1) - now).total_seconds()))
-    return False, retry_after
+    return False, retry_after, count, window_start
 
 
 def require_role(*roles: UserRole):

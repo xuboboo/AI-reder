@@ -6,27 +6,36 @@ from the internal UI API:
 
 - Authentication is API-key only (``X-API-Key`` or ``Authorization: Bearer
   psr_...``); session cookies are not honored. Keys need the
-  ``catalog:read`` scope (``full`` keys are honored as a superset) and are
-  rate limited per key by :mod:`app.security`.
-- Every list response carries a ``{total, limit, offset, items}`` envelope.
-- 404/400 errors return ``{"detail": {"code", "message"}}`` so callers can
-  branch on machine-readable codes.
+  ``catalog:read`` scope (``catalog:webhook``/``full`` keys are honored as
+  supersets) and are rate limited per key by :mod:`app.security`.
+- Every list response carries the unified envelope (``generated_at``,
+  ``total``/``limit``/``offset`` or cursor fields, ``items`` — see
+  app/external_api.py).
+- All errors return ``{"detail": {"code", "message"}}`` on the open surface
+  (handlers installed by app/external_api.py).
 
-Data is the global store catalog (active sources, active listings only);
-per-workspace data (monitor library, notifications) is never exposed here.
+Data is the global store catalog; list endpoints expose only active listings
+while the event streams are the historical ledger (delisted entries stay
+visible there, see open_events). Per-workspace data (monitor library,
+notifications) is never exposed here.
 """
 from __future__ import annotations
 
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.config import Settings, get_settings
 from app.db import get_session
+from app.external_api import (
+    etag_matches,
+    event_stream_page,
+    not_modified,
+    offset_page,
+)
 from app.models import (
     ApiKey,
     DiscoveryEvent,
@@ -72,10 +81,6 @@ def _error(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
 
 
-def _page(items: list, total: int, limit: int, offset: int) -> dict:
-    return {"total": total, "limit": limit, "offset": offset, "items": items}
-
-
 def _check_source(source: str | None) -> str | None:
     if source and source not in ACTIVE_SOURCE_KEYS:
         raise _error(400, "unknown_source", f"未知来源：{source}，可用值见 /sources")
@@ -98,6 +103,7 @@ async def open_meta(_key: _KEY, settings: _SETTINGS) -> OpenMetaOut:
         auth="X-API-Key 或 Authorization: Bearer <psr_ 开头的 API Key>",
         rate_limit_per_hour=settings.open_api_rate_limit_per_hour,
         endpoints=[
+            "/api/v1/ping",
             "/api/v1/open/meta",
             "/api/v1/open/sources",
             "/api/v1/open/listings",
@@ -105,6 +111,13 @@ async def open_meta(_key: _KEY, settings: _SETTINGS) -> OpenMetaOut:
             "/api/v1/open/listings/{listing_id}/events",
             "/api/v1/open/events",
             "/api/v1/open/software",
+            "/api/v1/open/software/{software_id}",
+            "/api/v1/open/software/{software_id}/events",
+            "/api/v1/open/evidence/{evidence_id}",
+            "/api/v1/open/evidence/{evidence_id}/content",
+            "/api/v1/open/subscriptions",
+            "/api/v1/open/subscriptions/{subscription_id}",
+            "/api/v1/open/subscriptions/{subscription_id}/test",
         ],
     )
 
@@ -140,6 +153,7 @@ async def open_listings(
     q: Annotated[str | None, Query(max_length=200, description="按名称模糊匹配")] = None,
     source: str | None = None,
     category: str | None = None,
+    publisher: str | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
@@ -152,6 +166,8 @@ async def open_listings(
         conditions.append(StoreListing.source == source)
     if category:
         conditions.append(StoreListing.category == category.strip())
+    if publisher:
+        conditions.append(StoreListing.publisher_claimed == publisher.strip())
     if q:
         conditions.append(StoreListing.name.ilike(f"%{like_escape(q.strip())}%", escape="\\"))
     total = await session.scalar(select(func.count()).select_from(StoreListing).where(*conditions))
@@ -164,12 +180,18 @@ async def open_listings(
             .offset(offset)
         )
     ).all()
-    return _page([OpenListingOut.model_validate(row) for row in rows], int(total or 0), limit, offset)
+    return offset_page([OpenListingOut.model_validate(row) for row in rows], int(total or 0), limit, offset)
 
 
 @router.get("/listings/{listing_id}", response_model=OpenListingDetailOut, summary="目录条目详情")
-async def open_listing_detail(listing_id: str, _key: _KEY, session: _PAGE_SESSION) -> OpenListingDetailOut:
+async def open_listing_detail(
+    listing_id: str, request: Request, response: Response, _key: _KEY, session: _PAGE_SESSION
+) -> Response:
     row = await _visible_listing(session, listing_id)
+    etag = row.content_fingerprint
+    response.headers["ETag"] = f'"{etag}"'
+    if etag_matches(request, etag):
+        return not_modified(etag)
     return OpenListingDetailOut.model_validate(row)
 
 
@@ -181,35 +203,13 @@ async def open_listing_events(
     event_type: EventType | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    cursor: str | None = None,
 ) -> dict:
     listing = await _visible_listing(session, listing_id)
-    conditions = [DiscoveryEvent.listing_id == listing_id]
+    conditions = [DiscoveryEvent.listing_id == listing.id]
     if event_type:
         conditions.append(DiscoveryEvent.event_type == event_type)
-    total = await session.scalar(select(func.count()).select_from(DiscoveryEvent).where(*conditions))
-    rows = (
-        await session.scalars(
-            select(DiscoveryEvent)
-            .where(*conditions)
-            .order_by(desc(DiscoveryEvent.created_at))
-            .limit(limit)
-            .offset(offset)
-        )
-    ).all()
-    summary = OpenListingOut.model_validate(listing)
-    items = [
-        OpenEventOut(
-            id=row.id,
-            event_type=row.event_type,
-            old_version=row.old_version,
-            new_version=row.new_version,
-            changed_fields=row.changed_fields or [],
-            created_at=row.created_at,
-            listing=summary,
-        )
-        for row in rows
-    ]
-    return _page(items, int(total or 0), limit, offset)
+    return await event_stream_page(session, conditions, limit=limit, offset=offset, cursor=cursor)
 
 
 @router.get("/events", response_model=OpenEventPage, summary="全局版本事件流")
@@ -223,17 +223,19 @@ async def open_events(
     until: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    cursor: str | None = None,
 ) -> dict:
     """Discovery timeline for the shared catalog (store events only).
 
-    Per-workspace monitor-library events are private to the internal API and
-    never appear here.
+    The stream is a historical ledger: events on delisted (is_active=false)
+    listings stay visible — the ``store_disappeared`` tombstones are exactly
+    how consumers learn an item ended — so only ``source in
+    ACTIVE_SOURCE_KEYS`` applies here. The listing/detail endpoints are the
+    ones restricted to active entries. Per-workspace monitor-library events
+    are private to the internal API and never appear here.
     """
     _check_source(source)
-    conditions = [
-        StoreListing.is_active.is_(True),
-        StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
-    ]
+    conditions = [StoreListing.source.in_(ACTIVE_SOURCE_KEYS)]
     if source:
         conditions.append(StoreListing.source == source)
     if event_type:
@@ -244,34 +246,7 @@ async def open_events(
         conditions.append(DiscoveryEvent.created_at >= since)
     if until:
         conditions.append(DiscoveryEvent.created_at < until)
-    count_stmt = (
-        select(func.count()).select_from(DiscoveryEvent).join(DiscoveryEvent.listing).where(*conditions)
-    )
-    total = await session.scalar(count_stmt)
-    rows = (
-        await session.scalars(
-            select(DiscoveryEvent)
-            .options(selectinload(DiscoveryEvent.listing))
-            .join(DiscoveryEvent.listing)
-            .where(*conditions)
-            .order_by(desc(DiscoveryEvent.created_at))
-            .limit(limit)
-            .offset(offset)
-        )
-    ).all()
-    items = [
-        OpenEventOut(
-            id=row.id,
-            event_type=row.event_type,
-            old_version=row.old_version,
-            new_version=row.new_version,
-            changed_fields=row.changed_fields or [],
-            created_at=row.created_at,
-            listing=OpenListingOut.model_validate(row.listing),
-        )
-        for row in rows
-    ]
-    return _page(items, int(total or 0), limit, offset)
+    return await event_stream_page(session, conditions, limit=limit, offset=offset, cursor=cursor)
 
 
 @router.get("/software", response_model=OpenSoftwarePage, summary="归一软件实体列表")
@@ -318,4 +293,4 @@ async def open_software(
         )
         for row, count in rows
     ]
-    return _page(items, int(total or 0), limit, offset)
+    return offset_page(items, int(total or 0), limit, offset)

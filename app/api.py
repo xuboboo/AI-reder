@@ -1313,6 +1313,7 @@ async def update_channel(
     row = await session.get(NotificationChannel, channel_id)
     if row is None or row.workspace_id != user.workspace_id:
         raise HTTPException(status_code=404, detail="通知渠道不存在")
+    await _reject_api_key_owned(row)
     if data.name is not None:
         row.name = data.name.strip()
     if data.is_enabled is not None:
@@ -1341,6 +1342,7 @@ async def delete_channel(
     row = await session.get(NotificationChannel, channel_id)
     if row is None or row.workspace_id != user.workspace_id:
         raise HTTPException(status_code=404, detail="通知渠道不存在")
+    await _reject_api_key_owned(row)
     await write_audit(session, action="channel.deleted", user=user, request=request, resource_type="channel", resource_id=row.id, metadata={"name": row.name})
     await session.delete(row)
     await session.commit()
@@ -1415,6 +1417,7 @@ async def update_watch_rule(
     row = await session.get(WatchRule, rule_id)
     if row is None or row.workspace_id != user.workspace_id:
         raise HTTPException(status_code=404, detail="订阅规则不存在")
+    await _reject_api_key_owned(row)
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(row, key, value)
     await write_audit(session, action="watch_rule.updated", user=user, request=request, resource_type="watch_rule", resource_id=row.id)
@@ -1435,6 +1438,7 @@ async def delete_watch_rule(
     row = await session.get(WatchRule, rule_id)
     if row is None or row.workspace_id != user.workspace_id:
         raise HTTPException(status_code=404, detail="订阅规则不存在")
+    await _reject_api_key_owned(row)
     await write_audit(session, action="watch_rule.deleted", user=user, request=request, resource_type="watch_rule", resource_id=row.id)
     await session.delete(row)
     await session.commit()
@@ -1747,6 +1751,26 @@ async def create_api_key(
     return ApiKeyCreated(id=row.id, name=row.name, prefix=row.prefix, key=raw, created_at=row.created_at, expires_at=row.expires_at, scope=data.scope)
 
 
+@router.post("/api-keys/{key_id}/enable")
+async def enable_api_key(
+    key_id: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    """Re-enable a revoked key (the management-panel twin of
+    `python -m app.cli api-key enable <key_id>`)."""
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    row = await session.get(ApiKey, key_id)
+    if row is None or row.workspace_id != user.workspace_id:
+        raise HTTPException(status_code=404, detail="API Key 不存在")
+    row.is_active = True
+    await write_audit(session, action="api_key.enabled", user=user, request=request, resource_type="api_key", resource_id=row.id, metadata={"name": row.name})
+    await session.commit()
+    return {"status": "enabled"}
+
+
 @router.delete("/api-keys/{key_id}")
 async def revoke_api_key(
     key_id: str,
@@ -1760,9 +1784,37 @@ async def revoke_api_key(
     if row is None or row.workspace_id != user.workspace_id:
         raise HTTPException(status_code=404, detail="API Key 不存在")
     row.is_active = False
-    await write_audit(session, action="api_key.revoked", user=user, request=request, resource_type="api_key", resource_id=row.id)
+    # Subscription lifecycle link (EXTERNAL_API_DESIGN.md §7.4): revoking a
+    # key also disables the webhook subscriptions it owns so the outbound
+    # pipeline stops with the credential.
+    owned_rules = (
+        await session.scalars(select(WatchRule).where(WatchRule.created_by_api_key_id == row.id))
+    ).all()
+    for rule in owned_rules:
+        rule.is_enabled = False
+        for channel_id in rule.channel_ids or []:
+            channel = await session.get(NotificationChannel, channel_id)
+            if channel is not None:
+                channel.is_enabled = False
+    await write_audit(session, action="api_key.revoked", user=user, request=request, resource_type="api_key", resource_id=row.id, metadata={"dropped_subscriptions": len(owned_rules)})
     await session.commit()
     return {"status": "revoked"}
+
+
+async def _reject_api_key_owned(row: object) -> None:
+    """Internal panel guard: rows owned by an external subscription key.
+
+    An operator deleting the channel in the UI would silently cut the
+    external delivery pipeline (delivery checks is_enabled but nothing
+    alerts), so mutation is refused here — the key owner or an operator with
+    CLI access manages these through the subscription API or
+    `api-key revoke --drop-subscriptions`.
+    """
+    if getattr(row, "created_by_api_key_id", None):
+        raise HTTPException(
+            status_code=409,
+            detail="该渠道/规则由外部订阅持有，请走 api-key revoke --drop-subscriptions 或先删除对应订阅",
+        )
 
 
 @router.get("/audit-logs", response_model=list[AuditLogOut])

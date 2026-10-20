@@ -10,6 +10,15 @@ from app.services.url_safety import UnsafeSourceUrl, validate_url_syntax
     "http://[::1]/feed.xml",
     "http://localhost/feed.xml",
     "http://service.local/feed.xml",
+    # 组播与保留段：Python 3.12 的 is_global 对其返回 True（审计 security-0），
+    # 必须显式拦截——SSDP(239.255.255.250)、全节点(ff02::1)、NAT64 合成环回
+    # (64:ff9b::/96)、IPv4-mapped 组播(::ffff:224.0.0.1)、广播(255.255.255.255)。
+    "http://224.0.0.1/feed.xml",
+    "http://239.255.255.250/feed.xml",
+    "http://[ff02::1]/feed.xml",
+    "http://[64:ff9b::7f00:1]/feed.xml",
+    "http://[::ffff:224.0.0.1]/feed.xml",
+    "http://255.255.255.255/feed.xml",
 ])
 def test_blocks_private_and_local_source_urls(url: str) -> None:
     with pytest.raises(UnsafeSourceUrl):

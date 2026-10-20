@@ -18,6 +18,7 @@ from typing import Annotated
 import secrets
 
 from app.api import router
+from app.external_api import setup_external_api
 from app.heat_api import router as heat_router
 from app.library_api import router as library_router
 from app.monitoring_api import router as monitoring_router
@@ -90,11 +91,11 @@ app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     lifespan=lifespan,
-    # OpenAPI schema exposes only route and schema structure (no data), which
-    # API_EXAMPLES.md already tells integrators to consult. The CDN-hosted
-    # Swagger UI is left off: the global CSP (script-src 'self') would block
-    # its third-party scripts and render it broken anyway; API_DOCS_ENABLED
-    # turns the schema off for operators who prefer a closed surface.
+    # OpenAPI schema exposes only route and schema structure (no data); the
+    # paths list itself is trimmed to the open surface by app.external_api so
+    # the internal API map is never published. FastAPI's built-in docs stay
+    # off (their CDN assets would violate the global CSP); /docs is served by
+    # app.external_api from the vendored Swagger UI under app/static/vendor.
     docs_url=None,
     redoc_url=None,
     openapi_url="/openapi.json" if settings.api_docs_enabled else None,
@@ -108,6 +109,7 @@ app.include_router(library_router)
 app.include_router(monitoring_router)
 app.include_router(quality_router)
 app.include_router(open_router)
+setup_external_api(app)  # /api/v1/ping, subscriptions, evidence, error envelope, schema trim
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 
@@ -124,10 +126,14 @@ async def security_and_observability(request: Request, call_next):
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     # Dynamic pages and API responses must revalidate on every load, so CSS/JS
     # updates (versioned via ?v=) are picked up without hard-refreshing.
-    response.headers["Cache-Control"] = "no-cache"
-    response.headers["Content-Security-Policy"] = (
+    # setdefault (not overwrite): routes that set their own policy keep it —
+    # the evidence snapshot body needs `public, immutable` + `sandbox` and the
+    # favicon its day-long cache (EXTERNAL_API_DESIGN.md §2 item 4 / §6.9).
+    response.headers.setdefault("Cache-Control", "no-cache")
+    response.headers.setdefault(
+        "Content-Security-Policy",
         "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; "
-        "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     )
     elapsed = time.perf_counter() - started
     response.headers["Server-Timing"] = f"app;dur={elapsed * 1000:.1f}"
@@ -198,12 +204,16 @@ async def favicon():
 async def metrics(authorization: Annotated[str | None, Header()] = None):
     if not settings.metrics_enabled:
         return Response(status_code=404)
-    # When an admin API key is configured, require it so internal metrics
-    # (DB sizes, service health) are not exposed to unauthenticated clients.
-    if settings.admin_api_key:
-        expected = f"Bearer {settings.admin_api_key}"
-        if not authorization or not secrets.compare_digest(authorization.strip(), expected):
-            return Response(status_code=401)
+    # Fail-closed: without an explicitly configured admin key there is NO
+    # authentication path, so the endpoint must not serve at all — a bare
+    # `if settings.admin_api_key:` left the metrics surface (service topology,
+    # DB sizes) unauthenticated on every default deployment (EXTERNAL_API_
+    # DESIGN.md §2 上线门第 1 条: 未带凭据 GET /metrics 不得 200).
+    if not settings.admin_api_key:
+        return Response(status_code=404)
+    expected = f"Bearer {settings.admin_api_key}"
+    if not authorization or not secrets.compare_digest(authorization.strip(), expected):
+        return Response(status_code=401)
     payload = bytearray(generate_latest())
     try:
         async with SessionLocal() as session:

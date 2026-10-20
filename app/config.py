@@ -83,6 +83,12 @@ class Settings(BaseSettings):
     # still turn it off.
     open_api_rate_limit_per_hour: int = 1200
     api_docs_enabled: bool = True
+    # Webhook subscriptions over the open API (app/external_api.py): a global
+    # kill switch (False -> subscription endpoints 404) and a per-key ceiling.
+    # Defaults are fail-safe: the feature can be shut off and each webhook is a
+    # persistent outbound delivery pipeline that must stay capped.
+    open_api_subscriptions_enabled: bool = True
+    open_api_max_subscriptions_per_key: int = 10
 
     tencent_enabled: bool = True
     tencent_interval_minutes: int = 60

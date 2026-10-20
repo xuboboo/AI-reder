@@ -17,9 +17,10 @@ async def write_audit(
     resource_type: str | None = None,
     resource_id: str | None = None,
     metadata: dict[str, Any] | None = None,
+    workspace_id: str | None = None,
 ) -> AuditLog:
     row = AuditLog(
-        workspace_id=user.workspace_id if user else None,
+        workspace_id=workspace_id or (user.workspace_id if user else None),
         user_id=user.id if user else None,
         action=action,
         resource_type=resource_type,

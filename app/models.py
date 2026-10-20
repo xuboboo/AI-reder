@@ -203,6 +203,10 @@ class User(Base):
 # API key access scopes (see ApiKey.scopes).
 API_KEY_SCOPE_FULL = "full"
 API_KEY_SCOPE_CATALOG_READ = "catalog:read"
+# catalog:webhook is a strict superset of catalog:read: it adds management of
+# the key's own webhook subscriptions (app/external_api.py) on top of every
+# open read endpoint, but still cannot touch any internal endpoint.
+API_KEY_SCOPE_CATALOG_WEBHOOK = "catalog:webhook"
 
 
 class ApiKey(Base):
@@ -594,7 +598,12 @@ class SourceHealthEvent(Base):
 
 class NotificationChannel(Base):
     __tablename__ = "notification_channels"
-    __table_args__ = (UniqueConstraint("workspace_id", "name", name="uq_channel_workspace_name"),)
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name", name="uq_channel_workspace_name"),
+        # 设计文档 §10 的显式索引名（不用 index=True 的默认命名，保证
+        # create_all 与迁移 0019 产出同一个索引，schema-parity 才零漂移）。
+        Index("ix_notification_channels_created_by_key", "created_by_api_key_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
@@ -607,13 +616,25 @@ class NotificationChannel(Base):
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    # Set when the channel was created through the open-API subscription
+    # surface: internal panel edits/deletes must refuse these rows (409) so an
+    # operator cannot silently cut an external delivery pipeline; revoking the
+    # owning key with --drop-subscriptions disables them instead.
+    created_by_api_key_id: Mapped[str | None] = mapped_column(
+        ForeignKey("api_keys.id", ondelete="SET NULL"), nullable=True
+    )
 
     workspace: Mapped[Workspace] = relationship(back_populates="channels")
 
 
 class WatchRule(Base):
     __tablename__ = "watch_rules"
-    __table_args__ = (UniqueConstraint("workspace_id", "name", name="uq_rule_workspace_name"),)
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name", name="uq_rule_workspace_name"),
+        # 同 NotificationChannel：显式设计文档索引名，保持 create_all 与
+        # 迁移 0019 一致。
+        Index("ix_watch_rules_created_by_key", "created_by_api_key_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
@@ -626,6 +647,10 @@ class WatchRule(Base):
     channel_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    # Subscription provenance, paired with NotificationChannel.created_by_api_key_id.
+    created_by_api_key_id: Mapped[str | None] = mapped_column(
+        ForeignKey("api_keys.id", ondelete="SET NULL"), nullable=True
+    )
 
     workspace: Mapped[Workspace] = relationship(back_populates="rules")
 
