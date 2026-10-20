@@ -242,22 +242,24 @@ async def event_stream_page(
     """
     if cursor is not None:
         cursor_ts, cursor_id = decode_event_cursor(cursor)
-        conditions = [
-            *conditions,
-            tuple_(DiscoveryEvent.created_at, DiscoveryEvent.id) > (cursor_ts, cursor_id),
-        ]
         rows = (
             await session.scalars(
                 select(DiscoveryEvent)
                 .options(selectinload(DiscoveryEvent.listing))
                 .join(DiscoveryEvent.listing)
-                .where(*conditions)
+                .where(
+                    *conditions,
+                    tuple_(DiscoveryEvent.created_at, DiscoveryEvent.id) > (cursor_ts, cursor_id),
+                )
                 .order_by(DiscoveryEvent.created_at.asc(), DiscoveryEvent.id.asc())
                 .limit(limit + 1)
             )
         ).all()
         has_more = len(rows) > limit
         page_rows = rows[:limit]
+        # 记账必须用不含 cursor 谓词的基础过滤：消费方追平时 latest_cursor
+        # 仍是数据集末尾的增量游标，否则轮询配方 §8.3 断链、退化为全量重拉
+        # （docs-0 审计残留：谓词并入 conditions 再记账，追平即 null）。
         latest = await _latest_event_cursor(session, conditions) if with_latest_cursor else None
         return cursor_page(
             [event_out(row) for row in page_rows],

@@ -6,7 +6,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 全量 pytest | **749 passed，0 failed，0 skipped** |
+| 全量 pytest | **750 passed，0 failed，0 skipped** |
 | Python compileall | 通过（app、tests、scripts） |
 | 前端 JavaScript 语法 | 通过（app.js、login.js） |
 | Alembic revision / head | 21 / `20261020_0020` |
@@ -25,7 +25,7 @@
 | 本地源码检查点 | 394 个源文件；当前 .env 凭据精确匹配 0；ZIP 完整性及反向 patch 检查通过；不含业务数据 |
 | diff 格式检查 | `git diff --check` 通过 |
 
-最终全量回归实测为 `699 passed in 212.68s`（2026-10-19，开放数据 API 变更后）；对外 API 契约实施后为 `731 passed / 0 failed / 0 skipped`（2026-10-20，`/api/v1` 契约 + 迁移 0019 + 32 项新测试）；审计修复（SSRF 组播/保留段拦截、/metrics fail-closed、订阅竞态 409、配额释放、事件 evidence_id）后为 `743 passed / 0 failed / 0 skipped`（2026-10-20）；开放 API 管控面板（`api_request_logs` 访问日志表 + 迁移 0020、`/api-keys/usage` 与 `/api-request-logs` 管理端点、前端「开放 API」管控页）落地后为 `749 passed / 0 failed / 0 skipped`（2026-10-20，含 `tests/test_api_console_v1.py` 6 项）。最终镜像为 `pc-software-radar:audit-6.0.2`，Docker 镜像标识为 `sha256:88c819083ce0221bbc4ea6390debab10ca7ce867ccafb173986758448551fe88`；隔离验收使用该镜像，结束后的独立容器及网络反查均为空。
+最终全量回归实测为 `699 passed in 212.68s`（2026-10-19，开放数据 API 变更后）；对外 API 契约实施后为 `731 passed / 0 failed / 0 skipped`（2026-10-20，`/api/v1` 契约 + 迁移 0019 + 32 项新测试）；审计修复（SSRF 组播/保留段拦截、/metrics fail-closed、订阅竞态 409、配额释放、事件 evidence_id）后为 `743 passed / 0 failed / 0 skipped`（2026-10-20）；开放 API 管控面板（`api_request_logs` 访问日志表 + 迁移 0020、`/api-keys/usage` 与 `/api-request-logs` 管理端点、前端「开放 API」管控页）落地后为 `749 passed / 0 failed / 0 skipped`（2026-10-20，含 `tests/test_api_console_v1.py` 6 项）；公网模拟调用发现 cursor 追平场景 `latest_cursor` 仍返回 null（docs-0 审计残留：谓词并入记账查询只修了 offset 分支），修复游标分支记账并补回归测试后为 `750 passed / 0 failed / 0 skipped`（2026-10-20）。最终镜像为 `pc-software-radar:audit-6.0.2`，Docker 镜像标识为 `sha256:88c819083ce0221bbc4ea6390debab10ca7ce867ccafb173986758448551fe88`；隔离验收使用该镜像，结束后的独立容器及网络反查均为空。
 
 可机读事实见 [docs/RELEASE_FACTS_20261011.json](docs/RELEASE_FACTS_20261011.json)，当前审计、剩余边界及回滚说明见 [docs/AUDIT_20261011.md](docs/AUDIT_20261011.md)。旧验证文档里的 53/68 测试、25 表、旧迁移 head 和 17 服务数已经由本次实测替换。
 

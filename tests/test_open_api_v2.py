@@ -657,6 +657,46 @@ async def test_cursor_resume_strictly_after_bookmark(harness: Harness, client: h
     assert [item["id"] for item in delta_b["items"]] == [later_id]
 
 
+async def test_cursor_caught_up_keeps_latest_cursor_bookmark(harness: Harness, client: httpx.AsyncClient):
+    """docs-0 回归：追平（零新事件）时 latest_cursor 仍必须给出数据集末尾
+    游标——否则 §8.3 轮询配方断链、消费方退化为全量重拉。"""
+    raw = await harness.seed_key(scopes=["catalog:read"])
+    headers = make_key_scoped_headers(raw)
+
+    first = (await client.get(f"{OPEN}/events", params={"limit": 500}, headers=headers)).json()
+    bookmark = first["latest_cursor"]
+    assert bookmark, "正常页面必须给出 latest_cursor"
+
+    caught_up = (
+        await client.get(f"{OPEN}/events", params={"cursor": bookmark, "limit": 50}, headers=headers)
+    ).json()
+    assert caught_up["items"] == []
+    assert caught_up["next_cursor"] is None
+    # 修复点：cursor 谓词不得并入记账查询，追平时 latest_cursor 不变 null。
+    assert caught_up["latest_cursor"] == bookmark
+
+    # 新事件到达后，同一轮询配方继续拿到增量且 latest_cursor 前移。
+    new_id = str(uuid4())
+    async with harness.maker() as session:
+        session.add(
+            DiscoveryEvent(
+                id=new_id,
+                listing_id=harness.listing_ids["tencent_b"],
+                event_type=EventType.STORE_VERSION_CHANGED,
+                old_version="3.3.0",
+                new_version="3.4.0",
+                created_at=T3 + timedelta(seconds=1),
+            )
+        )
+        await session.commit()
+    delta = (
+        await client.get(f"{OPEN}/events", params={"cursor": bookmark, "limit": 50}, headers=headers)
+    ).json()
+    assert [item["id"] for item in delta["items"]] == [new_id]
+    assert delta["latest_cursor"]
+    assert delta["latest_cursor"] != bookmark
+
+
 async def test_cursor_codec_microsecond_roundtrip():
     moment = datetime(2026, 10, 19, 7, 0, 0, 123456, tzinfo=timezone.utc)
     event_id = str(uuid4())
