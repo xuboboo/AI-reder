@@ -1,12 +1,12 @@
 {
   "date": "2026-10-11",
   "version": "6.0.2",
-  "pytest_passed": 750,
+  "pytest_passed": 755,
   "pytest_failed": 0,
   "pytest_skipped": 0,
-  "alembic_head": "20261020_0020",
-  "migration_revisions": 21,
-  "orm_tables": 37,
+  "alembic_head": "20261020_0021",
+  "migration_revisions": 22,
+  "orm_tables": 39,
   "compose_services_total": 20,
   "compose_services_default": 18,
   "compose_services": [

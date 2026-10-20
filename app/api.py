@@ -46,6 +46,8 @@ from app.models import (
     SourceHealthStatus,
     SourceState,
     StoreListing,
+    TargetedWatchEntry,
+    TargetedWatchMatch,
     VersionChangeCandidate,
     User,
     UserRole,
@@ -61,6 +63,10 @@ from app.schemas import (
     ApiRequestLogOut,
     ApiRequestLogPage,
     AuditLogOut,
+    TargetedWatchEntryOut,
+    TargetedWatchImportIn,
+    TargetedWatchImportOut,
+    TargetedWatchMatchOut,
     ChangePasswordIn,
     CrawlRunOut,
     DashboardStats,
@@ -105,6 +111,7 @@ from app.security import (
     require_role,
     verify_password,
 )
+from app.services import targeted_watch
 from app.services.audit import write_audit
 from app.services.collector_runner import _lease_owner_alive, make_lease_owner, run_collector
 from app.services.email_report import run_report_and_record
@@ -1871,6 +1878,138 @@ async def list_api_request_logs(
         for log, key_name, key_prefix in rows
     ]
     return ApiRequestLogPage(items=items, total=total, limit=limit, offset=offset)
+
+
+# ---------------------------------------------------------------------------
+# 定向监控版块（管理面）：名单导入 / 条目列表 / 未匹配重算 / 删除。
+# 开放面见 app/open_api.py /open/targeted/*（catalog:read 可读）。
+# ---------------------------------------------------------------------------
+
+
+@router.get("/targeted-watch/entries", response_model=list[TargetedWatchEntryOut])
+async def targeted_watch_entries(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    limit: int = Query(200, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> list[TargetedWatchEntryOut]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    entries = (
+        await session.scalars(
+            select(TargetedWatchEntry)
+            .where(TargetedWatchEntry.workspace_id == user.workspace_id)
+            .order_by(TargetedWatchEntry.created_at.asc(), TargetedWatchEntry.id.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+    if not entries:
+        return []
+    entry_ids = [entry.id for entry in entries]
+    match_rows = (
+        await session.execute(
+            select(TargetedWatchMatch, StoreListing)
+            .join(StoreListing, TargetedWatchMatch.listing_id == StoreListing.id)
+            .where(TargetedWatchMatch.entry_id.in_(entry_ids))
+            .order_by(TargetedWatchMatch.source.asc(), TargetedWatchMatch.listing_name.asc())
+        )
+    ).all()
+    by_entry: dict[str, list[TargetedWatchMatchOut]] = {entry.id: [] for entry in entries}
+    for match, listing in match_rows:
+        by_entry[match.entry_id].append(
+            TargetedWatchMatchOut(
+                source=match.source,
+                store_item_id=match.store_item_id,
+                name=listing.name,
+                version_claimed=listing.version_claimed,
+                is_active=listing.is_active,
+                detail_url=listing.detail_url,
+                match_type=match.match_type,
+            )
+        )
+    return [
+        TargetedWatchEntryOut(
+            id=entry.id,
+            name=entry.name,
+            aliases=entry.aliases_json or [],
+            is_active=entry.is_active,
+            created_at=entry.created_at,
+            matches=by_entry[entry.id],
+        )
+        for entry in entries
+    ]
+
+
+@router.get("/targeted-watch/unmatched")
+async def targeted_watch_unmatched(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> list[dict[str, str]]:
+    """对当前名单实时重跑匹配，返回此刻仍无绑定的名称与原因。"""
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    return await targeted_watch.recompute_unmatched(session, user.workspace_id)
+
+
+@router.post("/targeted-watch/import", response_model=TargetedWatchImportOut)
+async def targeted_watch_import(
+    data: TargetedWatchImportIn,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> TargetedWatchImportOut:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    report = await targeted_watch.import_targeted_names(session, user.workspace_id, data.names)
+    await write_audit(
+        session,
+        action="targeted_watch.imported",
+        user=user,
+        request=request,
+        resource_type="targeted_watch",
+        resource_id=user.workspace_id,
+        metadata={
+            "names": len(data.names),
+            "imported": report.imported,
+            "bindings": report.bindings,
+            "unmatched": len(report.unmatched),
+        },
+    )
+    await session.commit()
+    return TargetedWatchImportOut(
+        imported=report.imported,
+        merged=report.merged,
+        matched_names=report.matched_names,
+        bindings=report.bindings,
+        unmatched=report.unmatched,
+    )
+
+
+@router.delete("/targeted-watch/entries/{entry_id}")
+async def targeted_watch_delete(
+    entry_id: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    row = await session.get(TargetedWatchEntry, entry_id)
+    if row is None or row.workspace_id != user.workspace_id:
+        raise HTTPException(status_code=404, detail="定向监控条目不存在")
+    await session.delete(row)
+    await write_audit(
+        session,
+        action="targeted_watch.deleted",
+        user=user,
+        request=request,
+        resource_type="targeted_watch",
+        resource_id=entry_id,
+        metadata={"name": row.name},
+    )
+    await session.commit()
+    return {"status": "deleted"}
 
 
 @router.post("/api-keys", response_model=ApiKeyCreated)

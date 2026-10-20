@@ -513,6 +513,53 @@ class WatchedItem(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
 
 
+class TargetedWatchEntry(Base):
+    """定向监控版块：运营名单里的一条软件（独立于 watch_rules 通知订阅和
+    watched_items 快轮转——这里是"名单"语义，把运营关心的软件钉在目录上，
+    供开放 API 按名单吐版本更新）。同一软件的多种写法（谷歌浏览器 /
+    谷歌浏览器Google Chrome / WinRAR官方版免费版）按 canonical 归一形合并为
+    一个条目，其余原始写法存 aliases_json。"""
+
+    __tablename__ = "targeted_watch_entries"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "canonical_name", name="uq_targeted_entry_ws_canonical"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(500))
+    canonical_name: Mapped[str] = mapped_column(String(500))
+    aliases_json: Mapped[list[str]] = mapped_column(JSON, default=list)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class TargetedWatchMatch(Base):
+    """定向名单条目 → 商店条目的绑定（导入时按 watchlist 精确优先阶梯匹配；
+    跨来源同名软件各绑一条，任一来源更新都算该软件更新）。listing 删除时
+    绑定级联消失，名单条目本身保留待重配。"""
+
+    __tablename__ = "targeted_watch_matches"
+    __table_args__ = (
+        UniqueConstraint("entry_id", "listing_id", name="uq_targeted_match_entry_listing"),
+        Index("ix_targeted_match_listing", "listing_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    entry_id: Mapped[str] = mapped_column(
+        ForeignKey("targeted_watch_entries.id", ondelete="CASCADE"), index=True
+    )
+    listing_id: Mapped[str] = mapped_column(
+        ForeignKey("store_listings.id", ondelete="CASCADE"), index=True
+    )
+    source: Mapped[str] = mapped_column(String(32))
+    store_item_id: Mapped[str] = mapped_column(String(300))
+    listing_name: Mapped[str] = mapped_column(String(500))
+    match_type: Mapped[str] = mapped_column(String(16), default="exact")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class SourceState(Base):
     __tablename__ = "source_states"
     __table_args__ = (

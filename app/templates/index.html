@@ -61,6 +61,9 @@
         <button class="nav-item admin-only" data-page="apiconsole" title="开放 API 管控">
           <svg viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg><span>开放 API</span>
         </button>
+        <button class="nav-item admin-only" data-page="targeted" title="定向监控名单">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 1v4m0 14v4m-11-11h4m14 0h4"/></svg><span>定向监控</span>
+        </button>
         <button class="nav-item admin-only" data-page="team" title="团队与审计">
           <svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm13 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>团队与审计</span>
         </button>
@@ -299,6 +302,20 @@
           </article>
         </section>
 
+        <section class="page admin-only" data-page-panel="targeted">
+          <div class="page-heading compact"><div><span class="eyebrow">定向监控</span><h1>定向监控名单</h1><p>把运营关心的软件钉在商店目录条目上；版本变化经开放 API /api/v1/open/targeted/* 对外发布，同事调用接口即可获取。</p></div><div class="heading-actions"><button class="button primary" id="tw-import">导入名单</button><button class="button subtle" id="tw-refresh">刷新</button></div></div>
+          <div class="mini-metrics" id="tw-metrics"></div>
+          <article class="card table-card">
+            <div class="card-header"><div><h2>名单与当前版本</h2><p>每个条目按来源显示目录当前版本；版本变化自动进入定向更新事件流。</p></div><select id="tw-filter"><option value="">全部条目</option><option value="matched">已匹配</option><option value="unmatched">仅未匹配</option></select></div>
+            <div class="table-meta"><span id="tw-meta">正在加载…</span></div>
+            <div class="table-wrap"><table><thead><tr><th>软件</th><th>绑定的商店条目与当前版本</th><th>最近更新</th><th></th></tr></thead><tbody id="tw-table"><tr><td colspan="4" class="empty-state">正在加载…</td></tr></tbody></table></div>
+          </article>
+          <article class="card table-card">
+            <div class="card-header"><div><h2>未匹配名单</h2><p>实时重算。商店后续收录该软件，或补 data/watch_aliases.txt 手工映射后重新导入即可补上。</p></div></div>
+            <div class="table-wrap"><table><thead><tr><th>名称</th><th>未匹配原因</th></tr></thead><tbody id="tw-unmatched"><tr><td colspan="2" class="empty-state">正在加载…</td></tr></tbody></table></div>
+          </article>
+        </section>
+
         <section class="page admin-only" data-page-panel="team">
           <div class="page-heading compact"><div><span class="eyebrow">工作区安全</span><h1>团队与审计</h1><p>管理成员、API Key 和关键操作审计。</p></div><button class="button primary owner-only" id="add-user">添加成员</button></div>
           <div class="dashboard-grid">
@@ -360,6 +377,8 @@
   <dialog class="modal wide" id="library-item-modal"><form method="dialog" id="library-item-form"><div class="modal-header"><div><span class="eyebrow">监控软件</span><h2 id="library-modal-title">添加监控软件</h2></div><button type="button" class="icon-button" value="cancel" data-close-dialog>×</button></div><div class="modal-body"><input type="hidden" name="id"><div class="form-grid"><label>软件名称<input name="name" required maxlength="500"></label><label>发布者<input name="publisher" maxlength="500"></label><label class="span-2">官方网站<input name="official_url" placeholder="https://..."></label><label>来源类型<select name="source_type"><option value="auto">自动识别</option><option value="catalog">现有目录</option><option value="github">GitHub Releases</option><option value="winget">WinGet</option><option value="appcast">Appcast</option><option value="json">JSON 更新端点</option><option value="html">HTML 版本页面</option><option value="manual">仅手工维护</option></select></label><label>来源标识<input name="source_ref" placeholder="仓库、Package ID 或 Feed URL"></label><label>当前已知版本<input name="current_version" placeholder="可留空作为首次基线"></label><label>版本通道<select name="version_channel"><option value="stable">稳定版</option><option value="prerelease">包含预发布</option></select></label><label>检查间隔（分钟）<input name="check_interval_minutes" type="number" min="15" max="43200" value="360"></label><label>优先级（0-100）<input name="priority" type="number" min="0" max="100" value="50"></label><label class="span-2">标签<input name="tags" placeholder="AI工具, 开发工具"></label><label class="span-2">别名<input name="aliases" placeholder="多个别名用逗号分隔"></label><label>JSON 版本路径<input name="version_path" placeholder="latest.version"></label><label>JSON 发布时间路径<input name="published_at_path" placeholder="latest.published_at"></label><label>JSON 详情地址路径<input name="detail_url_path" placeholder="latest.url"></label><label>HTML CSS 选择器<input name="css_selector" placeholder=".current-version"></label><label class="span-2">HTML 版本正则<input name="version_regex" placeholder="(?i)version\s*([0-9.]+)"></label></div><label class="toggle-row"><span><strong>启用定时检查</strong><small>暂停后仍保留历史证据</small></span><input type="checkbox" name="is_enabled" checked></label><label class="toggle-row"><span><strong>发现更新时通知</strong><small>按通知与订阅中的规则发送</small></span><input type="checkbox" name="notify_on_update" checked></label><label class="toggle-row" id="check-now-row"><span><strong>保存后立即检查</strong><small>第一次为空版本时只建立基线</small></span><input type="checkbox" name="check_now" checked></label></div><div class="modal-footer"><button type="button" class="button subtle" value="cancel" data-close-dialog>取消</button><button class="button primary" type="submit" value="default">保存</button></div></form></dialog>
 
   <dialog class="modal" id="import-modal"><form method="dialog" id="import-form"><div class="modal-header"><div><span class="eyebrow">Excel / CSV 导入</span><h2>导入软件监控库</h2></div><button type="button" class="icon-button" value="cancel" data-close-dialog>×</button></div><div class="modal-body"><label class="file-drop" id="import-drop"><input type="file" name="file" accept=".xlsx,.xlsm,.csv" required><span>⇧</span><strong>选择或拖入文件</strong><small>最大 25 MB；名称列为必填</small></label><label>默认检查间隔（分钟）<input type="number" name="default_interval_minutes" min="15" max="43200" value="360"></label><label class="toggle-row"><span><strong>导入后立即检查</strong><small>大量软件会分批进入队列，不阻塞页面</small></span><input type="checkbox" name="check_after_import" checked></label></div><div class="modal-footer"><a class="button subtle" href="/api/v1/library/import-template.xlsx">下载模板</a><button type="button" class="button subtle" value="cancel" data-close-dialog>取消</button><button class="button primary" type="submit" value="default">开始导入</button></div></form></dialog>
+  <dialog class="modal" id="tw-import-modal"><form method="dialog" id="tw-import-form"><div class="modal-header"><div><span class="eyebrow">定向监控</span><h2>导入名单</h2></div><button type="button" class="icon-button" value="cancel" data-close-dialog>×</button></div><div class="modal-body"><label>软件名称（每行一个）<textarea id="tw-import-names" rows="10" placeholder="植物大战僵尸杂交版&#10;谷歌浏览器&#10;微信"></textarea></label><div id="tw-import-result"></div></div><div class="modal-footer"><button type="button" class="button subtle" value="cancel" data-close-dialog>取消</button><button class="button primary" type="submit" value="default">导入并匹配</button></div></form></dialog>
+
   <dialog class="modal small" id="confirm-modal">
     <form method="dialog" id="confirm-form">
       <div class="modal-header">

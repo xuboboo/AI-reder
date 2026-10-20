@@ -11,6 +11,7 @@ const state = {
   events: [], listings: [], sources: [], runs: [], notifications: [], channels: [], rules: [], team: [], apiKeys: [], audits: [],
   library: [], libraryStats: null, libraryOffset: 0, libraryLimit: 50, imports: [], tasks: [], activeSearch: null,
   apiKeyUsage: [], apiLogs: null, apiLogsOffset: 0, apiLogsLimit: 50,
+  twEntries: [], twUnmatched: [],
   sourceSummaries: {}, sourceHealthSamples: [], sourceHealthEvents: [], selectedHealthSource: 'tencent',
   runtimeSummary: null, runtimeTimeline: null, monitoringTimer: null,
   qualitySummary: null, reviews: [], artifacts: [], activeReview: null,
@@ -173,6 +174,7 @@ async function handleDelegatedAction(event) {
     if (action === 'revoke-key') return void revokeApiKey(id);
     if (action === 'enable-key') return void enableApiKey(id);
     if (action === 'logs-for-key') return void filterLogsForKey(id);
+    if (action === 'tw-delete') return void deleteTargetedEntry(id);
     if (action === 'library-check') return void checkLibraryItem(id, btn);
     if (action === 'library-edit') return void openLibraryModal(state.library.find(x => x.id === id));
     if (action === 'library-delete') return void deleteLibraryItem(id);
@@ -304,6 +306,7 @@ function setPage(page, updateHash = true) {
   if (!$(`[data-page-panel="${page}"]`)) page = 'overview';
   if (page === 'monitoring' && !['owner','admin'].includes(state.me?.user?.role)) page = 'overview';
   if (page === 'apiconsole' && !['owner','admin'].includes(state.me?.user?.role)) page = 'overview';
+  if (page === 'targeted' && !['owner','admin'].includes(state.me?.user?.role)) page = 'overview';
   if (page !== 'monitoring' && state.monitoringTimer) { clearInterval(state.monitoringTimer); state.monitoringTimer = null; }
   state.page = page;
   $$('.page').forEach(panel => panel.classList.toggle('is-active', panel.dataset.pagePanel === page));
@@ -329,6 +332,7 @@ async function loadPage(page) {
   if (page === 'notifications') return loadNotificationsPage();
   if (page === 'team') return loadTeam();
   if (page === 'apiconsole') return loadApiConsole();
+  if (page === 'targeted') return loadTargetedWatch();
   if (page === 'settings') return loadSettings();
 }
 
@@ -1302,6 +1306,68 @@ async function triggerHeatRun(btn){
 }
 
 
+/* ===== 定向监控版块（名单 / 匹配 / 未匹配） ===== */
+async function loadTargetedWatch(){
+  const [entries, unmatched] = await Promise.all([
+    api('/targeted-watch/entries?limit=1000'),
+    api('/targeted-watch/unmatched'),
+  ]);
+  state.twEntries = entries; state.twUnmatched = unmatched;
+  renderTargetedWatch();
+}
+function renderTargetedWatch(){
+  const entries = state.twEntries || [];
+  const matchedCount = entries.filter(e => e.matches.length > 0).length;
+  const bindings = entries.reduce((s, e) => s + e.matches.length, 0);
+  const fuzzyCount = entries.reduce((s, e) => s + e.matches.filter(m => m.match_type === 'fuzzy').length, 0);
+  const items = [
+    {l:'名单条目', v:entries.length},
+    {l:'已匹配条目', v:matchedCount},
+    {l:'绑定商店条目', v:bindings},
+    {l:'未匹配名称', v:(state.twUnmatched||[]).length},
+    {l:'模糊匹配绑定', v:fuzzyCount},
+  ];
+  $('#tw-metrics').innerHTML = items.map(x=>`<div class="mini-metric"><span>${x.l}</span><strong>${compactNumber(x.v)}</strong></div>`).join('');
+  const filter = $('#tw-filter').value;
+  const shown = filter === 'matched' ? entries.filter(e => e.matches.length > 0)
+    : filter === 'unmatched' ? entries.filter(e => e.matches.length === 0) : entries;
+  $('#tw-meta').textContent = `共 ${entries.length} 个条目（${matchedCount} 已匹配），未匹配名称 ${(state.twUnmatched||[]).length} 个`;
+  $('#tw-table').innerHTML = shown.length ? shown.map(entry=>{
+    const alias = (entry.aliases||[]).length ? `<small class="table-sub" title="${escapeHtml((entry.aliases||[]).join('、'))}">另 ${entry.aliases.length} 种写法</small>` : '';
+    const cells = entry.matches.length ? entry.matches.map(m=>{
+      const dead = m.is_active ? '' : ' <span class="badge dead" title="该条目已疑似下架">已下架</span>';
+      const fuzzy = m.match_type === 'fuzzy' ? ' <span class="badge meta" title="模糊匹配，建议人工确认">模糊</span>' : '';
+      return `<div class="tw-match"><span class="badge source">${escapeHtml(SOURCE_NAMES[m.source]||m.source)}</span> <strong>${escapeHtml(m.name)}</strong> <span class="version-change">${escapeHtml(m.version_claimed||'版本未知')}</span>${dead}${fuzzy}</div>`;
+    }).join('') : '<span class="badge pending">未匹配到目录条目</span>';
+    return `<tr><td><strong>${escapeHtml(entry.name)}</strong>${alias}</td><td>${cells}</td><td>—</td><td><button type="button" class="row-action" data-action="tw-delete" data-id="${entry.id}" title="移除该条目">×</button></td></tr>`;
+  }).join('') : '<tr><td colspan="4" class="empty-state">名单为空 — 点击右上角「导入名单」</td></tr>';
+  $('#tw-unmatched').innerHTML = (state.twUnmatched||[]).length ? state.twUnmatched.map(row=>`<tr><td><strong>${escapeHtml(row.name)}</strong></td><td><span class="badge meta">${escapeHtml(row.reason||'商店目录中未收录')}</span></td></tr>`).join('') : '<tr><td colspan="2" class="empty-state">全部名称都已匹配到目录条目</td></tr>';
+  applyRoleVisibility();
+}
+async function deleteTargetedEntry(id){
+  const ok = await confirmDialog({title:'移除定向条目', message:'移除后该软件的版本变化不再进入定向更新事件流；重新导入名单可恢复。', confirmText:'移除', danger:true});
+  if(!ok)return;
+  try{ await api(`/targeted-watch/entries/${id}`, {method:'DELETE'}); toast('条目已移除','','success'); loadTargetedWatch(); }
+  catch(e){ toast('操作失败', e.message, 'error'); }
+}
+async function submitTargetedImport(event){
+  if(isCancelDialogSubmit(event))return;
+  event.preventDefault();
+  const names = String($('#tw-import-names').value||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  if(!names.length){ toast('请先粘贴名单','每行一个软件名称','error'); return; }
+  const btn = $('#tw-import-form').querySelector('[type="submit"]'); setLoading(btn,true);
+  try{
+    const report = await api('/targeted-watch/import', {method:'POST', body:JSON.stringify({names})});
+    const unmatchedText = report.unmatched.length
+      ? `<details open><summary>未匹配 ${report.unmatched.length} 个</summary>${report.unmatched.map(u=>`<div>${escapeHtml(u.name)} <small>${escapeHtml(u.reason||'')}</small></div>`).join('')}</details>`
+      : '<div class="readiness-item"><span class="readiness-icon ok">✓</span><div><strong>全部匹配</strong></div></div>';
+    $('#tw-import-result').innerHTML = `<div class="mini-metrics" style="margin:12px 0"><div class="mini-metric"><span>新条目</span><strong>${report.imported}</strong></div><div class="mini-metric"><span>合并写法</span><strong>${report.merged}</strong></div><div class="mini-metric"><span>匹配条目</span><strong>${report.matched_names}</strong></div><div class="mini-metric"><span>绑定</span><strong>${report.bindings}</strong></div></div>${unmatchedText}`;
+    toast('名单已导入', `新增 ${report.imported} · 绑定 ${report.bindings} · 未匹配 ${report.unmatched.length}`, 'success');
+    loadTargetedWatch().catch(()=>{});
+  }catch(e){ toast('导入失败', e.message, 'error'); }
+  finally{ setLoading(btn,false); }
+}
+
 function wireEvents(){
   document.addEventListener('click', event => { void handleDelegatedAction(event); });
   document.addEventListener('click', event => {
@@ -1352,6 +1418,10 @@ function wireEvents(){
   $('#apilogs-path').addEventListener('input',()=>{clearTimeout(listSearchTimer);listSearchTimer=setTimeout(()=>{state.apiLogsOffset=0;loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));},300);});
   $('#apilogs-prev').addEventListener('click',()=>{state.apiLogsOffset=Math.max(0,state.apiLogsOffset-state.apiLogsLimit);loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));});
   $('#apilogs-next').addEventListener('click',()=>{state.apiLogsOffset+=state.apiLogsLimit;loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));});
+  $('#tw-import').addEventListener('click',()=>{$('#tw-import-names').value='';$('#tw-import-result').innerHTML='';$('#tw-import-modal').showModal();});
+  $('#tw-import-form').addEventListener('submit',submitTargetedImport);
+  $('#tw-refresh').addEventListener('click',()=>loadTargetedWatch().catch(e=>toast('加载失败',e.message,'error')));
+  $('#tw-filter').addEventListener('change',renderTargetedWatch);
   $('#change-password').addEventListener('click',()=>{$('#password-form').reset();$('#password-modal').showModal();}); $('#password-form').addEventListener('submit',submitPassword);
   $$('[data-close-secret]').forEach(el=>el.addEventListener('click',()=>$('#secret-modal').close())); $('#copy-secret').addEventListener('click',()=>navigator.clipboard.writeText($('#secret-value').textContent).then(()=>toast('已复制','','success')));
   $('#test-env-notifications').addEventListener('click',async event=>{setLoading(event.currentTarget,true);try{const result=await api('/notifications/test-environment',{method:'POST'});toast('环境通知测试完成',JSON.stringify(result),'success');}catch(e){toast('测试失败',e.message,'error');}finally{setLoading(event.currentTarget,false);}});

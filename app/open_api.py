@@ -21,7 +21,7 @@ notifications) is never exposed here.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -43,6 +43,8 @@ from app.models import (
     SourceState,
     SoftwareEntity,
     StoreListing,
+    TargetedWatchEntry,
+    TargetedWatchMatch,
     VerificationStatus,
 )
 from app.schemas import (
@@ -53,10 +55,16 @@ from app.schemas import (
     OpenPage,
     OpenSoftwareOut,
     OpenSourceOut,
+    OpenTargetedMatchOut,
+    OpenTargetedSoftwareOut,
+    OpenTargetedSoftwarePage,
+    OpenTargetedSummaryOut,
 )
 from app.security import get_open_api_key
+from app.services import targeted_watch
 from app.services.normalization import like_escape
 from app.source_registry import ACTIVE_SOURCES, ACTIVE_SOURCE_KEYS
+from app.timeutil import ensure_utc, utcnow
 
 router = APIRouter(prefix="/api/v1/open", tags=["open-data"])
 
@@ -113,6 +121,9 @@ async def open_meta(_key: _KEY, settings: _SETTINGS) -> OpenMetaOut:
             "/api/v1/open/software",
             "/api/v1/open/software/{software_id}",
             "/api/v1/open/software/{software_id}/events",
+            "/api/v1/open/targeted/software",
+            "/api/v1/open/targeted/updates",
+            "/api/v1/open/targeted/summary",
             "/api/v1/open/evidence/{evidence_id}",
             "/api/v1/open/evidence/{evidence_id}/content",
             "/api/v1/open/subscriptions",
@@ -243,10 +254,195 @@ async def open_events(
     if q:
         conditions.append(StoreListing.name.ilike(f"%{like_escape(q.strip())}%", escape="\\"))
     if since:
-        conditions.append(DiscoveryEvent.created_at >= since)
+        # API 契约全为 UTC-Z：naive 输入按 UTC 解释，而非数据库会话时区
+        # （correctness-3：Asia/Shanghai 部署下 naive 会静默偏移 8 小时）。
+        conditions.append(DiscoveryEvent.created_at >= ensure_utc(since))
     if until:
-        conditions.append(DiscoveryEvent.created_at < until)
+        conditions.append(DiscoveryEvent.created_at < ensure_utc(until))
     return await event_stream_page(session, conditions, limit=limit, offset=offset, cursor=cursor)
+
+
+# ---------------------------------------------------------------------------
+# Targeted watch (定向监控版块): the operator-curated name list pinned to
+# catalog listings, exposed as a first-class open surface so consumers can
+# pull version updates for exactly this list.
+# ---------------------------------------------------------------------------
+
+_TARGETED_UPDATE_TYPES = [EventType.STORE_VERSION_CHANGED, EventType.STORE_DISAPPEARED]
+
+
+async def _targeted_entry_page(
+    session: AsyncSession, workspace_id: str, *, q: str | None, limit: int, offset: int
+) -> tuple[int, list[TargetedWatchEntry]]:
+    conditions = [TargetedWatchEntry.workspace_id == workspace_id]
+    if q:
+        needle = f"%{like_escape(q.strip())}%"
+        conditions.append(
+            TargetedWatchEntry.canonical_name.ilike(needle, escape="\\")
+            | TargetedWatchEntry.name.ilike(needle, escape="\\")
+        )
+    total = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(TargetedWatchEntry)
+            .where(*conditions, TargetedWatchEntry.is_active.is_(True))
+        )
+        or 0
+    )
+    rows = (
+        await session.scalars(
+            select(TargetedWatchEntry)
+            .where(*conditions, TargetedWatchEntry.is_active.is_(True))
+            .order_by(TargetedWatchEntry.created_at.asc(), TargetedWatchEntry.id.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+    return total, list(rows)
+
+
+@router.get("/targeted/software", response_model=OpenTargetedSoftwarePage, summary="定向监控名单与当前版本")
+async def open_targeted_software(
+    _key: _KEY,
+    session: _PAGE_SESSION,
+    q: Annotated[str | None, Query(max_length=200, description="按名单名称过滤")] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    """定向库条目 + 每个绑定的实时当前版本（store_listings.version_claimed）。"""
+    total, entries = await _targeted_entry_page(
+        session, _key.workspace_id, q=q, limit=limit, offset=offset
+    )
+    if not entries:
+        return offset_page([], total, limit, offset)
+    entry_ids = [entry.id for entry in entries]
+    match_rows = (
+        await session.execute(
+            select(TargetedWatchMatch, StoreListing)
+            .join(StoreListing, TargetedWatchMatch.listing_id == StoreListing.id)
+            .where(TargetedWatchMatch.entry_id.in_(entry_ids))
+            .order_by(TargetedWatchMatch.source.asc(), TargetedWatchMatch.listing_name.asc())
+        )
+    ).all()
+    listing_ids = [listing.id for _, listing in match_rows]
+    last_update: dict[str, object] = {}
+    if listing_ids:
+        update_rows = (
+            await session.execute(
+                select(DiscoveryEvent.listing_id, func.max(DiscoveryEvent.created_at))
+                .where(DiscoveryEvent.listing_id.in_(listing_ids))
+                .group_by(DiscoveryEvent.listing_id)
+            )
+        ).all()
+        last_update = {lid: ts for lid, ts in update_rows}
+
+    matches_by_entry: dict[str, list[OpenTargetedMatchOut]] = {entry.id: [] for entry in entries}
+    entry_last: dict[str, object] = {entry.id: None for entry in entries}
+    for match, listing in match_rows:
+        matches_by_entry[match.entry_id].append(
+            OpenTargetedMatchOut(
+                source=match.source,
+                store_item_id=match.store_item_id,
+                name=listing.name,
+                version_claimed=listing.version_claimed,
+                is_active=listing.is_active,
+                detail_url=listing.detail_url,
+                match_type=match.match_type,
+            )
+        )
+        ts = last_update.get(listing.id)
+        entry_last[match.entry_id] = (
+            ts if entry_last[match.entry_id] is None else max(entry_last[match.entry_id], ts)
+        )
+    items = [
+        OpenTargetedSoftwareOut(
+            id=entry.id,
+            name=entry.name,
+            aliases=entry.aliases_json or [],
+            created_at=entry.created_at,
+            is_active=entry.is_active,
+            matches=matches_by_entry[entry.id],
+            last_update_at=entry_last[entry.id],
+        )
+        for entry in entries
+    ]
+    return offset_page(items, total, limit, offset)
+
+
+@router.get("/targeted/updates", response_model=OpenEventPage, summary="定向库版本更新事件流")
+async def open_targeted_updates(
+    _key: _KEY,
+    session: _PAGE_SESSION,
+    event_type: EventType | None = None,
+    source: str | None = None,
+    q: Annotated[str | None, Query(max_length=200, description="按条目名称模糊匹配")] = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    cursor: str | None = None,
+) -> dict:
+    """定向名单绑定条目的更新事件。缺省 event_type 时返回版本变化 + 疑似
+    下架（"更新"语义）；显式传 event_type 则精确过滤。since/until 按 UTC
+    解释，支持 offset 与 cursor 两种翻页。"""
+    _check_source(source)
+    listing_ids = await targeted_watch.matched_listing_ids(session, _key.workspace_id)
+    if not listing_ids:
+        return offset_page([], 0, limit, offset)
+    conditions = [
+        StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
+        DiscoveryEvent.listing_id.in_(listing_ids),
+    ]
+    if event_type:
+        conditions.append(DiscoveryEvent.event_type == event_type)
+    else:
+        conditions.append(DiscoveryEvent.event_type.in_(_TARGETED_UPDATE_TYPES))
+    if source:
+        conditions.append(StoreListing.source == source)
+    if q:
+        conditions.append(StoreListing.name.ilike(f"%{like_escape(q.strip())}%", escape="\\"))
+    if since:
+        conditions.append(DiscoveryEvent.created_at >= ensure_utc(since))
+    if until:
+        conditions.append(DiscoveryEvent.created_at < ensure_utc(until))
+    return await event_stream_page(session, conditions, limit=limit, offset=offset, cursor=cursor)
+
+
+@router.get("/targeted/summary", response_model=OpenTargetedSummaryOut, summary="定向库概览")
+async def open_targeted_summary(_key: _KEY, session: _PAGE_SESSION) -> OpenTargetedSummaryOut:
+    stats = await targeted_watch.count_stats(session, _key.workspace_id)
+    unmatched = await targeted_watch.recompute_unmatched(session, _key.workspace_id)
+    listing_ids = await targeted_watch.matched_listing_ids(session, _key.workspace_id)
+    now = utcnow()
+    window_counts: dict[str, int] = {"24h": 0, "7d": 0}
+    by_source: dict[str, int] = {}
+    if listing_ids:
+        update_types = [EventType.STORE_VERSION_CHANGED, EventType.STORE_DISAPPEARED]
+        rows = (
+            await session.execute(
+                select(DiscoveryEvent, StoreListing.source)
+                .join(StoreListing, DiscoveryEvent.listing_id == StoreListing.id)
+                .where(
+                    DiscoveryEvent.listing_id.in_(listing_ids),
+                    DiscoveryEvent.event_type.in_(update_types),
+                    DiscoveryEvent.created_at >= now - timedelta(days=7),
+                )
+            )
+        ).all()
+        for row, src in rows:
+            window_counts["7d"] += 1
+            if ensure_utc(row.created_at) >= now - timedelta(hours=24):
+                window_counts["24h"] += 1
+                by_source[src] = by_source.get(src, 0) + 1
+    return OpenTargetedSummaryOut(
+        entries=stats["entries"],
+        active_entries=stats["active_entries"],
+        matched_listings=stats["matched_listings"],
+        unmatched_names=len(unmatched),
+        updates_24h=window_counts["24h"],
+        updates_7d=window_counts["7d"],
+        updates_24h_by_source=by_source,
+    )
 
 
 @router.get("/software", response_model=OpenSoftwarePage, summary="归一软件实体列表")

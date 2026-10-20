@@ -613,3 +613,76 @@ class OpenPage(BaseModel):
     latest_cursor: str | None = None
     has_more: bool = False
     items: list[Any]
+
+
+# ---- Targeted watch (定向监控版块) ----
+
+
+class OpenTargetedMatchOut(BaseModel):
+    """一个名单条目在某来源的绑定与当前版本快照。"""
+
+    source: str
+    store_item_id: str
+    name: str
+    version_claimed: str | None
+    is_active: bool
+    detail_url: str | None = None
+    match_type: str = "exact"
+
+
+class OpenTargetedSoftwareOut(BaseModel):
+    id: str
+    name: str
+    aliases: list[str] = Field(default_factory=list)
+    created_at: datetime
+    is_active: bool
+    matches: list[OpenTargetedMatchOut] = Field(default_factory=list)
+    last_update_at: datetime | None = None
+
+
+class OpenTargetedSoftwarePage(OpenPage):
+    items: list[OpenTargetedSoftwareOut]
+
+
+class OpenTargetedSummaryOut(BaseModel):
+    """定向库概览：同事接入前先看这个就知道名单规模与更新节奏。"""
+
+    entries: int
+    active_entries: int
+    matched_listings: int
+    unmatched_names: int
+    updates_24h: int
+    updates_7d: int
+    updates_24h_by_source: dict[str, int] = Field(default_factory=dict)
+
+
+class TargetedWatchImportIn(BaseModel):
+    names: list[str] = Field(min_length=1, max_length=2000)
+
+
+class TargetedWatchImportOut(BaseModel):
+    imported: int
+    merged: int
+    matched_names: int
+    bindings: int
+    unmatched: list[dict[str, str]] = Field(default_factory=list)
+
+
+class TargetedWatchMatchOut(BaseModel):
+    source: str
+    store_item_id: str
+    name: str
+    version_claimed: str | None
+    is_active: bool
+    detail_url: str | None = None
+    match_type: str = "exact"
+    last_update_at: datetime | None = None
+
+
+class TargetedWatchEntryOut(BaseModel):
+    id: str
+    name: str
+    aliases: list[str] = Field(default_factory=list)
+    is_active: bool
+    created_at: datetime
+    matches: list[TargetedWatchMatchOut] = Field(default_factory=list)

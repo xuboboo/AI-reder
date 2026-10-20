@@ -28,6 +28,8 @@ from app.security import hash_api_key
 from app.source_registry import ACTIVE_SOURCE_KEYS, active_source_short_names
 from app.db import SessionLocal, init_db
 from app.scheduler import scheduler_loop
+from app.services import targeted_watch
+from app.services.targeted_watch import import_targeted_names, recompute_unmatched
 from app.services.audit import write_audit
 from app.services.collector_runner import run_collector
 from app.services.notifications import process_pending_once, send_test_notifications
@@ -90,6 +92,17 @@ async def _main() -> None:
     watch.add_argument("txt_path", nargs="?", default=r"C:\Users\YDSD\Downloads\当前严格热门PC软件_去重完整版.txt")
     watch.add_argument("--dry-run", action="store_true", help="Match and report only; do not write the database")
     watch.add_argument("--clear", action="store_true", help="Deactivate existing watch rows before importing")
+
+    targeted = subparsers.add_parser(
+        "targeted-watch",
+        help="定向监控名单：import 导入并匹配目录 / unmatched 重算未匹配名称",
+    )
+    targeted_sub = targeted.add_subparsers(dest="targeted_action", required=True)
+    tw_import = targeted_sub.add_parser("import", help="导入名单文件（每行一个软件名称），匹配目录条目并写入定向库")
+    tw_import.add_argument("--file", required=True, help="UTF-8 文本文件，每行一个软件名称")
+    tw_import.add_argument("--workspace-slug", default="default", help="目标工作区（默认 bootstrap 工作区）")
+    tw_unmatched = targeted_sub.add_parser("unmatched", help="实时重算当前仍无目录绑定的名称")
+    tw_unmatched.add_argument("--workspace-slug", default="default")
 
     api_key = subparsers.add_parser(
         "api-key",
@@ -389,6 +402,51 @@ async def _main() -> None:
             await session.commit()
             print(f"已写入 {added} 条新关注条目，重新激活 {reactivated} 条（合并导入，已存在的自动跳过）")
             return
+
+    if args.command == "targeted-watch":
+        async with SessionLocal() as session:
+            workspace = (
+                await session.scalar(select(Workspace).where(Workspace.slug == args.workspace_slug))
+            )
+            if workspace is None:
+                raise SystemExit(f"工作区不存在：slug={args.workspace_slug}（先运行 python -m app.cli bootstrap）")
+            if args.targeted_action == "import":
+                names = [
+                    line.strip()
+                    for line in Path(args.file).read_text(encoding="utf-8").splitlines()
+                    if line.strip()
+                ]
+                if not names:
+                    raise SystemExit("名单文件为空")
+                report = await import_targeted_names(session, workspace.id, names)
+                print(
+                    json.dumps(
+                        {
+                            "names_in_file": len(names),
+                            "imported": report.imported,
+                            "merged": report.merged,
+                            "matched_names": report.matched_names,
+                            "bindings": report.bindings,
+                            "unmatched": report.unmatched,
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                )
+                if report.unmatched:
+                    stamp = utcnow().strftime("%Y%m%d_%H%M%S")
+                    out = Path("data") / f"targeted_watch_unmatched_{stamp}.txt"
+                    out.parent.mkdir(exist_ok=True)
+                    out.write_text(
+                        "\n".join(f"{u['name']}\t{u['reason']}" for u in report.unmatched),
+                        encoding="utf-8",
+                    )
+                    print(f"未匹配名单已写入：{out}")
+                return
+            if args.targeted_action == "unmatched":
+                unmatched = await recompute_unmatched(session, workspace.id)
+                print(json.dumps(unmatched, ensure_ascii=False, indent=2))
+                return
 
     if args.command == "api-key":
         async with SessionLocal() as session:

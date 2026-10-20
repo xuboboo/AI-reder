@@ -861,6 +861,24 @@ assert hmac.compare_digest(expected, received_signature.removeprefix("v1="))
 
 ---
 
+### 5.18 定向监控（/api/v1/open/targeted/*）
+
+运营维护的软件监控名单（管理后台「定向监控」版块导入），开放面提供三个只读端点，`catalog:read` 即可调用：
+
+| 端点 | 用途 |
+| --- | --- |
+| `GET /api/v1/open/targeted/software` | 名单条目 + 每个绑定的实时当前版本（参数 `q` 过滤名称，`limit`/`offset` 翻页，条目含 `matches[].source/name/version_claimed/detail_url` 与 `last_update_at`） |
+| `GET /api/v1/open/targeted/updates` | 名单绑定条目的更新事件流。**缺省 `event_type` 时返回版本变化 + 疑似下架**；显式传 `event_type` 则精确过滤；支持 `since`/`until`（UTC-Z）、`source`、`q`、`offset` 与 `cursor` 增量（§8.3 配方同样适用） |
+| `GET /api/v1/open/targeted/summary` | 概览：条目数、绑定数、未匹配名称数、24h/7d 更新数及来源分布 |
+
+语义说明：
+
+- 名单由运营在管理后台导入（每行一个软件名称），名称按归一形合并（"谷歌浏览器"与"谷歌浏览器Google Chrome"是同一条目的两种写法）；匹配不到目录条目的名称也会入账为**零绑定条目**并出现在 `summary.unmatched_names`，商店后续收录后自动补配。
+- 平台变体是不同条目（`微信` ≠ `微信网页版` ≠ `微信 For Mac`），跨来源同名软件各绑一条，任一来源更新都会进入 `updates`。
+- 未匹配名称由运营处置：补 `data/watch_aliases.txt` 手工映射或改名重导（管理后台导入 / `python -m app.cli targeted-watch import --file <名单>`）。
+
+---
+
 ## 6. 错误码表
 
 开放面（`/api/v1/open/*`、`/api/v1/ping`）所有错误统一封装并带 `X-Request-ID`；标 ✅ 的行有实测样例（见各节）。
@@ -984,27 +1002,27 @@ Content-Type: application/json
 | `has_more` | bool | 是否还有下一页 |
 | `items` | array | 当前页数据 |
 | `next_cursor` | string \| null | offset 模式恒 `null`；cursor 模式见下 |
-| `latest_cursor` | string \| null | 数据集当前末尾的增量游标（首次同步的记账起点）。非事件端点恒为 `null`；事件类端点：offset 模式恒给出，**cursor 模式仅在响应包含事件时给出**——零新事件的追平轮询（`items=[]`）返回 `null`（实测口径，游标保持规则见 §8.2） |
+| `latest_cursor` | string \| null | 数据集当前末尾的增量游标（首次同步的记账起点）。非事件端点恒为 `null`；事件类端点**恒有值**（含零新事件的追平轮询，v1.2 修复后口径，见 §8.2） |
 
 翻页：`offset += limit` 直到 `has_more=false`。越界参数显式报 422（不做静默 clamp）；`offset` 超出总数返回空页 `items=[]`、`has_more=false`、HTTP 200（实测）。offset 模式是浏览语义：翻页期间数据变化不保证快照一致，增量语义一律走 cursor。
 
 ### 8.2 增量游标（事件流专用）
 
-任一事件端点（`/events`、`/listings/{id}/events`、`/software/{id}/events`）带 `cursor` 参数即进入增量模式：
+任一事件端点（`/events`、`/targeted/updates`、`/listings/{id}/events`、`/software/{id}/events`）带 `cursor` 参数即进入增量模式：
 
 - 游标是**不透明字符串**，请原样回传，不要解析或自行构造（解析失败 → `400 invalid_cursor`）。无服务端状态、无 TTL。
 - 恢复谓词为 `(created_at, id) 严格大于`（微秒精度），保证**不漏不重**，同微秒事件也不重放。
 - 增量模式响应中 `total` 与 `offset` 为 `null`（避免大范围 count），`has_more` 表示是否还有增量，`next_cursor` 为下一页游标（追平后为 `null`）。
 
-**追平行为与游标保持规则（重要，实测口径）**
+**追平行为与游标保持规则（v1.2 修复后口径）**
 
 | cursor 请求的结果 | `next_cursor` | `latest_cursor` | 消费方动作 |
 | --- | --- | --- | --- |
 | 返回了事件，还有更多（`has_more=true`） | 有值 | 有值 | 用 `next_cursor` 立即继续拉下一页 |
 | 返回了事件，且已追平（`has_more=false`） | `null` | **有值** | 本地游标更新为 `latest_cursor` |
-| **零新事件（完全追平，`items=[]`）** | `null` | **`null`** | **沿用本地已保存的游标**，等待下次轮询 |
+| **零新事件（完全追平，`items=[]`）** | `null` | **有值（= 数据集末尾，通常等于你刚用的游标）** | 本地游标可保持或直接采用响应中的 `latest_cursor` |
 
-关键规则：**游标必须保存在消费方本地，只在拿到非空游标时更新**。零新事件的追平响应不携带任何游标（实测见下），此时沿用的旧游标依然有效——游标无服务端状态、无 TTL，且恢复谓词是严格大于，重放旧游标不会重复推送已读事件。
+关键规则：**游标无服务端状态、无 TTL，恢复谓词是严格大于，重放旧游标不会重复推送已读事件**。v1.2 修复了 cursor 模式下追平轮询 `latest_cursor` 误返回 `null` 的记账缺陷（此前 v1.1 曾按该缺陷口径改写过本节；修复后追平响应始终携带数据集末尾游标，消费方两种保存策略都成立）。
 
 真实追平响应（实测，独立实例：记账 `latest_cursor` 后零新事件再拉）：
 
@@ -1266,6 +1284,7 @@ async function incrementalSync(cursor) {
 
 | 日期 | 版本 | 变更 |
 | --- | --- | --- |
+| 2026-10-20 | v1.2 | 新增 §5.18 定向监控三端点（`/open/targeted/software`、`/open/targeted/updates`、`/open/targeted/summary`，`catalog:read` 可读，名单由管理后台「定向监控」版块维护）。契约修复：① cursor 模式追平轮询 `latest_cursor` 恢复恒有值（此前记账缺陷导致返回 `null`，§8.2 已按修复后口径改写）；② 事件端点 `since`/`until` 不带时区后缀时一律按 UTC 解释（此前在生产 Asia/Shanghai 会话时区下静默偏移 8 小时）。 |
 | 2026-10-20 | v1.1 | 审计修订：① 契约纠正——cursor 增量模式在零新事件（完全追平，`items=[]`）时 `latest_cursor` 返回 `null`（当前实现口径，实测确认）；§8.2 新增「追平行为与游标保持规则」，§8.3/§10 同步配方改为「空页保持原游标、仅非空游标才更新」，首次全量改为 offset 翻页（offset 模式不提供 `next_cursor`，原游标语义循环在数据集 >500 条时会卡在第 0 页）。② 契约补充——订阅「删除」为软删且软删行**继续占用**每 Key 10 条订阅配额、删除不释放、无自助恢复路径（§1/§5.12/§6/§7.1）。 |
 | 2026-10-20 | v1 | 首次发布。覆盖 `/api/v1/open` 全部 15 条路径 + `/api/v1/ping`；认证（`catalog:read`/`catalog:webhook`/`full` 三态 scope）、统一错误封装、按 Key 小时限流（默认 1200/h，304 不计费）、offset 分页 + 事件流增量游标、ETag/304 条件请求、证据 30 天保留期契约、webhook 订阅（SSRF 校验 + HMAC 验签）、裁剪版 `/openapi.json` 与本地化 `/docs`。全部响应示例为真实抓取（两轮独立测试实例）。 |
 
