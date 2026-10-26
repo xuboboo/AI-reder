@@ -1086,7 +1086,10 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(4px); }
 }
 .modal-footer > .button.subtle:first-child { margin-right: auto; }
 .modal-footer > .button.danger, .modal-footer > .button.primary:last-child { margin-left: auto; }
-.source-control-summary { padding: 12px 15px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12.5px; color: var(--text-2); }
+.source-control-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 9px; padding: 12px 15px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--line); }
+.source-control-summary > div { min-width: 0; }
+.source-control-summary span { display: block; font-size: 11px; color: var(--muted); }
+.source-control-summary strong { display: block; font-size: 13.5px; font-weight: 650; color: var(--text); margin-top: 1px; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .source-control-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 4px; }
 .source-control-actions h3 { margin: 0 0 4px; font-size: 13px; font-weight: 650; }
 .source-control-actions p { margin: 0 0 8px; font-size: 11.5px; color: var(--muted); line-height: 1.55; }
