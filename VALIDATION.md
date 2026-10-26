@@ -109,3 +109,8 @@ git diff --check
 ## 管理界面重设计（2026-10-26）
 
 前端全面重构为 macOS 设计语言：浅色（默认）/深色双主题、Apple 蓝 accent、白卡片分层阴影、渐变胶囊导航选中态、主题三态分段控件（浅色/跟随系统/深色，持久化 `radar-theme`）、侧边栏导航分组手风琴（自动展开当前页所在组）、顶栏实时时钟与毛玻璃效果。`styles.css` 全量重写；`index.html` 重构侧边栏/顶栏/页脚；`app.js` 增量改造（`applyThemeMode`/`setNavGroup`/`syncNavGroups`、ECharts 趋势图与环形图调色板随主题切换重绘）；新增 `app/static/theme-init.js` 首帧主题解析外链脚本（CSP `script-src 'self'` 禁止内联脚本）。回归：`node --check` app.js / login.js / theme-init.js 通过；Playwright 16 个页面 × 明暗主题截图与交互链路（导航切换、分组手风琴、详情抽屉、渠道/监控库弹窗、全局搜索、侧边栏折叠与移动端抽屉、主题切换与持久化、分页、刷新 toast）全部通过，控制台 0 错误；全量后端测试套件通过（退出码 0，无失败）。
+
+
+## UI 重设计五遍独立审计（2026-10-27）
+
+不依赖记忆、全部基于磁盘文件与实时系统重新取证：①静态完整性（类名覆盖矩阵 182 静态类 + 动态白名单全部有 CSS 规则；三 JS `node --check` 通过；CSS 括号配平；两模板内联脚本为 0 满足 CSP；无 `#theme-toggle` 等残留引用）→ 修复 2 处旧样式回归（`.targeted-updates .table-wrap` 24rem 限高滚动、runtime 组件卡 `min-width:0` 防溢出）；②浅色 16 页渲染断言全 PASS、0 控制台错误、无水平溢出；③深色 16 页渲染断言全 PASS + 主题系统行为（system 解析/持久化/登录页跟随/`theme-init.js` head 内阻塞执行保证首帧前生效）；④交互链路 31/31 PASS（16 页导航+高亮+hash、手风琴互斥与持久化、events/catalog 行抽屉与 Esc/遮罩关闭、12 个弹窗开合、全局搜索与 Ctrl+K、事件分页往返、刷新 toast、折叠展开、移动端抽屉）→ 修复可发现性缺陷：events/catalog/library/imports/review 五张表行有点击监听但缺 `.clickable` 手型光标（此前仅 heat 行有），已在绑定循环统一补齐；⑤全量后端测试 886 passed / 0 failed（退出码 0），API 健康 200，`logs/api.err.log` 尾部仅 NATS 健康轮询，其中两条 `api_log_retention_days` 启动失败经时间界定为 2026-10-26 22:27–23:12 的历史残留（早于当前 23:47:58 启动的健康进程，与 UI 无关）。审计脚本留存于 `tmp/audit_render.py`（明暗两用）与 `tmp/audit_interact.py`。
