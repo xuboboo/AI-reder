@@ -21,6 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -31,11 +32,66 @@ from app.models import (
     SourceState,
     StoreListing,
     WatchedItem,
+    TargetedWatchEntry,
+    TargetedWatchMatch,
+    Workspace,
+    SourceExclusion,
 )
 from app.services import collector_runner
 from app.services.collector_runner import recheck_watch_source
 
 SOURCE = "lenovo"
+
+
+@pytest.mark.parametrize("active,excluded,expected", [(True, False, 1), (False, False, 0), (True, True, 0)])
+async def test_targeted_bindings_are_rechecked_without_manual_watch(wire, db_factory, active, excluded, expected):
+    collector_type = make_collector_type()
+    settings = wire(collector_type)
+    await seed_lenovo_watch(db_factory, sid="1001")
+    async with db_factory() as session:
+        await session.execute(delete(WatchedItem))
+        listing = await session.scalar(select(StoreListing).where(StoreListing.store_item_id == "1001"))
+        workspace = Workspace(name="targeted test", slug="targeted-test")
+        session.add(workspace); await session.flush()
+        for i in range(2):
+            entry = TargetedWatchEntry(workspace_id=workspace.id, name=f"target {i}", canonical_name=f"target{i}", is_active=active)
+            session.add(entry); await session.flush()
+            session.add(TargetedWatchMatch(entry_id=entry.id, listing_id=listing.id, source=SOURCE, store_item_id="1001", listing_name=listing.name))
+        if excluded:
+            session.add(SourceExclusion(source=SOURCE, store_item_id="1001", reason="operator exclusion"))
+        await session.commit()
+    stats = await recheck_watch_source(SOURCE, settings)
+    assert stats["checked"] == expected
+    assert collector_type.instances[0].calls == expected
+
+
+async def test_full_crawl_prioritizes_overdue_targets_but_preserves_exclusions(db_factory):
+    from sqlalchemy import func
+    from app.models import DiscoveryEvent
+    from app.timeutil import utcnow
+    now = utcnow()
+    async with db_factory() as session:
+        workspace = Workspace(name="poll target", slug="poll-target")
+        session.add(workspace); await session.flush()
+        target = StoreListing(source=SOURCE, store_item_id="target", name="target", normalized_name="target",
+                              detail_url="https://example.com/target", version_claimed="1.0.0",
+                              detail_verified_at=now - timedelta(days=1), content_fingerprint="a" * 64)
+        ordinary = StoreListing(source=SOURCE, store_item_id="ordinary", name="ordinary", normalized_name="ordinary",
+                                detail_url="https://example.com/ordinary", version_claimed="1.0.0",
+                                detail_verified_at=now - timedelta(days=30), content_fingerprint="b" * 64)
+        session.add_all([target, ordinary]); await session.flush()
+        entry = TargetedWatchEntry(workspace_id=workspace.id, name="target", canonical_name="target")
+        session.add(entry); await session.flush()
+        session.add(TargetedWatchMatch(entry_id=entry.id, listing_id=target.id, source=SOURCE, store_item_id="target", listing_name="target"))
+        await session.commit()
+        counts = select(DiscoveryEvent.listing_id, func.count().label("cnt")).group_by(DiscoveryEvent.listing_id).subquery()
+        def query(excluded):
+            return collector_runner._detail_poll_query(SOURCE, counts, hot_names=set(), auto_hot_sids=set(), excluded_ids=excluded, limit=1)
+        assert (await session.scalars(query(set()))).all() == ["target"]
+        assert (await session.scalars(query({"target"}))).all() == ["ordinary"]
+        target.detail_verified_at = now
+        await session.commit()
+        assert (await session.scalars(query(set()))).all() == ["ordinary"]
 
 
 @pytest.fixture

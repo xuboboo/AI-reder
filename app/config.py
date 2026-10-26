@@ -417,6 +417,8 @@ class Settings(BaseSettings):
     monitor_event_dedupe_window_minutes: int = 1440
     notification_poll_seconds: int = 10
     notification_batch_size: int = 100
+    notification_batch_max_seconds: float = Field(default=60.0, ge=1, le=600)
+    notification_send_timeout_seconds: float = Field(default=30.0, ge=1, le=120)
     notification_max_attempts: int = 8
     notification_retry_base_seconds: int = 30
     notification_retry_max_seconds: int = 3600
@@ -470,7 +472,7 @@ class Settings(BaseSettings):
     # Raw collector page snapshots (data/snapshots/*) grow by ~100MB/day.
     # Anything older than this gets pruned by the maintenance worker.
     snapshot_retention_days: int = 30
-    # Rotate (truncate) any logs/*.log above this size as a safety valve.
+    # Service-owned log rotation; keep three archives per stdout/stderr file.
     log_rotate_max_bytes: int = 25 * 1024 * 1024
     maintenance_batch_size: int = 1000
     service_heartbeat_stale_seconds: int = 45

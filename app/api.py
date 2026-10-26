@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
-from sqlalchemy import and_, delete, desc, false, func, or_, select
+from sqlalchemy import and_, delete, desc, false, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -113,6 +113,7 @@ from app.security import (
 )
 from app.services import targeted_watch
 from app.services.audit import write_audit
+from app.services.api_access import can_view_anonymous_logs
 from app.services.collector_runner import _lease_owner_alive, make_lease_owner, run_collector
 from app.services.email_report import run_report_and_record
 from app.services.normalization import like_escape
@@ -162,7 +163,7 @@ def _safe_csv_cell(value: Any) -> Any:
     value starting with =, +, - or @ would execute as a formula when the export
     is opened in Excel/WPS. Mirrors library_api.safe_csv_cell.
     """
-    if isinstance(value, str) and value.startswith(("=", "+", "-", "@")):
+    if isinstance(value, str) and value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")):
         return "'" + value
     return value
 
@@ -549,6 +550,30 @@ async def dashboard_stats(
     )
 
 
+@router.get("/discovery/status")
+async def get_discovery_status(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    from app.services.discovery_status import discovery_status
+
+    from app.services.runtime_monitoring import collect_notification_health
+
+    result = await discovery_status(session, settings)
+    delivery = await collect_notification_health(session, user, 24)
+    notifier_seen = await session.scalar(select(func.max(ServiceHeartbeat.last_seen_at)).where(
+        ServiceHeartbeat.service_name == "notifier", ServiceHeartbeat.exited_at.is_(None),
+    ))
+    result["delivery"] = {
+        "notifier_fresh": bool(notifier_seen and ensure_utc(notifier_seen) >= utcnow() - timedelta(seconds=90)),
+        "pending": delivery["pending"], "oldest_pending_age_seconds": delivery["oldest_pending_age_seconds"],
+        "late_24h": delivery["delivery_over_60s"], "p95_seconds": delivery["delivery_latency_p95_seconds"],
+        "sample_count": delivery["delivery_latency_sample_count"], "truncated": delivery["delivery_latency_truncated"],
+    }
+    return result
+
+
 @router.get("/events", response_model=None)
 async def list_events(
     user: User = Depends(get_current_user),
@@ -557,6 +582,7 @@ async def list_events(
     event_type: str | None = None,
     q: str | None = None,
     since: datetime | None = None,
+    until: datetime | None = None,
     important_only: bool = False,
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
@@ -580,7 +606,7 @@ async def list_events(
         # their stale events only resurface as "detail page invalid" noise in
         # the feed. The canonical active row keeps the real signal.
         .where(StoreListing.is_active.is_(True))
-        .order_by(desc(DiscoveryEvent.created_at))
+        .order_by(desc(DiscoveryEvent.created_at), desc(DiscoveryEvent.id))
         .limit(window)
     )
     if important_only:
@@ -616,6 +642,8 @@ async def list_events(
         statement = statement.where(StoreListing.name.ilike(f"%{like_escape(q.strip())}%", escape="\\"))
     if since:
         statement = statement.where(DiscoveryEvent.created_at >= since)
+    if until:
+        statement = statement.where(DiscoveryEvent.created_at <= until)
     for row in (await session.scalars(statement)).all():
         store.append(
             {
@@ -635,6 +663,8 @@ async def list_events(
                     "category": row.listing.category,
                     "icon_url": row.listing.icon_url,
                     "detail_url": row.listing.detail_url,
+                    "first_seen_at": row.listing.first_seen_at,
+                    "detail_verified_at": row.listing.detail_verified_at,
                     "detail_url_state": (
                         "live"
                         if row.listing.detail_url
@@ -663,7 +693,7 @@ async def list_events(
             .join(SoftwareLibraryItem, SoftwareLibraryItem.id == MonitorEvent.library_item_id)
             .join(MonitoringCheck, MonitoringCheck.id == MonitorEvent.check_id)
             .where(MonitorEvent.workspace_id == user.workspace_id)
-            .order_by(desc(MonitorEvent.created_at))
+            .order_by(desc(MonitorEvent.created_at), desc(MonitorEvent.id))
             .limit(window)
         )
         if event_type:
@@ -676,6 +706,8 @@ async def list_events(
             )
         if since:
             monitor_stmt = monitor_stmt.where(MonitorEvent.created_at >= since)
+        if until:
+            monitor_stmt = monitor_stmt.where(MonitorEvent.created_at <= until)
         for row in (await session.execute(monitor_stmt)).all():
             monitor.append(
                 {
@@ -693,7 +725,7 @@ async def list_events(
                 }
             )
 
-    merged = sorted(store + monitor, key=lambda e: e["created_at"], reverse=True)
+    merged = sorted(store + monitor, key=lambda e: (ensure_utc(e["created_at"]), e["id"], e["kind"]), reverse=True)
     return merged[offset : offset + limit]
 
 
@@ -1376,7 +1408,8 @@ async def test_channel(
         raise HTTPException(status_code=404, detail="通知渠道不存在")
     try:
         config = json.loads(decrypt_secret(row.config_encrypted, settings))
-        async with httpx.AsyncClient(timeout=settings.request_timeout_seconds, follow_redirects=True) as client:
+        from app.services.url_safety import PublicNetworkTransport
+        async with httpx.AsyncClient(timeout=settings.request_timeout_seconds, follow_redirects=True, transport=PublicNetworkTransport(), trust_env=False) as client:
             await send_channel_config(row.channel_type.value, config, test_payload(settings), settings=settings, client=client)
         row.last_test_status = "success"
         row.last_error = None
@@ -1398,6 +1431,17 @@ async def list_watch_rules(
     return list((await session.scalars(select(WatchRule).where(WatchRule.workspace_id == user.workspace_id).order_by(WatchRule.created_at))).all())
 
 
+async def _validate_rule_channels(session: AsyncSession, workspace_id: str, channel_ids: list[str]) -> None:
+    ids = set(channel_ids)
+    if not ids:
+        return
+    allowed = set((await session.scalars(select(NotificationChannel.id).where(
+        NotificationChannel.id.in_(ids), NotificationChannel.workspace_id == workspace_id,
+        NotificationChannel.created_by_api_key_id.is_(None)))).all())
+    if ids != allowed:
+        raise HTTPException(status_code=422, detail="通知渠道不存在、不属于本工作区或由开放 API 管理")
+
+
 @router.post("/watch-rules", response_model=WatchRuleOut)
 async def create_watch_rule(
     data: WatchRuleCreate,
@@ -1407,6 +1451,7 @@ async def create_watch_rule(
 ) -> WatchRule:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
+    await _validate_rule_channels(session, user.workspace_id, data.channel_ids)
     row = WatchRule(workspace_id=user.workspace_id, **data.model_dump())
     session.add(row)
     await session.flush()
@@ -1430,6 +1475,8 @@ async def update_watch_rule(
     if row is None or row.workspace_id != user.workspace_id:
         raise HTTPException(status_code=404, detail="订阅规则不存在")
     await _reject_api_key_owned(row)
+    if data.channel_ids is not None:
+        await _validate_rule_channels(session, user.workspace_id, data.channel_ids)
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(row, key, value)
     await write_audit(session, action="watch_rule.updated", user=user, request=request, resource_type="watch_rule", resource_id=row.id)
@@ -1791,14 +1838,17 @@ async def api_keys_usage(
             id=key.id,
             name=key.name,
             prefix=key.prefix,
+            description=key.description,
+            rotated_at=key.rotated_at,
             is_active=key.is_active,
             scopes=key.scopes if key.scopes is not None else ["full"],
             last_used_at=key.last_used_at,
             expires_at=key.expires_at,
             created_at=key.created_at,
             requests_this_hour=window_counts.get(key.id, 0),
+            rate_limit_override=key.rate_limit_per_hour,
             requests_24h=logs_24h.get(key.id, 0),
-            rate_limit_per_hour=settings.open_api_rate_limit_per_hour,
+            rate_limit_per_hour=key.rate_limit_per_hour if key.rate_limit_per_hour is not None else settings.open_api_rate_limit_per_hour,
             active_subscriptions=active_subs.get(key.id, 0),
             subscription_limit=settings.open_api_max_subscriptions_per_key,
         )
@@ -1813,15 +1863,36 @@ async def list_api_request_logs(
     api_key_id: str | None = None,
     status_class: Literal["2xx", "3xx", "4xx", "5xx"] | None = None,
     path: str | None = Query(None, max_length=200),
+    since: datetime | None = None,
+    until: datetime | None = None,
+    status_code: int | None = Query(None, ge=100, le=599),
+    min_duration_ms: int | None = Query(None, ge=0),
+    request_id: str | None = Query(None, max_length=128),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    settings: Settings = Depends(get_settings),
 ) -> ApiRequestLogPage:
     """Paginated open-API access log for the console. Keyed rows are scoped to
-    the caller's workspace; anonymous/rejected attempts (NULL key) are shown to
-    every workspace admin since the open surface is shared infrastructure."""
+    the caller's workspace; unattributed attempts are visible only to the
+    deployment bootstrap workspace's owner."""
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
+    can_view_anonymous = await can_view_anonymous_logs(session, user, settings)
+    if api_key_id == "anonymous" and not can_view_anonymous:
+        raise HTTPException(status_code=403, detail="匿名日志仅限部署工作区所有者查看")
     conditions = []
+    if since is not None and until is not None and ensure_utc(since) >= ensure_utc(until):
+        raise HTTPException(status_code=422, detail="开始时间必须早于结束时间")
+    if since is not None:
+        conditions.append(ApiRequestLog.created_at >= ensure_utc(since))
+    if until is not None:
+        conditions.append(ApiRequestLog.created_at < ensure_utc(until))
+    if status_code is not None:
+        conditions.append(ApiRequestLog.status_code == status_code)
+    if min_duration_ms is not None:
+        conditions.append(ApiRequestLog.duration_ms >= min_duration_ms)
+    if request_id:
+        conditions.append(ApiRequestLog.request_id == request_id)
     if api_key_id == "anonymous":
         conditions.append(ApiRequestLog.api_key_id.is_(None))
     elif api_key_id:
@@ -1838,9 +1909,9 @@ async def list_api_request_logs(
     if path:
         # 参数化 LIKE：like_escape 处理通配符，值走绑定参数，与列表页同款。
         conditions.append(ApiRequestLog.path.ilike(f"%{like_escape(path.strip())}%", escape="\\"))
-    workspace_scope = or_(
-        ApiKey.workspace_id == user.workspace_id, ApiRequestLog.api_key_id.is_(None)
-    )
+    workspace_scope = ApiKey.workspace_id == user.workspace_id
+    if can_view_anonymous:
+        workspace_scope = or_(workspace_scope, ApiRequestLog.api_key_id.is_(None))
     total = int(
         (
             await session.scalar(
@@ -1865,6 +1936,7 @@ async def list_api_request_logs(
     items = [
         ApiRequestLogOut(
             id=log.id,
+            request_id=log.request_id,
             api_key_id=log.api_key_id,
             key_name=key_name,
             key_prefix=key_prefix,
@@ -1881,7 +1953,7 @@ async def list_api_request_logs(
 
 
 # ---------------------------------------------------------------------------
-# 定向监控版块（管理面）：名单导入 / 条目列表 / 未匹配重算 / 删除。
+# 定向监控版块（管理面）：只读分页 / 更新历史 / 名单导入与删除。
 # 开放面见 app/open_api.py /open/targeted/*（catalog:read 可读）。
 # ---------------------------------------------------------------------------
 
@@ -1895,50 +1967,23 @@ async def targeted_watch_entries(
 ) -> list[TargetedWatchEntryOut]:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
-    entries = (
-        await session.scalars(
-            select(TargetedWatchEntry)
-            .where(TargetedWatchEntry.workspace_id == user.workspace_id)
-            .order_by(TargetedWatchEntry.created_at.asc(), TargetedWatchEntry.id.asc())
-            .limit(limit)
-            .offset(offset)
-        )
-    ).all()
-    if not entries:
-        return []
-    entry_ids = [entry.id for entry in entries]
-    match_rows = (
-        await session.execute(
-            select(TargetedWatchMatch, StoreListing)
-            .join(StoreListing, TargetedWatchMatch.listing_id == StoreListing.id)
-            .where(TargetedWatchMatch.entry_id.in_(entry_ids))
-            .order_by(TargetedWatchMatch.source.asc(), TargetedWatchMatch.listing_name.asc())
-        )
-    ).all()
-    by_entry: dict[str, list[TargetedWatchMatchOut]] = {entry.id: [] for entry in entries}
-    for match, listing in match_rows:
-        by_entry[match.entry_id].append(
-            TargetedWatchMatchOut(
-                source=match.source,
-                store_item_id=match.store_item_id,
-                name=listing.name,
-                version_claimed=listing.version_claimed,
-                is_active=listing.is_active,
-                detail_url=listing.detail_url,
-                match_type=match.match_type,
-            )
-        )
-    return [
-        TargetedWatchEntryOut(
-            id=entry.id,
-            name=entry.name,
-            aliases=entry.aliases_json or [],
-            is_active=entry.is_active,
-            created_at=entry.created_at,
-            matches=by_entry[entry.id],
-        )
-        for entry in entries
-    ]
+    page = await targeted_watch.entry_page(session, user.workspace_id, limit=limit, offset=offset)
+    return [TargetedWatchEntryOut.model_validate(item) for item in page["items"]]
+
+
+@router.get("/targeted-watch/overview")
+async def targeted_watch_overview(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    match_status: Literal["", "matched", "unmatched"] = "",
+    updates_offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    return await targeted_watch.dashboard(session, user.workspace_id, limit=limit, offset=offset,
+                                          match_status=match_status, updates_offset=updates_offset)
 
 
 @router.get("/targeted-watch/unmatched")
@@ -1946,10 +1991,10 @@ async def targeted_watch_unmatched(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> list[dict[str, str]]:
-    """对当前名单实时重跑匹配，返回此刻仍无绑定的名称与原因。"""
+    """只读未匹配名单；匹配补配由导入和后台维护执行。"""
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
-    return await targeted_watch.recompute_unmatched(session, user.workspace_id)
+    return await targeted_watch.unmatched_names(session, user.workspace_id)
 
 
 @router.post("/targeted-watch/import", response_model=TargetedWatchImportOut)
@@ -2016,16 +2061,20 @@ async def targeted_watch_delete(
 async def create_api_key(
     data: ApiKeyCreate,
     request: Request,
+    response: Response,
     user: User = Depends(require_csrf),
     session: AsyncSession = Depends(get_session),
 ) -> ApiKeyCreated:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
     raw = "psr_" + secrets.token_urlsafe(36)
+    response.headers["Cache-Control"] = "no-store"
     expires_at = utcnow() + timedelta(days=data.expires_in_days) if data.expires_in_days else None
     row = ApiKey(
         workspace_id=user.workspace_id,
         name=data.name.strip(),
+        description=data.description,
+        rate_limit_per_hour=data.rate_limit_per_hour,
         prefix=raw[:12],
         key_hash=hash_api_key(raw),
         created_by_user_id=user.id,
@@ -2053,6 +2102,8 @@ async def enable_api_key(
     row = await session.get(ApiKey, key_id)
     if row is None or row.workspace_id != user.workspace_id:
         raise HTTPException(status_code=404, detail="API Key 不存在")
+    if row.expires_at is not None and ensure_utc(row.expires_at) <= utcnow():
+        raise HTTPException(status_code=409, detail="Key 已过期，请先编辑有效期或创建新 Key")
     row.is_active = True
     await write_audit(session, action="api_key.enabled", user=user, request=request, resource_type="api_key", resource_id=row.id, metadata={"name": row.name})
     await session.commit()
@@ -2068,7 +2119,7 @@ async def revoke_api_key(
 ) -> dict[str, str]:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
-    row = await session.get(ApiKey, key_id)
+    row = await session.scalar(select(ApiKey).where(ApiKey.id == key_id).with_for_update())
     if row is None or row.workspace_id != user.workspace_id:
         raise HTTPException(status_code=404, detail="API Key 不存在")
     row.is_active = False
@@ -2080,10 +2131,11 @@ async def revoke_api_key(
     ).all()
     for rule in owned_rules:
         rule.is_enabled = False
-        for channel_id in rule.channel_ids or []:
-            channel = await session.get(NotificationChannel, channel_id)
-            if channel is not None:
-                channel.is_enabled = False
+    # Select by provenance, not rule-provided IDs: also stop orphan channels,
+    # and never disable another workspace's or another key's channel.
+    await session.execute(update(NotificationChannel).where(
+        NotificationChannel.workspace_id == user.workspace_id,
+        NotificationChannel.created_by_api_key_id == row.id).values(is_enabled=False))
     await write_audit(session, action="api_key.revoked", user=user, request=request, resource_type="api_key", resource_id=row.id, metadata={"dropped_subscriptions": len(owned_rules)})
     await session.commit()
     return {"status": "revoked"}
@@ -2234,3 +2286,8 @@ async def system_config(
             "max_interval_minutes": settings.monitor_max_interval_minutes,
         },
     }
+
+
+# API operations share the existing internal authentication and CSRF boundary.
+from app.api_governance import router as governance_router
+router.include_router(governance_router)

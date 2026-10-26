@@ -361,7 +361,10 @@ async def test_open_targeted_updates_filtering_and_scope(harness: Harness) -> No
 
 
 @pytest.mark.asyncio
-async def test_open_targeted_summary_counts(harness: Harness) -> None:
+async def test_open_targeted_summary_counts(harness: Harness, monkeypatch) -> None:
+    from app import open_api
+    # Fixed fixture events must be evaluated against a fixed reporting clock.
+    monkeypatch.setattr(open_api, "utcnow", lambda: T_EVENT + timedelta(hours=1))
     raw = await harness.seed_key(scopes=["catalog:read"], workspace_id=harness.workspace_id)
     async with harness.maker() as session:
         await import_targeted_names(
@@ -430,6 +433,89 @@ async def test_admin_endpoints_import_unmatched_delete_and_guard(harness: Harnes
     # 未登录 401。
     async with harness.client() as fresh:
         assert (await fresh.get(f"{PREFIX}/targeted-watch/entries")).status_code == 401
+
+
+async def test_dashboard_displays_real_updates_and_reads_without_matching(harness: Harness, monkeypatch):
+    from app.services import targeted_watch
+    monkeypatch.setattr(targeted_watch, "utcnow", lambda: T_EVENT + timedelta(hours=1))
+    async with harness.maker() as session:
+        await import_targeted_names(session, harness.workspace_id, ["微信", "谷歌浏览器", "未知软件"])
+        session.add_all([
+            DiscoveryEvent(listing_id=harness.listing_ids["wechat"], event_type=EventType.STORE_VERSION_CHANGED,
+                           old_version="8.0.48", new_version="8.0.49", created_at=T_EVENT),
+            DiscoveryEvent(listing_id=harness.listing_ids["wechat"], event_type=EventType.STORE_METADATA_CHANGED,
+                           created_at=T_EVENT + timedelta(minutes=10)),
+        ])
+        listing = await session.get(StoreListing, harness.listing_ids["wechat"])
+        listing.detail_verified_at = T_EVENT
+        await session.commit()
+    async def must_not_scan(*args, **kwargs):
+        raise AssertionError("Dashboard GET must not scan/reconcile the catalog")
+    monkeypatch.setattr(targeted_watch, "_load_listing_hits", must_not_scan)
+    async with harness.client() as client:
+        await harness.login(client, OWNER_EMAIL, OWNER_PASSWORD)
+        for _ in range(2):
+            response = await client.get(f"{PREFIX}/targeted-watch/overview")
+            assert response.status_code == 200, response.text
+            page = response.json()
+            assert page["summary"] == {"entries": 3, "matched_entries": 2, "bindings": 2, "unmatched_names": 1, "updates_24h": 1}
+            assert page["updates"]["total"] == 1
+            assert page["updates"]["items"][0]["old_version"] == "8.0.48"
+            assert page["updates"]["items"][0]["new_version"] == "8.0.49"
+            wechat = next(e for e in page["items"] if e["name"] == "微信")
+            assert wechat["last_new_version"] == "8.0.49"
+            assert wechat["last_update_at"].startswith("2026-10-20T02:00:00")
+            assert wechat["matches"][0]["last_checked_at"].startswith("2026-10-20T02:00:00")
+            assert (await client.get(f"{PREFIX}/targeted-watch/unmatched")).json() == page["unmatched"]
+
+
+async def test_dashboard_paginates_filters_and_keeps_workspace_boundary(harness: Harness):
+    async with harness.maker() as session:
+        await import_targeted_names(session, harness.workspace_id, ["微信", "谷歌浏览器", "未知软件"])
+        private = Workspace(name="private workspace", slug="private-dashboard")
+        session.add(private); await session.flush()
+        session.add(TargetedWatchEntry(workspace_id=private.id, name="private target", canonical_name="private target"))
+        session.add(TargetedWatchEntry(workspace_id=harness.workspace_id, name="inactive target", canonical_name="inactive target", is_active=False))
+        await session.commit()
+    async with harness.client() as client:
+        await harness.login(client, OWNER_EMAIL, OWNER_PASSWORD)
+        first = (await client.get(f"{PREFIX}/targeted-watch/overview?limit=1")).json()
+        second = (await client.get(f"{PREFIX}/targeted-watch/overview?limit=1&offset=1")).json()
+        assert first["total"] == second["total"] == 3
+        assert len(first["items"]) == len(second["items"]) == 1
+        assert first["items"][0]["id"] != second["items"][0]["id"]
+        assert first["summary"]["entries"] == 3
+        matched = (await client.get(f"{PREFIX}/targeted-watch/overview?match_status=matched")).json()
+        assert matched["total"] == 2
+        unmatched = (await client.get(f"{PREFIX}/targeted-watch/overview?match_status=unmatched")).json()
+        assert [e["name"] for e in unmatched["items"]] == ["未知软件"]
+        await harness.login(client, VIEWER_EMAIL, VIEWER_PASSWORD)
+        assert (await client.get(f"{PREFIX}/targeted-watch/overview")).status_code == 403
+    async with harness.client() as client:
+        assert (await client.get(f"{PREFIX}/targeted-watch/overview")).status_code == 401
+
+
+async def test_dashboard_update_history_paginates_without_duplicate_bindings(harness: Harness):
+    async with harness.maker() as session:
+        await import_targeted_names(session, harness.workspace_id, ["微信"])
+        alias = TargetedWatchEntry(workspace_id=harness.workspace_id, name="manual alias", canonical_name="manual alias")
+        session.add(alias); await session.flush()
+        session.add(TargetedWatchMatch(entry_id=alias.id, listing_id=harness.listing_ids["wechat"], source="tencent", store_item_id="1001", listing_name="微信"))
+        for i in range(23):
+            session.add(DiscoveryEvent(listing_id=harness.listing_ids["wechat"], event_type=EventType.STORE_VERSION_CHANGED,
+                                      old_version=f"1.{i}", new_version=f"1.{i+1}", created_at=T_EVENT + timedelta(minutes=i)))
+        # A real event outside the workspace's bindings must never be included.
+        session.add(DiscoveryEvent(listing_id=harness.listing_ids["chrome"], event_type=EventType.STORE_VERSION_CHANGED,
+                                  old_version="100", new_version="101", created_at=T_EVENT + timedelta(days=1)))
+        await session.commit()
+    async with harness.client() as client:
+        await harness.login(client, OWNER_EMAIL, OWNER_PASSWORD)
+        first = (await client.get(f"{PREFIX}/targeted-watch/overview")).json()["updates"]
+        second = (await client.get(f"{PREFIX}/targeted-watch/overview?updates_offset=20")).json()["updates"]
+    assert first["total"] == second["total"] == 23
+    assert len(first["items"]) == 20 and len(second["items"]) == 3
+    assert not {e["id"] for e in first["items"]} & {e["id"] for e in second["items"]}
+    assert first["items"][0]["new_version"] == "1.23"
 
 
 @pytest.mark.asyncio
@@ -518,7 +604,7 @@ async def test_summary_is_readonly_and_counts_zero_bindings(harness: Harness) ->
 
 
 @pytest.mark.asyncio
-async def test_admin_unmatched_autobinds_new_listings(harness: Harness) -> None:
+async def test_background_matching_autobinds_new_listings_without_dashboard_work(harness: Harness, monkeypatch) -> None:
     async with harness.client() as client:
         csrf = await harness.login(client, OWNER_EMAIL, OWNER_PASSWORD)
         headers = {"X-CSRF-Token": csrf}
@@ -549,7 +635,14 @@ async def test_admin_unmatched_autobinds_new_listings(harness: Harness) -> None:
                 f"{PREFIX}/targeted-watch/unmatched", headers={"X-CSRF-Token": csrf}
             )
         ).json()
-    assert unmatched == [], "管理端重算应把新收录补配进既有条目"
+    assert [row["name"] for row in unmatched] == ["神秘新软件"], "GET 不在页面请求内执行全目录重算"
+    from app.workers import maintenance
+    monkeypatch.setattr(maintenance, "SessionLocal", harness.maker)
+    assert await maintenance.reconcile_targeted_watch() == 1
+    async with harness.client() as client:
+        await harness.login(client, OWNER_EMAIL, OWNER_PASSWORD)
+        unmatched = (await client.get(f"{PREFIX}/targeted-watch/unmatched")).json()
+    assert unmatched == [], "后台维护应把新收录补配进既有条目"
     async with harness.maker() as session:
         new_binding = (
             await session.scalar(

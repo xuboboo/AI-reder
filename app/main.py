@@ -26,7 +26,7 @@ from app.open_api import router as open_router
 from app.quality_api import router as quality_router
 from app.config import get_settings
 from app.db import SessionLocal, init_db
-from app.security import COOKIE_NAME, decode_access_token
+from app.security import COOKIE_NAME, _user_from_token
 from app.metrics import HTTP_LATENCY, HTTP_REQUESTS
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from app.services.bootstrap import bootstrap_default_workspace
@@ -119,7 +119,8 @@ async def security_and_observability(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
     started = time.perf_counter()
     response = await call_next(request)
-    response.headers["X-Request-ID"] = request_id
+    if "X-Request-ID" not in response.headers:
+        response.headers["X-Request-ID"] = request_id
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
@@ -129,7 +130,8 @@ async def security_and_observability(request: Request, call_next):
     # setdefault (not overwrite): routes that set their own policy keep it —
     # the evidence snapshot body needs `public, immutable` + `sandbox` and the
     # favicon its day-long cache (EXTERNAL_API_DESIGN.md §2 item 4 / §6.9).
-    response.headers.setdefault("Cache-Control", "no-cache")
+    private_api = request.url.path.startswith("/api/v1/") and not request.url.path.startswith("/api/v1/open/")
+    response.headers.setdefault("Cache-Control", "no-store" if private_api else "no-cache")
     response.headers.setdefault(
         "Content-Security-Policy",
         "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; "
@@ -138,14 +140,15 @@ async def security_and_observability(request: Request, call_next):
     elapsed = time.perf_counter() - started
     response.headers["Server-Timing"] = f"app;dur={elapsed * 1000:.1f}"
     route = request.scope.get("route")
-    path_template = getattr(route, "path", request.url.path)
-    HTTP_REQUESTS.labels(request.method, path_template, str(response.status_code)).inc()
-    HTTP_LATENCY.labels(request.method, path_template).observe(elapsed)
+    path_template = getattr(route, "path", "__unmatched__")
+    method = request.method if request.method in {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT"} else "__other__"
+    HTTP_REQUESTS.labels(method, path_template, str(response.status_code)).inc()
+    HTTP_LATENCY.labels(method, path_template).observe(elapsed)
     return response
 
 
-def _has_valid_login_cookie(request: Request) -> bool:
-    """True only when the cookie holds a structurally valid access token.
+async def _has_valid_login_cookie(request: Request) -> bool:
+    """Validate the cookie against the same revocation state as API requests.
 
     A stale/forged cookie (e.g. issued before a password change) must not
     redirect /login -> / -> /login forever: the frontend reloads on a 401
@@ -155,15 +158,16 @@ def _has_valid_login_cookie(request: Request) -> bool:
     if not raw:
         return False
     try:
-        payload = decode_access_token(raw, settings)
+        async with SessionLocal() as session:
+            await _user_from_token(raw, session, settings)
     except HTTPException:
         return False
-    return bool(payload.get("sub")) and payload.get("type") == "access"
+    return True
 
 
 @app.get("/", response_class=HTMLResponse)
 async def dashboard(request: Request):
-    if not _has_valid_login_cookie(request):
+    if not await _has_valid_login_cookie(request):
         return RedirectResponse("/login", status_code=302)
     return templates.TemplateResponse(
         request=request,
@@ -181,7 +185,7 @@ async def dashboard(request: Request):
 
 @app.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
-    if _has_valid_login_cookie(request):
+    if await _has_valid_login_cookie(request):
         return RedirectResponse("/", status_code=302)
     return templates.TemplateResponse(
         request=request,

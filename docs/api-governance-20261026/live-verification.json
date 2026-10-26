@@ -1,0 +1,49 @@
+{
+  "alembic_head": "20261026_0022",
+  "governance_schema_differences": 0,
+  "existing_schema_differences": [
+    "('add_index', Index('ix_targeted_watch_matches_listing_id', Column('listing_id', String(length=36), table=<targeted_watch_matches>, nullable=False)))"
+  ],
+  "http": {
+    "/api/v1/health": 200,
+    "/api/v1/ready": 200,
+    "/api/v1/api-governance/overview": 200,
+    "/api/v1/api-keys/usage": 200,
+    "/api/v1/api-request-logs?limit=1": 200,
+    "/api/v1/api-governance/log-export?limit=1": 200
+  },
+  "governance": {
+    "retention_days": 30,
+    "retention_override": null,
+    "default_retention_days": 30,
+    "last_cleanup_at": "2026-10-26T14:59:46.569659Z",
+    "total_logs": 32,
+    "oldest_log_at": "2026-10-20T03:01:35.701130Z",
+    "cleanup_eligible": 0,
+    "cleanup_batch_size": 5000,
+    "requests_24h": 0,
+    "errors_24h": 0,
+    "rate_limited_24h": 0,
+    "slow_requests_24h": 0,
+    "avg_duration_ms": 0.0,
+    "anonymous_24h": 0,
+    "quota_reset_at": "2026-10-26T16:00:00Z",
+    "subscriptions_enabled": true,
+    "default_rate_limit_per_hour": 1200
+  },
+  "cleanup_preview": {
+    "dry_run": true,
+    "cutoff": "2026-09-26T15:02:49.635823Z",
+    "matched": 0,
+    "deleted": 0,
+    "remaining": 0,
+    "batch_size": 5000
+  },
+  "request_correlation_verified": true,
+  "postgres_quota_probe": {
+    "first_allowed": true,
+    "second_allowed": false,
+    "count": 2,
+    "rolled_back": true
+  }
+}

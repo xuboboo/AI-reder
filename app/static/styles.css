@@ -662,3 +662,22 @@ html[data-theme="dark"] .mac-tip-row b { color: #F2F2F4; }
 html[data-theme="dark"] .mac-tip-row span { color: #AEAEB2; }
 html[data-theme="dark"] .runtime-empty strong { color: var(--text); }
 html[data-theme="dark"] .runtime-empty span { color: var(--muted); }
+
+.targeted-updates .table-wrap{max-height:24rem;overflow:auto}
+#tw-metrics{grid-template-columns:repeat(5,minmax(0,1fr))}
+@media(max-width:1100px){#tw-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:700px){#tw-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.discovery-card { margin-bottom: 18px; }
+.discovery-note { padding: 0 20px 14px; color: var(--text-muted, #64748b); font-size: 12px; line-height: 1.7; }
+.discovery-pagination { justify-content: flex-end; margin: 12px 0 18px; }
+
+/* API governance: keep policy controls and long correlation IDs readable. */
+[data-page-panel="apiconsole"] > .card { margin-bottom: 20px; }
+#api-log-policy-form, #api-log-storage { margin: 0 20px 18px; }
+#api-log-policy-form label, [data-page-panel="apiconsole"] .filter-bar label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+[data-page-panel="apiconsole"] .filter-bar label[hidden] { display: none; }
+[data-page-panel="apiconsole"] .filter-bar input { padding: 0 12px; min-width: 0; }
+#apilogs-table .table-sub { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#apiconsole-health .mini-metric strong { font-size: 22px; }
+@media(max-width:700px){ #api-log-policy-form label { flex-wrap: wrap; } #api-log-policy-form input { width: 100%; } }

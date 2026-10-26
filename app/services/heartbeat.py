@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import socket
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator
@@ -18,10 +19,11 @@ from app.models import ServiceHeartbeat
 from app.timeutil import utcnow
 
 logger = logging.getLogger(__name__)
+_BOOT_ID = uuid.uuid4().hex
 
 
 def instance_id(service_name: str) -> str:
-    return f"{service_name}:{socket.gethostname()}:{os.getpid()}"
+    return f"{service_name}:{socket.gethostname()}:{os.getpid()}:{_BOOT_ID}"
 
 
 async def write_heartbeat(
@@ -52,7 +54,7 @@ async def write_heartbeat(
             row.lane = lane
             row.hostname = socket.gethostname()
             row.process_id = os.getpid()
-            row.metadata_json = metadata or row.metadata_json or {}
+            row.metadata_json = metadata if metadata is not None else (row.metadata_json or {})
             row.last_seen_at = now
         await session.commit()
     return identity

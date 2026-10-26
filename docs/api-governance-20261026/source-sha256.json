@@ -1,0 +1,17 @@
+{
+  "app/api_governance.py": "6e0a3c891b3cc9fa0143fd2c315d3729a48b1bad3ac4bb856d9902ad7d099d5b",
+  "app/services/api_log_cleanup.py": "cbea59f3f30f61b2968655060f89e0cb563239dec51478ffd0ee5bb1b6845a49",
+  "alembic/versions/20261026_0022_api_governance.py": "a532e98866aa69e444834ac7bc0958e6991490a944a9d0bc940412a597d69e72",
+  "app/api.py": "f07e2a90342e13df50b921ede5ded1e18f86440e9e4ef86e6bd4e482d05c2a82",
+  "app/schemas.py": "dd4d3ef281c772e89b8c3aa8a14a256aa6e9d06e46d24dd18cadd824ab712e52",
+  "app/models.py": "ba96e4c591e44fc029b87f804a8a004bcbeadd84af86d2d92db8514d2755d59d",
+  "app/security.py": "f0e8d8566e80cd4287656cb6a22b8d413c1a418131ea1629c538067678771ca6",
+  "app/external_api.py": "7a5a6df4575364a1ccf5b3043f47acfd4e62e0acb76328ae656f76301b773066",
+  "app/main.py": "7aad6ba868b2048ac52add2bfc092fbccb4c4c88144f10b1659ffb7c321e51ce",
+  "app/workers/maintenance.py": "21fab21e35032df1d4bc42cc32d30917ff51c727264dad05bd191d36709ea3d1",
+  "app/static/app.js": "769077f870e42b7f8539d671856ac461e7027b5c6430236b90351119c6a0d9c1",
+  "app/static/styles.css": "c4759b949c2bd383bb64d72be8e7e76f9542f4d5eb34f529894104a6d7985914",
+  "app/templates/index.html": "293c7664bb6bcbe9913fde0f8b6aaf2982c6440a0301c337d94b6c9e7375d97b",
+  "tests/test_api_console_v1.py": "777cdb4c7339f85c7a8528363be83f010f7532f612c5d3639c6e89fdf9c7da82",
+  "tests/test_schema_parity_v11.py": "2e003c1a9a63d03715bedca6c397ee827d33276d3a1a627b9993e4a9ef0a88ab"
+}

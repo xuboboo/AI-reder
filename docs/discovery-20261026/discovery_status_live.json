@@ -1,0 +1,52 @@
+{
+  "seconds": 0.239,
+  "result": {
+    "as_of": "2026-10-26T14:22:33.961958+00:00",
+    "new_24h": 3,
+    "fresh_sources": 3,
+    "sources": [
+      {
+        "source": "tencent",
+        "status": "fresh",
+        "health_status": "healthy",
+        "interval_minutes": 120,
+        "last_complete_started_at": "2026-10-26T12:39:30.517363+00:00",
+        "last_complete_at": "2026-10-26T13:43:01.138014+00:00",
+        "walk_duration_minutes": 63.5,
+        "coverage_age_minutes": 103.1,
+        "warning_budget_minutes": 198.5,
+        "latest_run_status": "succeeded",
+        "new_24h": 0,
+        "last_new_24h_at": null
+      },
+      {
+        "source": "qihoo360",
+        "status": "fresh",
+        "health_status": "healthy",
+        "interval_minutes": 120,
+        "last_complete_started_at": "2026-10-26T12:39:30.518362+00:00",
+        "last_complete_at": "2026-10-26T14:09:57.925756+00:00",
+        "walk_duration_minutes": 90.5,
+        "coverage_age_minutes": 103.1,
+        "warning_budget_minutes": 225.5,
+        "latest_run_status": "succeeded",
+        "new_24h": 0,
+        "last_new_24h_at": null
+      },
+      {
+        "source": "lenovo",
+        "status": "fresh",
+        "health_status": "healthy",
+        "interval_minutes": 60,
+        "last_complete_started_at": "2026-10-26T13:39:29.470267+00:00",
+        "last_complete_at": "2026-10-26T14:07:16.711783+00:00",
+        "walk_duration_minutes": 27.8,
+        "coverage_age_minutes": 43.1,
+        "warning_budget_minutes": 102.8,
+        "latest_run_status": "succeeded",
+        "new_24h": 3,
+        "last_new_24h_at": "2026-10-26T00:33:29.179350+00:00"
+      }
+    ]
+  }
+}

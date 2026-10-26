@@ -243,9 +243,9 @@ class TencentCollector(BaseCollector):
     async def collect_iter(self):
         """Async generator: yields CollectedItems as soon as they are ready.
 
-        List-page rows stream out page-by-page during the walk (with list
-        evidence attached); detail-enriched replacements (new ids + poll
-        budget) stream out as their fetches complete.
+        Unknown ids are verified and yielded during the list walk. Known
+        inventory retains its existing post-walk detail budget and emission
+        semantics; each unknown id is enriched only once per pass.
         """
         # Primary channel: luban.m.qq.com getSoftList API. This is what the
         # site's "load more" uses; it covers the full catalog (36k+) with
@@ -255,6 +255,72 @@ class TencentCollector(BaseCollector):
         # the standalone scripts in scripts/.
         candidates: dict[str, CollectedItem] = {}
         list_evidence: dict[str, tuple[bytes, int, str | None, dict[str, str]]] = {}
+        early_ids: set[str] = set()
+        enrich_ids: set[str] = set()
+        semaphore = asyncio.Semaphore(self.effective_concurrency(self.settings.tencent_detail_concurrency))
+
+        def apply_list_fallback(item: CollectedItem) -> CollectedItem:
+            fallback = list_evidence.get(item.store_item_id)
+            if fallback is None:
+                return item
+            body, status, content_type, headers = fallback
+            item.evidence_body, item.evidence_status = body, status
+            item.evidence_content_type, item.evidence_headers = content_type, headers
+            item.list_evidence_body, item.list_evidence_status = body, status
+            item.list_evidence_content_type, item.list_evidence_headers = content_type, headers
+            item.list_evidence_url = item.evidence_url
+            return item
+
+        async def enrich(item: CollectedItem) -> CollectedItem:
+            if not item.detail_url or item.store_item_id not in enrich_ids:
+                return apply_list_fallback(item)
+            # Only trust qq.com hosts for detail enrichment; a compromised or
+            # malicious luban response must not redirect the server anywhere.
+            parsed = urlparse(item.detail_url)
+            hostname = (parsed.hostname or "").lower()
+            if parsed.scheme not in {"http", "https"} or not (hostname == "qq.com" or hostname.endswith(".qq.com")):
+                return apply_list_fallback(item)
+            async with semaphore:
+                try:
+                    response = await self.fetch(item.detail_url)
+                    if len(response.content) > self.settings.resolver_max_response_bytes:
+                        raise CollectorError("detail page exceeds size limit")
+                    item = self.parse_detail_page(response.text, str(response.url), item)
+                    item.raw_metadata["tencent_detail_observed"] = True
+                    item.raw_metadata["tencent_detail_version"] = clean_text(item.version_claimed) if item.version_claimed else None
+                    item.evidence_body = response.content
+                    item.evidence_status = response.status_code
+                    item.evidence_content_type = response.headers.get("content-type")
+                    item.evidence_headers = dict(response.headers)
+                    # Keep both channels separately: the detail response is the
+                    # authoritative build evidence while the Luban API response
+                    # remains the independent list observation.
+                    fallback = list_evidence.get(item.store_item_id)
+                    if fallback is not None:
+                        body, status, content_type, headers = fallback
+                        item.list_evidence_body = body
+                        item.list_evidence_status = status
+                        item.list_evidence_content_type = content_type
+                        item.list_evidence_headers = headers
+                        item.list_evidence_url = item.evidence_url
+                    item.raw_metadata["detail_verified"] = True
+                except SourceHTTPError as exc:
+                    # A single detail page being rate-limited/blocked must not
+                    # discard the whole crawl: fall back to list data and let
+                    # source-health cooling handle the throttled source.
+                    item = apply_list_fallback(item)
+                    item.raw_metadata["detail_error"] = str(exc)
+                except CollectorError as exc:
+                    item = apply_list_fallback(item)
+                    if "soft-404" in str(exc):
+                        # Content-verified dead link: pc.qq.com serves the error
+                        # shell with HTTP 200 + <title>404</title>. 落戳供
+                        # runner 做两轮确认（对齐 qihoo360 口径），连续两轮
+                        # 软 404 才置空 detail_url——死 id 永远不会 verify，
+                        # 否则每轮都霸占 nulls-first 轮转头部重烧预算。
+                        item.raw_metadata["tencent_dead_detail"] = datetime.now(timezone.utc).isoformat()
+                return item
+
         page_count = 0
         api_url = "https://luban.m.qq.com/api/public/softReportApi/getSoftList"
         # Published for the runner: did the paginated walk reach the end the
@@ -395,6 +461,13 @@ class TencentCollector(BaseCollector):
                 )
                 candidates[sid] = item
                 list_evidence[sid] = evidence
+                if sid not in self.known_ids and sid not in early_ids:
+                    enrich_ids.add(sid)
+                    item = await enrich(item)
+                    candidates[sid] = item
+                    early_ids.add(sid)
+                    if item.name:
+                        yield item
             # The request cursor still advances by len(list) (the API demands
             # it), but progress is judged by unique ids: a page of nothing but
             # already-seen sids means the server clamped the offset back to the
@@ -486,74 +559,10 @@ class TencentCollector(BaseCollector):
             len(candidates), len(candidates) - len(unknown_ids), len(unknown_ids), detail_budget, len(poll_detail),
         )
 
-        semaphore = asyncio.Semaphore(self.effective_concurrency(self.settings.tencent_detail_concurrency))
-
-        def apply_list_fallback(item: CollectedItem) -> CollectedItem:
-            fallback = list_evidence.get(item.store_item_id)
-            if fallback is None:
-                return item
-            body, status, content_type, headers = fallback
-            item.evidence_body, item.evidence_status = body, status
-            item.evidence_content_type, item.evidence_headers = content_type, headers
-            item.list_evidence_body, item.list_evidence_status = body, status
-            item.list_evidence_content_type, item.list_evidence_headers = content_type, headers
-            item.list_evidence_url = item.evidence_url
-            return item
-
-        async def enrich(item: CollectedItem) -> CollectedItem:
-            if not item.detail_url or item.store_item_id not in enrich_ids:
-                return apply_list_fallback(item)
-            # Only trust qq.com hosts for detail enrichment; a compromised or
-            # malicious luban response must not redirect the server anywhere.
-            parsed = urlparse(item.detail_url)
-            hostname = (parsed.hostname or "").lower()
-            if parsed.scheme not in {"http", "https"} or not (hostname == "qq.com" or hostname.endswith(".qq.com")):
-                return apply_list_fallback(item)
-            async with semaphore:
-                try:
-                    response = await self.fetch(item.detail_url)
-                    if len(response.content) > self.settings.resolver_max_response_bytes:
-                        raise CollectorError("detail page exceeds size limit")
-                    item = self.parse_detail_page(response.text, str(response.url), item)
-                    item.raw_metadata["tencent_detail_observed"] = True
-                    item.raw_metadata["tencent_detail_version"] = clean_text(item.version_claimed) if item.version_claimed else None
-                    item.evidence_body = response.content
-                    item.evidence_status = response.status_code
-                    item.evidence_content_type = response.headers.get("content-type")
-                    item.evidence_headers = dict(response.headers)
-                    # Keep both channels separately: the detail response is the
-                    # authoritative build evidence while the Luban API response
-                    # remains the independent list observation.
-                    fallback = list_evidence.get(item.store_item_id)
-                    if fallback is not None:
-                        body, status, content_type, headers = fallback
-                        item.list_evidence_body = body
-                        item.list_evidence_status = status
-                        item.list_evidence_content_type = content_type
-                        item.list_evidence_headers = headers
-                        item.list_evidence_url = item.evidence_url
-                    item.raw_metadata["detail_verified"] = True
-                except SourceHTTPError as exc:
-                    # A single detail page being rate-limited/blocked must not
-                    # discard the whole crawl: fall back to list data and let
-                    # source-health cooling handle the throttled source.
-                    item = apply_list_fallback(item)
-                    item.raw_metadata["detail_error"] = str(exc)
-                except CollectorError as exc:
-                    item = apply_list_fallback(item)
-                    if "soft-404" in str(exc):
-                        # Content-verified dead link: pc.qq.com serves the error
-                        # shell with HTTP 200 + <title>404</title>. 落戳供
-                        # runner 做两轮确认（对齐 qihoo360 口径），连续两轮
-                        # 软 404 才置空 detail_url——死 id 永远不会 verify，
-                        # 否则每轮都霸占 nulls-first 轮转头部重烧预算。
-                        item.raw_metadata["tencent_dead_detail"] = datetime.now(timezone.utc).isoformat()
-                return item
-
         # Stream enrichment completions instead of waiting for the whole batch:
         # the runner upserts each item immediately, so feed events land
         # continuously during this phase.
-        tasks = [asyncio.create_task(enrich(item)) for item in candidates.values()]
+        tasks = [asyncio.create_task(enrich(item)) for item in candidates.values() if item.store_item_id not in early_ids]
         enriched_stream = asyncio.as_completed(tasks)
         # Auto hot-list: the luban default ordering (sort=0) is Tencent's own
         # recommendation order (WeChat, Tencent Video, QQ Music, ...). Persist

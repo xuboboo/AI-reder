@@ -15,6 +15,7 @@ import httpx
 
 from app.config import Settings, get_settings
 from app.metrics import SOURCE_HTTP_ERRORS
+from app.services.url_safety import PublicNetworkTransport
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +121,7 @@ class BaseCollector(ABC):
         self.client = httpx.AsyncClient(
             follow_redirects=True,
             timeout=self.settings.request_timeout_seconds,
-            limits=limits,
+            transport=PublicNetworkTransport(limits=limits, allow_private_networks=self.settings.allow_private_source_urls),
             trust_env=False,
             headers={
                 "User-Agent": self.settings.user_agent,

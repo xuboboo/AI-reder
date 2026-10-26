@@ -18,7 +18,7 @@ from app.config import Settings, get_settings
 from app.metrics import ARTIFACT_VERIFICATIONS
 from app.models import ArtifactStatus, ArtifactVerification, SoftwareLibraryItem, TaskRecord
 from app.services.normalization import normalize_name
-from app.services.url_safety import assert_post_connect_safe, ensure_safe_source_url
+from app.services.url_safety import PublicNetworkTransport, assert_post_connect_safe, ensure_safe_source_url
 from app.timeutil import utcnow
 
 
@@ -43,7 +43,8 @@ async def _download(settings: Settings, url: str, destination: Path) -> tuple[st
     current = url
     timeout = httpx.Timeout(settings.artifact_timeout_seconds)
     limits = httpx.Limits(max_connections=4, max_keepalive_connections=2)
-    async with httpx.AsyncClient(timeout=timeout, limits=limits, follow_redirects=False, headers={"User-Agent": settings.user_agent}) as client:
+    transport = PublicNetworkTransport(limits=limits, allow_private_networks=settings.allow_private_source_urls)
+    async with httpx.AsyncClient(timeout=timeout, transport=transport, trust_env=False, follow_redirects=False, headers={"User-Agent": settings.user_agent}) as client:
         for _ in range(6):
             await ensure_safe_source_url(current, allowed_ports=set(settings.artifact_allowed_ports), allow_private_networks=settings.allow_private_source_urls)
             async with client.stream("GET", current) as response:

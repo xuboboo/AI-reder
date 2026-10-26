@@ -280,7 +280,7 @@ async def collect_notification_health(session: AsyncSession, user: User, hours: 
     grouped = (
         await session.execute(
             select(NotificationOutbox.status, func.count())
-            .where(NotificationOutbox.workspace_id == user.workspace_id)
+            .where(or_(NotificationOutbox.workspace_id == user.workspace_id, NotificationOutbox.workspace_id.is_(None)))
             .group_by(NotificationOutbox.status)
         )
     ).all()
@@ -290,7 +290,7 @@ async def collect_notification_health(session: AsyncSession, user: User, hours: 
         (
             await session.execute(
                 select(func.count()).select_from(NotificationOutbox).where(
-                    NotificationOutbox.workspace_id == user.workspace_id,
+                    or_(NotificationOutbox.workspace_id == user.workspace_id, NotificationOutbox.workspace_id.is_(None)),
                     NotificationOutbox.status == NotificationStatus.SENT,
                     NotificationOutbox.sent_at >= cutoff,
                 )
@@ -302,7 +302,7 @@ async def collect_notification_health(session: AsyncSession, user: User, hours: 
         (
             await session.execute(
                 select(func.count()).select_from(NotificationOutbox).where(
-                    NotificationOutbox.workspace_id == user.workspace_id,
+                    or_(NotificationOutbox.workspace_id == user.workspace_id, NotificationOutbox.workspace_id.is_(None)),
                     NotificationOutbox.status == NotificationStatus.DEAD,
                     NotificationOutbox.created_at >= cutoff,
                 )
@@ -313,7 +313,7 @@ async def collect_notification_health(session: AsyncSession, user: User, hours: 
     oldest_pending = (
         await session.execute(
             select(func.min(NotificationOutbox.created_at)).where(
-                NotificationOutbox.workspace_id == user.workspace_id,
+                or_(NotificationOutbox.workspace_id == user.workspace_id, NotificationOutbox.workspace_id.is_(None)),
                 NotificationOutbox.status.in_([NotificationStatus.PENDING, NotificationStatus.SENDING, NotificationStatus.RETRY]),
             )
         )
@@ -325,6 +325,15 @@ async def collect_notification_health(session: AsyncSession, user: User, hours: 
             )
         ).all()
     )
+    delivery_rows = (await session.execute(
+        select(NotificationOutbox.created_at, NotificationOutbox.sent_at).where(
+            or_(NotificationOutbox.workspace_id == user.workspace_id, NotificationOutbox.workspace_id.is_(None)),
+            NotificationOutbox.status == NotificationStatus.SENT,
+            NotificationOutbox.sent_at >= cutoff,
+        ).order_by(NotificationOutbox.sent_at.desc()).limit(10001)
+    )).all()
+    delivery_seconds = [max(0.0, (ensure_utc(end) - ensure_utc(start)).total_seconds())
+                        for start, end in delivery_rows[:10000] if start and end]
     total_final = sent + dead
     return {
         "counts": counts,
@@ -347,6 +356,11 @@ async def collect_notification_health(session: AsyncSession, user: User, hours: 
             }
             for row in channels
         ],
+        "delivery_latency_p95_seconds": percentile(delivery_seconds, 0.95),
+        "delivery_latency_max_seconds": max(delivery_seconds, default=0.0),
+        "delivery_over_60s": sum(value > 60 for value in delivery_seconds),
+        "delivery_latency_sample_count": len(delivery_seconds),
+        "delivery_latency_truncated": len(delivery_rows) > 10000,
         "truncated": False,
     }
 
@@ -600,6 +614,8 @@ def build_runtime_alerts(summary: dict[str, Any]) -> list[dict[str, Any]]:
     delivery_rate = notifications.get("delivery_success_rate")
     if delivery_rate is not None and notifications.get("sent_in_window", 0) + notifications.get("dead_in_window", 0) >= 10 and delivery_rate < 95:
         add("notifications.delivery", "warning", "notifications", "通知成功率下降", f"投递成功率 {delivery_rate:.1f}%", "检测通知渠道可用性")
+    if int(notifications.get("delivery_over_60s") or 0):
+        add("notifications.timeliness", "warning", "notifications", "通知曾延迟投递", f"窗口样本中 {notifications['delivery_over_60s']} 条通知等待超过 60 秒后才发出", "检查消费进程中断、恢复与渠道耗时；最终成功不代表及时")
     if float(notifications.get("oldest_pending_age_seconds") or 0) >= 900:
         add("notifications.delay", "warning", "notifications", "通知队列延迟", "最老待发送通知已超过 15 分钟", "检查 notifier 服务和渠道限流")
 

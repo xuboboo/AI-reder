@@ -1,12 +1,14 @@
 # PC Software Radar 6.0.2 验证报告
 
-验收日期：2026-10-11。验证对象为当前开发工作区和隔离容器；生产服务未重启，业务数据库未执行写操作。
+初始验收日期：2026-10-11，当时验证对象为开发工作区和隔离容器，未重启生产服务或写入业务数据库。2026-10-23 的运行修复另行备份数据库、补导入和修复监控关联，并重启服务；详情与验证边界见 [运行修复报告](docs/RUNTIME_REPAIR_20261023.md)。
 
 ## 当前事实
 
+2026-10-23 运行修复后的完整回归：`768 passed, 13 warnings in 430.70s`，无失败或跳过；JUnit 证据位于 `data/reports/runtime-repair-tests-20261023.xml`。
+
 | 项目 | 结果 |
 |---|---|
-| 全量 pytest | **759 passed，0 failed，0 skipped** |
+| 全量 pytest | **768 passed，0 failed，0 skipped** |
 | Python compileall | 通过（app、tests、scripts） |
 | 前端 JavaScript 语法 | 通过（app.js、login.js） |
 | Alembic revision / head | 22 / `20261020_0021` |
@@ -62,3 +64,43 @@ git diff --check
 - 初始迁移仍使用动态 `Base.metadata.create_all`，本次没有重写已发布迁移。当前 SQLite/PG 终态与模型一致，但历史中间 revision 的独立可重现性仍是后续迁移治理项。
 - 验收中一次未脱敏的 Compose 输出包含真实连接凭据；凭据未提交、未放入镜像，也未擅自轮换。**上线前应轮换相关 PostgreSQL/NATS 凭据**，后续检查只输出键名或使用临时随机值。
 - 当前修改尚未 Git 提交。回滚以基线提交和本地检查点为依据，不能通过删除业务数据实现。
+
+
+## 2026-10-26 当前工作区审计验证
+
+当前工作区独立环境实测：**789 passed, 13 warnings in 340.52s**，0 failed、0 skipped；最后 Checker 定向 17 passed。证据：`data/audit_20261026_final.xml`、`data/audit_20261026_final.log`。完整结果和验证限制见 `docs/2026-10-26_代码审计-PC软件雷达-report.md`。以上历史结果保留各自日期，不代表本轮环境。
+
+
+## 2026-10-26 定向监控修复
+
+本轮实测 **796 passed, 13 warnings in 306.72s**，0 failed / 0 skipped。真实浏览器和接口性能证据见 `docs/TARGETED_MONITOR_FIX_20261026.md`。此前 789 项结果属于审计阶段。
+
+
+## 2026-10-26 版本监控时效专项
+
+版本监控新增 9 项回归，合并同工作区的新软件发现专项后最终实测 **819 passed, 13 warnings in 327.67s**，0 failed / 0 skipped。真实页面与正常停止后重启的采集调度器已验证，17 个服务角色心跳新鲜，health/ready 返回正常。结果及范围见 `docs/VERSION_TIMELINESS_20261026.md`。
+
+## 2026-10-26 新软件发现专项
+
+新增 14 项发现时效 / HTTP 回归，另有并行工作区的 9 项定向时效用例。共享工作区最终合并回归实测 **819 passed, 13 warnings in 327.67s**，0 failed / 0 skipped；XML 已确认包含全部 14 项发现用例。全量结果与页面验收详见 `docs/DISCOVERY_ACCEPTANCE_20261026.md`。完整巡检证据决定时效状态；近 24 小时计数只统计 active 来源的活跃公告条目，不是全球首发数。
+
+
+## 2026-10-26 开放 API 治理增强
+
+迁移 head `20261026_0022`，23 revisions，39 tables。本轮实测 **862 passed / 0 failed / 0 skipped，415.03 秒**（13 项既有 Alembic 弃用警告）。27 项新增治理用例、真实 PostgreSQL / HTTP / Chrome 页面和 wheel 验证通过。验收说明见 `docs/API_GOVERNANCE_20261026.md`。
+
+
+## 2026-10-26 长期时效问题整改
+
+本轮增加通知公平调度、领取令牌、总超时、守护进程归属与恢复、候选优先级和延迟可见性回归。当前共享工作区共收集 862 项（目标 862 passed）；全量验证进行中，实际结果与故障恢复记录在完成后写入时效整改报告。
+
+整改首轮完整回归 862 passed / 0 failed / 0 skipped（406.90 秒）。之后补充总发送超时上限和停机按进程身份清理租约两项边界，当前最终目标为 864 passed，最终完整回归进行中。
+
+停机身份与发送总超时修复后完整回归 864 passed / 0 failed / 0 skipped（383.11 秒）；随后补充真实采集器页间提前输出及进程重启身份回归，最终目标为 867 passed。
+
+最终时效整改回归：**867 passed, 13 warnings in 385.80s**，0 failed / 0 skipped；消费者异常退出到新心跳实测约 42.5 秒（守护确认约 45.3 秒），本轮未发送人工测试通知。证据见 `docs/TIMELINESS_REPAIR_20261026.md`。
+
+
+## 开放 API 20 轮重新审计
+
+本轮全量 886 passed / 0 failed / 0 skipped，404.61 秒；最终旧队列投递守卫补丁后另有通知定向 21 项通过。20 轮真实隔离调用与生产 33 次受控调用通过，报告见 `docs/2026-10-26_开放API-20轮审计-report.md`。此前结果不作为本轮审计依据。

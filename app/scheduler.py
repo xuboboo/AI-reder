@@ -4,7 +4,7 @@ import asyncio
 import logging
 import os
 import signal
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import select
@@ -37,20 +37,10 @@ INSTANCE_LOCK = Path(__file__).resolve().parent.parent / "data" / "scheduler.loc
 
 
 def _pid_alive(pid: int) -> bool:
-    if os.name == "nt":
-        import ctypes
-
-        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-        handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-        if not handle:
-            return False
-        ctypes.windll.kernel32.CloseHandle(handle)
-        return True
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    # Share the exit-code-aware Windows probe; an exited process object can
+    # remain open long after its worker has stopped.
+    from app.services.collector_runner import _pid_alive as process_alive
+    return process_alive(pid)
 
 
 _WIN_EPOCH_DELTA = 11_644_473_600  # seconds between 1601-01-01 and 1970-01-01
@@ -191,6 +181,18 @@ def _install_stop_signal_handlers(stop_event: asyncio.Event) -> None:
             logger.warning("could not install stop handler for signal %s", sig)
 
 
+def _same_lease_process(recorded: str | None, owner: str) -> bool:
+    if recorded == owner:
+        return True
+    a, b = str(recorded or "").split(":"), owner.split(":")
+    if len(a) != 4 or len(b) != 4:
+        return False  # legacy identities without creation time cannot prove a match
+    try:
+        return a[0].casefold() == b[0].casefold() and int(a[1]) == int(b[1]) and abs(float(a[2]) - float(b[2])) < 0.001
+    except ValueError:
+        return False
+
+
 async def _graceful_drain(owner: str) -> int:
     """Release the leases and close the RUNNING runs THIS process owns.
 
@@ -204,9 +206,11 @@ async def _graceful_drain(owner: str) -> int:
     released = 0
     async with SessionLocal() as session:
         states = list(
-            (await session.scalars(select(SourceState).where(SourceState.lease_owner == owner))).all()
+            (await session.scalars(select(SourceState).order_by(SourceState.source).with_for_update())).all()
         )
         for state in states:
+            if not _same_lease_process(state.lease_owner, owner):
+                continue
             state.lease_owner = None
             state.lease_expires_at = None
         now = datetime.now(timezone.utc)
@@ -214,7 +218,7 @@ async def _graceful_drain(owner: str) -> int:
             (await session.scalars(select(CrawlRun).where(CrawlRun.status == CrawlStatus.RUNNING))).all()
         )
         for run in runs:
-            if (run.metadata_json or {}).get("lease_owner") != owner:
+            if not _same_lease_process((run.metadata_json or {}).get("lease_owner"), owner):
                 continue
             run.status = CrawlStatus.FAILED
             run.finished_at = now
@@ -260,7 +264,8 @@ async def scheduler_loop() -> None:
     running_sources: set[str] = set()
     scheduled_tasks: set[asyncio.Task] = set()
     hot_recheck_seconds = max(settings.tencent_hot_recheck_minutes, 10) * 60
-    next_hot_recheck = 0.0
+    next_hot_recheck = {source: 0.0 for source in COLLECTOR_TYPES}
+    lane_locks = {source: asyncio.Lock() for source in COLLECTOR_TYPES}
     # Hot lane mirrors the watch lane: one background task per source, with
     # hot_running as the single-source re-entry debounce. Only used when
     # settings.hot_recheck_background is on.
@@ -268,10 +273,11 @@ async def scheduler_loop() -> None:
     hot_tasks: set[asyncio.Task] = set()
     # Watch lane: operator-curated list, staggered per active source so passes
     # interleave instead of piling up at one instant.
-    watch_recheck_seconds = max(settings.watch_recheck_minutes, 1) * 60
+    watch_recheck_seconds = max(settings.watch_recheck_minutes, 0) * 60
     offsets = {"tencent": 0, "qihoo360": 1800, "lenovo": 2700}
     next_watch = {
-        source: loop.time() + offsets.get(source, 0) if watch_recheck_seconds > 0 else 0.0
+        source: loop.time() + min(offsets.get(source, 0), watch_recheck_seconds * offsets.get(source, 0) / 3600)
+        if watch_recheck_seconds > 0 else 0.0
         for source in COLLECTOR_TYPES
     }
     watch_running = {source: False for source in COLLECTOR_TYPES}
@@ -286,28 +292,43 @@ async def scheduler_loop() -> None:
 
     async def _watch_worker(source: str) -> None:
         try:
-            async with lane_slots:
-                stats = await recheck_watch_source(source, settings)
+            async with lane_locks[source]:
+                async with lane_slots:
+                    started = loop.time()
+                    stats = await recheck_watch_source(source, settings)
+            # A busy source is deferred, not considered a completed interval.
+            next_watch[source] = (
+                loop.time() + 30 if stats.get("skipped") in {-4, -7}
+                else started + watch_recheck_seconds
+            )
             logger.info("watch recheck %s %s", source, stats)
         except Exception:
+            next_watch[source] = loop.time() + 60
             logger.exception("watch recheck failed %s", source)
         finally:
             watch_running[source] = False
 
     async def _hot_worker(source: str) -> None:
         try:
-            async with lane_slots:
-                stats = await recheck_hot_source(source, settings)
+            async with lane_locks[source]:
+                async with lane_slots:
+                    stats = await recheck_hot_source(source, settings)
+            # A busy source is deferred, not considered a completed interval.
+            next_hot_recheck[source] = loop.time() + (30 if stats.get("skipped") in {-4, -7} else hot_recheck_seconds)
             logger.info("hot recheck %s %s", source, stats)
         except Exception:
+            next_hot_recheck[source] = loop.time() + 60
             logger.exception("hot recheck failed %s", source)
         finally:
             hot_running[source] = False
+
+    catalog_deadlines: dict[str, str] = {}
 
     async def _scheduled_source_worker(source: str) -> None:
         started_at = datetime.now(timezone.utc)
         started_monotonic = loop.time()
         due_monotonic = next_run[source]
+        catalog_deadlines[source] = (started_at + timedelta(minutes=max(1, settings.collector_lease_minutes))).isoformat()
         logger.info(
             "collector scheduled start source=%s due_monotonic=%.3f started_at=%s lag_seconds=%.1f",
             source, due_monotonic, started_at.isoformat(), max(0.0, started_monotonic - due_monotonic),
@@ -331,6 +352,7 @@ async def scheduler_loop() -> None:
                 source, next_run[source], (datetime.now(timezone.utc) - started_at).total_seconds(),
             )
         finally:
+            catalog_deadlines.pop(source, None)
             running_sources.discard(source)
 
     async def _launch_independent_due() -> None:
@@ -353,24 +375,23 @@ async def scheduler_loop() -> None:
     owner = make_lease_owner()
     stop_watcher = asyncio.create_task(_stop_watcher(stop_event))
     try:
-        async with heartbeat_context("collector-scheduler", lane="catalog"):
+        async with heartbeat_context("collector-scheduler", lane="catalog", metadata={"catalog_deadlines": catalog_deadlines}):
+            logger.info("scheduler started pid=%s", os.getpid())
             while not stop_event.is_set():
                 await _launch_independent_due()
                 now = loop.time()
                 # Fast-lane: re-check hot lists between full rounds so popular
                 # software build-level updates surface within ~1h, not ~4h. All
                 # sources share one cadence but keep independent candidate sets.
-                if any(enabled.values()) and now >= next_hot_recheck:
+                if any(enabled.get(src) and now >= due for src, due in next_hot_recheck.items()):
                     if settings.hot_recheck_background:
                         # Backgrounded like the watch lane: a 3×300-detail pass
                         # (minutes at request pacing) must not freeze due full
-                        # crawls and watch starts. The schedule flips immediately
-                        # instead of after all three passes finish, so the period
-                        # stays stable (interval, not interval + pass time);
+                        # crawls and watch starts. Each source schedules its next
+                        # pass after completion, or retries a busy source in 30s;
                         # single-source re-entry is debounced by hot_running.
-                        next_hot_recheck = now + hot_recheck_seconds
                         for hot_source in COLLECTOR_TYPES:
-                            if not enabled.get(hot_source) or hot_running[hot_source]:
+                            if not enabled.get(hot_source) or hot_running[hot_source] or now < next_hot_recheck[hot_source]:
                                 continue
                             hot_running[hot_source] = True
                             task = asyncio.create_task(_hot_worker(hot_source))
@@ -381,14 +402,15 @@ async def scheduler_loop() -> None:
                         # ordering but block the loop; kept verbatim behind the
                         # switch as a one-flip rollback.
                         for hot_source in COLLECTOR_TYPES:
-                            if not enabled.get(hot_source):
+                            if not enabled.get(hot_source) or now < next_hot_recheck[hot_source]:
                                 continue
                             try:
                                 stats = await recheck_hot_source(hot_source, settings)
+                                next_hot_recheck[hot_source] = loop.time() + (30 if stats.get("skipped") in {-4, -7} else hot_recheck_seconds)
                                 logger.info("hot recheck %s %s", hot_source, stats)
                             except Exception:
+                                next_hot_recheck[hot_source] = loop.time() + 60
                                 logger.exception("hot recheck failed %s", hot_source)
-                        next_hot_recheck = loop.time() + hot_recheck_seconds
                 # Watch lane: fire per source as an independent task so a long
                 # watch run never delays hot rechecks or full crawls.
                 if watch_recheck_seconds > 0:

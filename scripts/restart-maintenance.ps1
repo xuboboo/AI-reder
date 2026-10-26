@@ -10,14 +10,18 @@ $targets = Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" |
   Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match "app\.workers\.maintenance" }
 foreach ($p in $targets) {
   Write-Output ("killing maintenance pid=" + $p.ProcessId)
-  Stop-Process -Id $p.ProcessId -Force
+  Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
 }
 Start-Sleep -Seconds 2
 
-$out = Join-Path $root "logs\maintenance.out.log"
-$err = Join-Path $root "logs\maintenance.err.log"
-Start-Process -WindowStyle Hidden `
+$proc = Start-Process -WindowStyle Hidden `
   -FilePath "powershell" `
   -ArgumentList @("-NoProfile", "-File", (Join-Path $PSScriptRoot "_run_service.ps1"), "-Python", $python, "-Module", "app.workers.maintenance") `
-  -RedirectStandardOutput $out -RedirectStandardError $err
-Write-Output "maintenance relaunched"
+  -WorkingDirectory $root -PassThru
+$pidsFile = Join-Path $root "logs\pids.json"
+if (Test-Path $pidsFile) {
+  $pids = Get-Content $pidsFile -Raw | ConvertFrom-Json
+  $pids | Add-Member -NotePropertyName maintenance -NotePropertyValue $proc.Id -Force
+  $pids | ConvertTo-Json | Set-Content $pidsFile -Encoding utf8
+}
+Write-Output "maintenance relaunched pid=$($proc.Id)"

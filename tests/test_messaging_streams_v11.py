@@ -103,6 +103,12 @@ async def test_ensure_streams_skips_existing_task_stream() -> None:
     assert js.deleted == []
 
 
+async def test_worker_never_attempts_privileged_stream_cleanup():
+    js = FakeJetStream(existing={"RADAR_TASKS", "RADAR_EVENTS"})
+    await messaging.ensure_streams(FakeNATS(js), _settings(), cleanup_legacy=False)
+    assert js.calls == ["info:RADAR_TASKS"]
+
+
 async def test_publish_json_task_dispatch_shape() -> None:
     js = FakeJetStream(existing=set())
     nc = FakeNATS(js)

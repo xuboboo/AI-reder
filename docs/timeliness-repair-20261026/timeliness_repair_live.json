@@ -1,0 +1,106 @@
+{
+  "running_crawls": [
+    {
+      "source": "lenovo",
+      "started_at": "2026-10-26 15:20:10.323169+00:00",
+      "fetched": 3450,
+      "owner": "DESKTOP-ETAC0OG:26796:1793028007.056:7017f17e"
+    },
+    {
+      "source": "qihoo360",
+      "started_at": "2026-10-26 15:20:10.322164+00:00",
+      "fetched": 0,
+      "owner": "DESKTOP-ETAC0OG:26796:1793028007.056:008feff8"
+    },
+    {
+      "source": "tencent",
+      "started_at": "2026-10-26 15:20:10.324166+00:00",
+      "fetched": 0,
+      "owner": "DESKTOP-ETAC0OG:26796:1793028007.056:4da1ccb2"
+    }
+  ],
+  "discovery_http_seconds": 0.211,
+  "discovery": {
+    "as_of": "2026-10-26T15:28:26.140735Z",
+    "new_24h": 3,
+    "fresh_sources": 2,
+    "sources": [
+      {
+        "source": "tencent",
+        "status": "fresh",
+        "health_status": "healthy",
+        "interval_minutes": 120,
+        "last_complete_started_at": "2026-10-26T12:39:30.517363Z",
+        "last_complete_at": "2026-10-26T13:43:01.138014Z",
+        "walk_duration_minutes": 63.5,
+        "coverage_age_minutes": 168.9,
+        "warning_budget_minutes": 198.5,
+        "latest_run_status": "running",
+        "new_24h": 0,
+        "last_new_24h_at": null,
+        "pending_first_seen": 0,
+        "oldest_pending_first_seen_at": null
+      },
+      {
+        "source": "qihoo360",
+        "status": "fresh",
+        "health_status": "healthy",
+        "interval_minutes": 120,
+        "last_complete_started_at": "2026-10-26T12:39:30.518362Z",
+        "last_complete_at": "2026-10-26T14:09:57.925756Z",
+        "walk_duration_minutes": 90.5,
+        "coverage_age_minutes": 168.9,
+        "warning_budget_minutes": 225.5,
+        "latest_run_status": "running",
+        "new_24h": 0,
+        "last_new_24h_at": null,
+        "pending_first_seen": 0,
+        "oldest_pending_first_seen_at": null
+      },
+      {
+        "source": "lenovo",
+        "status": "stale",
+        "health_status": "healthy",
+        "interval_minutes": 60,
+        "last_complete_started_at": "2026-10-26T13:39:29.470267Z",
+        "last_complete_at": "2026-10-26T14:07:16.711783Z",
+        "walk_duration_minutes": 27.8,
+        "coverage_age_minutes": 108.9,
+        "warning_budget_minutes": 102.8,
+        "latest_run_status": "running",
+        "new_24h": 3,
+        "last_new_24h_at": "2026-10-26T00:33:29.179350Z",
+        "pending_first_seen": 1,
+        "oldest_pending_first_seen_at": "2026-10-02T00:40:11.678504Z"
+      }
+    ],
+    "delivery": {
+      "notifier_fresh": true,
+      "pending": 0,
+      "oldest_pending_age_seconds": 0.0,
+      "late_24h": 33,
+      "p95_seconds": 146989.9686599999,
+      "sample_count": 57,
+      "truncated": false
+    }
+  },
+  "runtime_notification_health": {
+    "counts": {
+      "sent": 11914
+    },
+    "pending": 0,
+    "oldest_pending_age_seconds": 0.0,
+    "sent_in_window": 57,
+    "dead_in_window": 0,
+    "delivery_success_rate": 100.0,
+    "enabled_channel_count": 1,
+    "channel_count": 1,
+    "delivery_latency_p95_seconds": 146989.9686599999,
+    "delivery_latency_max_seconds": 193171.340728,
+    "delivery_over_60s": 33,
+    "delivery_latency_sample_count": 57,
+    "delivery_latency_truncated": false,
+    "truncated": false
+  },
+  "javascript_errors": []
+}

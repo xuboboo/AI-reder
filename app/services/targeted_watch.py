@@ -1,19 +1,22 @@
 """定向监控版块的共享逻辑：名单导入匹配、绑定管理、未匹配重算。
 
-独立于 watch_rules（通知订阅）与 watched_items（快轮转）：这里是纯"名单"
-语义——把运营关心的软件名钉在商店目录条目上，供开放 API /open/targeted/*
-按名单吐版本更新。匹配复用 watchlist.match_names 的精确优先阶梯
+独立于 watch_rules（通知订阅）维护运营名单；活跃绑定与 watched_items
+共同进入快速复查，繁忙来源的全量采集也优先核验到期的定向条目。
+面板和开放 API /open/targeted/* 按名单展示版本更新。匹配复用 watchlist.match_names 的精确优先阶梯
 （运营别名表 → 精确归一 → 保守模糊 ≥97 且长度 ±4，防误粘 guard），
 匹配不到的名称原样返回给运营处置（补 data/watch_aliases.txt 或改名重导）。
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import StoreListing, TargetedWatchEntry, TargetedWatchMatch
+from app.models import DiscoveryEvent, EventType, StoreListing, TargetedWatchEntry, TargetedWatchMatch
+from app.timeutil import ensure_utc, utcnow
 from app.services.watchlist import (
     ListingHit,
     MatchResult,
@@ -21,6 +24,46 @@ from app.services.watchlist import (
     match_names,
 )
 from app.source_registry import ACTIVE_SOURCE_KEYS
+from app.config import get_settings
+
+
+def verification_status(checked_at, *, now, interval_minutes: int) -> str:
+    checked = ensure_utc(checked_at)
+    if checked is None or checked.year <= 2000:
+        return "unverified"
+    return "overdue" if checked < now - timedelta(minutes=max(1, interval_minutes)) else "fresh"
+
+
+async def verification_health(session: AsyncSession, workspace_id: str) -> dict:
+    """Measure actual detail coverage, independently of page/filter and service heartbeats."""
+    from app.models import SourceState
+
+    now = utcnow()
+    interval = get_settings().watch_recheck_minutes
+    rows = (await session.execute(select(StoreListing.source, StoreListing.detail_verified_at, StoreListing.detail_url).where(
+        StoreListing.id.in_(listing_ids_query(workspace_id)),
+        StoreListing.is_active.is_(True), StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
+    ))).all()
+    states = {state.source: state for state in (await session.scalars(
+        select(SourceState).where(SourceState.source.in_({row.source for row in rows}))
+    )).all()}
+    sources = {}
+    for source, checked, detail_url in rows:
+        if source not in sources:
+            state = states.get(source)
+            sources[source] = {
+                "source": source, "total": 0, "fresh": 0, "overdue": 0, "unverified": 0, "missing_detail_links": 0,
+                "health_status": state.health_status.value if state else "unknown",
+                "cooldown_until": ensure_utc(state.cooldown_until) if state else None,
+            }
+        sources[source]["total"] += 1
+        sources[source]["missing_detail_links"] += int(not detail_url or not detail_url.strip())
+        sources[source][verification_status(checked, now=now, interval_minutes=interval)] += 1
+    return {
+        "checked_at": now, "interval_minutes": interval, "watch_enabled": interval > 0,
+        **{key: sum(row[key] for row in sources.values()) for key in ("total", "fresh", "overdue", "unverified", "missing_detail_links")},
+        "sources": list(sorted(sources.values(), key=lambda row: row["source"])),
+    }
 
 
 @dataclass
@@ -34,8 +77,9 @@ class TargetedImportReport:
 
 async def _load_listing_hits(session: AsyncSession) -> list[ListingHit]:
     rows = (
-        await session.scalars(
-            select(StoreListing).where(
+        await session.execute(
+            select(StoreListing.source, StoreListing.store_item_id, StoreListing.id,
+                   StoreListing.name, StoreListing.is_active, StoreListing.detail_url).where(
                 StoreListing.is_active.is_(True),
                 StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
             )
@@ -69,7 +113,7 @@ async def import_targeted_names(
     """
     cleaned = [raw.strip() for raw in names if raw and raw.strip()]
     hits = await _load_listing_hits(session)
-    matches, unmatched = match_names(cleaned, hits, aliases=aliases)
+    matches, unmatched = await asyncio.to_thread(match_names, cleaned, hits, aliases=aliases)
     unmatched_names = [u["name"].strip() for u in unmatched]
 
     existing_entries = {
@@ -140,8 +184,8 @@ async def recompute_unmatched(
     session: AsyncSession, workspace_id: str
 ) -> list[dict[str, str]]:
     """对当前名单全量重跑匹配：先把新入库软件补配到既有条目（副作用为
-    追加缺失绑定），再返回此刻仍零绑定的条目（含原因）。实时重算保证
-    面板/开放 API 永远反映最新目录。"""
+    追加缺失绑定），再返回此刻仍零绑定的条目（含原因）。仅供后台维护
+    使用，页面 GET 通过 unmatched_names 读取，不在请求内重算。"""
     from app.services.watchlist import classify_unmatched
 
     entries = (
@@ -159,7 +203,7 @@ async def recompute_unmatched(
         names.append(entry.name)
         names.extend(entry.aliases_json or [])
     hits = await _load_listing_hits(session)
-    matches, _ = match_names(names, hits)
+    matches, _ = await asyncio.to_thread(match_names, names, hits)
 
     by_canonical = {entry.canonical_name: entry for entry in entries}
     bindings = (
@@ -201,6 +245,113 @@ async def recompute_unmatched(
     ]
 
 
+async def unmatched_names(session: AsyncSession, workspace_id: str) -> list[dict[str, str]]:
+    """Read persisted bindings only: opening the dashboard never runs matching."""
+    from app.services.watchlist import classify_unmatched
+    bound = select(TargetedWatchMatch.id).where(TargetedWatchMatch.entry_id == TargetedWatchEntry.id).exists()
+    names = (await session.scalars(
+        select(TargetedWatchEntry.name).where(
+            TargetedWatchEntry.workspace_id == workspace_id,
+            TargetedWatchEntry.is_active.is_(True), ~bound,
+        ).order_by(TargetedWatchEntry.created_at, TargetedWatchEntry.id)
+    )).all()
+    return [{"name": name, "reason": classify_unmatched(name)} for name in names]
+
+
+def listing_ids_query(workspace_id: str):
+    return select(TargetedWatchMatch.listing_id).join(
+        TargetedWatchEntry, TargetedWatchEntry.id == TargetedWatchMatch.entry_id
+    ).where(TargetedWatchEntry.workspace_id == workspace_id, TargetedWatchEntry.is_active.is_(True))
+
+
+async def entry_page(session: AsyncSession, workspace_id: str, *, limit=50, offset=0, match_status="") -> dict:
+    now = utcnow()
+    interval = get_settings().watch_recheck_minutes
+    bound = select(TargetedWatchMatch.id).where(TargetedWatchMatch.entry_id == TargetedWatchEntry.id).exists()
+    conditions = [TargetedWatchEntry.workspace_id == workspace_id, TargetedWatchEntry.is_active.is_(True)]
+    if match_status == "matched":
+        conditions.append(bound)
+    elif match_status == "unmatched":
+        conditions.append(~bound)
+    total = int(await session.scalar(select(func.count()).select_from(TargetedWatchEntry).where(*conditions)) or 0)
+    entries = (await session.scalars(select(TargetedWatchEntry).where(*conditions)
+               .order_by(TargetedWatchEntry.created_at, TargetedWatchEntry.id).limit(limit).offset(offset))).all()
+    ids = [e.id for e in entries]
+    matches = (await session.execute(
+        select(TargetedWatchMatch, StoreListing).join(StoreListing, StoreListing.id == TargetedWatchMatch.listing_id)
+        .where(TargetedWatchMatch.entry_id.in_(ids)).order_by(TargetedWatchMatch.source, TargetedWatchMatch.listing_name)
+    )).all() if ids else []
+    listing_ids = list({listing.id for _, listing in matches})
+    latest = {}
+    if listing_ids:
+        ranked = select(
+            DiscoveryEvent.listing_id, DiscoveryEvent.created_at, DiscoveryEvent.old_version, DiscoveryEvent.new_version,
+            func.row_number().over(partition_by=DiscoveryEvent.listing_id,
+                                   order_by=(DiscoveryEvent.created_at.desc(), DiscoveryEvent.id.desc())).label("rank"),
+        ).where(DiscoveryEvent.listing_id.in_(listing_ids), DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED).subquery()
+        latest = {r.listing_id: r for r in (await session.execute(select(ranked).where(ranked.c.rank == 1))).all()}
+    by_entry = {e.id: [] for e in entries}
+    last_by_entry = {}
+    for match, listing in matches:
+        event = latest.get(listing.id)
+        checked = ensure_utc(listing.detail_verified_at)
+        by_entry[match.entry_id].append({
+            "source": match.source, "store_item_id": match.store_item_id, "name": listing.name,
+            "version_claimed": listing.version_claimed, "is_active": listing.is_active,
+            "detail_url": listing.detail_url, "match_type": match.match_type,
+            "last_update_at": event.created_at if event else None,
+            "last_checked_at": checked if checked and checked.year > 2000 else None,
+            "verification_status": verification_status(checked, now=now, interval_minutes=interval),
+        })
+        if event and (match.entry_id not in last_by_entry or ensure_utc(event.created_at) > ensure_utc(last_by_entry[match.entry_id][0].created_at)):
+            last_by_entry[match.entry_id] = (event, match.source)
+    items = []
+    for entry in entries:
+        last = last_by_entry.get(entry.id)
+        items.append({
+            "id": entry.id, "name": entry.name, "aliases": entry.aliases_json or [],
+            "is_active": entry.is_active, "created_at": entry.created_at, "matches": by_entry[entry.id],
+            "last_update_at": last[0].created_at if last else None,
+            "last_old_version": last[0].old_version if last else None,
+            "last_new_version": last[0].new_version if last else None,
+            "last_update_source": last[1] if last else None,
+        })
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+async def update_page(session: AsyncSession, workspace_id: str, *, limit=20, offset=0) -> dict:
+    conditions = [DiscoveryEvent.listing_id.in_(listing_ids_query(workspace_id)),
+                  DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
+                  StoreListing.source.in_(ACTIVE_SOURCE_KEYS)]
+    total = int(await session.scalar(select(func.count()).select_from(DiscoveryEvent)
+                .join(StoreListing, StoreListing.id == DiscoveryEvent.listing_id).where(*conditions)) or 0)
+    rows = (await session.execute(select(
+        DiscoveryEvent.id, DiscoveryEvent.old_version, DiscoveryEvent.new_version, DiscoveryEvent.created_at,
+        StoreListing.name, StoreListing.source, StoreListing.detail_url,
+    ).join(StoreListing, StoreListing.id == DiscoveryEvent.listing_id).where(*conditions)
+        .order_by(DiscoveryEvent.created_at.desc(), DiscoveryEvent.id.desc()).limit(limit).offset(offset))).all()
+    return {"items": [dict(r._mapping) for r in rows], "total": total, "limit": limit, "offset": offset}
+
+
+async def dashboard(session: AsyncSession, workspace_id: str, *, limit=50, offset=0, match_status="", updates_offset=0) -> dict:
+    page = await entry_page(session, workspace_id, limit=limit, offset=offset, match_status=match_status)
+    unmatched = await unmatched_names(session, workspace_id)
+    entries = int(await session.scalar(select(func.count()).select_from(TargetedWatchEntry).where(
+        TargetedWatchEntry.workspace_id == workspace_id, TargetedWatchEntry.is_active.is_(True))) or 0)
+    bindings = int(await session.scalar(select(func.count()).select_from(TargetedWatchMatch)
+                    .join(TargetedWatchEntry, TargetedWatchEntry.id == TargetedWatchMatch.entry_id)
+                    .where(TargetedWatchEntry.workspace_id == workspace_id, TargetedWatchEntry.is_active.is_(True))) or 0)
+    updates_24h = int(await session.scalar(select(func.count()).select_from(DiscoveryEvent).where(
+        DiscoveryEvent.listing_id.in_(listing_ids_query(workspace_id)),
+        DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
+        DiscoveryEvent.created_at >= utcnow() - timedelta(hours=24))) or 0)
+    return {**page, "unmatched": unmatched,
+            "verification": await verification_health(session, workspace_id),
+            "summary": {"entries": entries, "matched_entries": entries - len(unmatched),
+                        "bindings": bindings, "unmatched_names": len(unmatched), "updates_24h": updates_24h},
+            "updates": await update_page(session, workspace_id, offset=updates_offset)}
+
+
 async def matched_listing_ids(session: AsyncSession, workspace_id: str) -> list[str]:
     """当前名单绑定的全部商店条目 ID（开放事件流的过滤集）。"""
     rows = (
@@ -220,7 +371,7 @@ async def zero_binding_count(session: AsyncSession, workspace_id: str) -> int:
     """当前仍无任何绑定的活跃条目数（纯 SQL，供开放 summary 只读调用）。
 
     注意与 recompute_unmatched 的区别：这里不做匹配重算、不写库——商店新
-    收录的软件要等导入/管理端重算时才补配绑定，之后该计数自然下降。
+    收录的软件在导入或后台每小时补配后，该计数自然下降。
     """
     matched_ids = select(TargetedWatchMatch.entry_id).join(
         TargetedWatchEntry, TargetedWatchMatch.entry_id == TargetedWatchEntry.id

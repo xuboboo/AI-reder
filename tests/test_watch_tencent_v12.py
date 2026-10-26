@@ -157,3 +157,19 @@ async def test_tencent_watch_still_gated_by_cooldown(wire, db_factory) -> None:
 
     assert stats["skipped"] == -4
     assert collector_type.instances[0].calls == 0
+
+
+async def test_unlinked_stale_hot_item_is_repaired_and_checked(wire, db_factory, monkeypatch):
+    collector_type = make_collector_type()
+    settings = wire(collector_type)
+    await seed_tencent_watch(db_factory, sid="1001")
+    async with db_factory() as session:
+        watch = await session.scalar(select(WatchedItem))
+        watch.listing_id = None
+        await session.commit()
+    monkeypatch.setattr(collector_runner, "_load_auto_hot_sids", lambda: {"1001"})
+    stats = await recheck_watch_source(SOURCE, settings)
+    assert stats["checked"] == 1
+    async with db_factory() as session:
+        watch = await session.scalar(select(WatchedItem))
+        assert watch.listing_id is not None and watch.last_checked_at is not None

@@ -32,6 +32,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+# Direct script execution puts scripts/, not the repository, on sys.path.
+# The scheduled task uses this entry point as well as operators' CLI calls.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import openpyxl
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -145,6 +149,7 @@ async def main() -> int:
     from app.services.collector_runner import _upsert_item
 
     settings = get_settings()
+    failed = 0
     async with Qihoo360Collector(settings=settings) as collector:
         async with SessionLocal() as session:
             for idx, (category, sid, name, detail_url) in enumerate(rows, 1):
@@ -172,13 +177,17 @@ async def main() -> int:
                     outcome = await _upsert_item(session, item, notify=False, collector=collector)
                     await session.commit()
                 except Exception as exc:  # noqa: BLE001
+                    failed += 1
                     logger.warning("row %s failed: %s", sid, exc)
                     await session.rollback()
                 if idx % 200 == 0:
                     logger.info("imported %d rows…", idx)
-    logger.info("done: %d rows", len(rows))
-    return 0
+    logger.info("done: %d rows, %d failed", len(rows), failed)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     sys.exit(asyncio.run(main()))

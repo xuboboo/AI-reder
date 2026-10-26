@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import secrets
+import sys
 from datetime import timedelta
 from app.timeutil import utcnow
 from pathlib import Path
@@ -592,4 +593,8 @@ async def _main() -> None:
 
 
 if __name__ == "__main__":
+    # CLI JSON and diagnostics use UTF-8 even when Windows redirects to a pipe.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     asyncio.run(_main())

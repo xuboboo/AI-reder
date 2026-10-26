@@ -1,0 +1,10 @@
+{
+  "foreign_channel_binding": {
+    "expected": 422,
+    "actual": 200
+  },
+  "orphan_channel_after_revoke": {
+    "status": 200,
+    "still_enabled": true
+  }
+}

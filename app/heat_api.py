@@ -187,6 +187,7 @@ async def export_heat_excel(
 
     from fastapi.responses import Response
     from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
 
     run = await latest_completed_run(session, user.workspace_id)
     if run is None:
@@ -211,9 +212,11 @@ async def export_heat_excel(
     ws.append(["口径说明", "百度凤巢关键词月均搜索量（用户搜索意向指数），非安装量/下载量"])
     ws.append(["排名", "软件名称", "月均搜索量", "状态", "批次", "记录时间"])
     for index, r in enumerate(rows, start=1):
+        keyword = WriteOnlyCell(ws, value=r.keyword)
+        keyword.data_type = "s"
         ws.append([
             index,
-            r.keyword,
+            keyword,
             r.monthly_pv,
             "有数据" if r.status == "ok" and r.monthly_pv > 0 else ("0 搜索量" if r.status == "zero" else "失败"),
             r.batch_no or 0,

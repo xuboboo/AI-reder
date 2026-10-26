@@ -1,0 +1,671 @@
+{
+  "as_of": "2026-10-26T22:41:27.140856+08:00",
+  "window_start": "2026-09-26T22:41:27.140856+08:00",
+  "sources": {
+    "tencent": {
+      "retained_runs": 514,
+      "oldest_run": "2026-08-26T14:02:52.567649+08:00",
+      "latest_run": "2026-10-26T22:34:45.812102+08:00",
+      "runs_30d": 317,
+      "statuses_30d": {
+        "succeeded": 280,
+        "failed": 32,
+        "partial": 4,
+        "running": 1
+      },
+      "complete_walks_30d": 280,
+      "complete_days_30d": 30,
+      "walk_duration_minutes": {
+        "n": 280,
+        "p50": 61.45,
+        "p95": 63.51,
+        "max": 89.47
+      },
+      "complete_gap_hours": {
+        "n": 279,
+        "p50": 2.0,
+        "p95": 3.73,
+        "max": 14.68
+      },
+      "longest_complete_gaps": [
+        {
+          "hours": 14.68,
+          "from": "2026-10-09T19:29:15.297112+08:00",
+          "to": "2026-10-10T10:09:58.372210+08:00"
+        },
+        {
+          "hours": 6.01,
+          "from": "2026-10-22T20:02:24.967448+08:00",
+          "to": "2026-10-23T02:03:06.958623+08:00"
+        },
+        {
+          "hours": 6.0,
+          "from": "2026-10-20T20:00:30.564365+08:00",
+          "to": "2026-10-21T02:00:48.019778+08:00"
+        }
+      ],
+      "daily": {
+        "2026-09-27": {
+          "succeeded": 8,
+          "complete_walk": 8,
+          "failed": 2
+        },
+        "2026-09-28": {
+          "succeeded": 8,
+          "complete_walk": 8,
+          "failed": 3
+        },
+        "2026-09-29": {
+          "succeeded": 6,
+          "complete_walk": 6
+        },
+        "2026-09-30": {
+          "succeeded": 7,
+          "complete_walk": 7
+        },
+        "2026-10-01": {
+          "succeeded": 6,
+          "complete_walk": 6
+        },
+        "2026-10-02": {
+          "succeeded": 7,
+          "complete_walk": 7
+        },
+        "2026-10-03": {
+          "succeeded": 6,
+          "complete_walk": 6
+        },
+        "2026-10-04": {
+          "succeeded": 7,
+          "complete_walk": 7
+        },
+        "2026-10-05": {
+          "succeeded": 6,
+          "complete_walk": 6
+        },
+        "2026-10-06": {
+          "succeeded": 7,
+          "complete_walk": 7
+        },
+        "2026-10-07": {
+          "succeeded": 6,
+          "complete_walk": 6
+        },
+        "2026-10-08": {
+          "succeeded": 6,
+          "complete_walk": 6
+        },
+        "2026-10-09": {
+          "succeeded": 6,
+          "complete_walk": 6,
+          "failed": 3
+        },
+        "2026-10-10": {
+          "partial": 2,
+          "failed": 7,
+          "succeeded": 8,
+          "complete_walk": 8
+        },
+        "2026-10-11": {
+          "succeeded": 12,
+          "complete_walk": 12,
+          "failed": 3
+        },
+        "2026-10-12": {
+          "succeeded": 12,
+          "complete_walk": 12,
+          "failed": 1
+        },
+        "2026-10-13": {
+          "succeeded": 11,
+          "complete_walk": 11,
+          "failed": 1
+        },
+        "2026-10-14": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-15": {
+          "succeeded": 13,
+          "complete_walk": 13,
+          "failed": 4
+        },
+        "2026-10-16": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-17": {
+          "succeeded": 12,
+          "complete_walk": 12,
+          "failed": 1
+        },
+        "2026-10-18": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-19": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-20": {
+          "succeeded": 10,
+          "complete_walk": 10,
+          "failed": 1,
+          "partial": 1
+        },
+        "2026-10-21": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-22": {
+          "succeeded": 10,
+          "complete_walk": 10,
+          "partial": 1
+        },
+        "2026-10-23": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-24": {
+          "succeeded": 12,
+          "complete_walk": 12,
+          "failed": 1
+        },
+        "2026-10-25": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-26": {
+          "succeeded": 10,
+          "complete_walk": 10,
+          "failed": 5,
+          "running": 1
+        }
+      },
+      "all_new_events": 71,
+      "oldest_new_event": "2026-08-29T06:10:07.035308+08:00",
+      "latest_new_event": "2026-10-23T01:55:33.565295+08:00",
+      "new_events_30d": 32,
+      "new_event_days_30d": 10,
+      "events_currently_active": 24,
+      "events_with_snapshot": 32,
+      "candidate_to_announcement_minutes": {
+        "n": 32,
+        "p50": 0.0,
+        "p95": 468.49,
+        "max": 654.67
+      },
+      "negative_candidate_delays": 0,
+      "new_events_7d": 13,
+      "new_events_24h": 0,
+      "notice_statuses_30d": {
+        "sent": 32
+      },
+      "event_to_sent_seconds": {
+        "n": 32,
+        "p50": 7.62,
+        "p95": 12.3,
+        "max": 134022.53
+      },
+      "notice_attempts": {
+        "1": 32
+      },
+      "retained_health_samples": [
+        {
+          "success": false,
+          "n": 7,
+          "from": "2026-10-09T20:04:04.827656+08:00",
+          "to": "2026-10-18T22:17:09.478551+08:00"
+        },
+        {
+          "success": true,
+          "n": 3788,
+          "from": "2026-09-26T22:48:04.299908+08:00",
+          "to": "2026-10-26T22:33:22.954485+08:00"
+        }
+      ],
+      "health_transitions_30d": {
+        "healthy": 6,
+        "degraded": 6
+      }
+    },
+    "qihoo360": {
+      "retained_runs": 516,
+      "oldest_run": "2026-08-26T14:02:52.569649+08:00",
+      "latest_run": "2026-10-26T22:34:45.811103+08:00",
+      "runs_30d": 322,
+      "statuses_30d": {
+        "succeeded": 284,
+        "failed": 37,
+        "running": 1
+      },
+      "complete_walks_30d": 284,
+      "complete_days_30d": 30,
+      "walk_duration_minutes": {
+        "n": 284,
+        "p50": 94.94,
+        "p95": 95.59,
+        "max": 117.23
+      },
+      "complete_gap_hours": {
+        "n": 283,
+        "p50": 2.0,
+        "p95": 3.73,
+        "max": 5.34
+      },
+      "longest_complete_gaps": [
+        {
+          "hours": 5.34,
+          "from": "2026-10-10T07:52:28.851379+08:00",
+          "to": "2026-10-10T13:12:46.437983+08:00"
+        },
+        {
+          "hours": 4.4,
+          "from": "2026-10-11T07:28:02.997775+08:00",
+          "to": "2026-10-11T11:52:11.073172+08:00"
+        },
+        {
+          "hours": 4.15,
+          "from": "2026-10-09T21:43:22.828879+08:00",
+          "to": "2026-10-10T01:52:22.620072+08:00"
+        }
+      ],
+      "daily": {
+        "2026-09-27": {
+          "succeeded": 10,
+          "complete_walk": 10
+        },
+        "2026-09-28": {
+          "succeeded": 8,
+          "complete_walk": 8,
+          "failed": 3
+        },
+        "2026-09-29": {
+          "succeeded": 6,
+          "complete_walk": 6
+        },
+        "2026-09-30": {
+          "succeeded": 7,
+          "complete_walk": 7
+        },
+        "2026-10-01": {
+          "succeeded": 6,
+          "complete_walk": 6
+        },
+        "2026-10-02": {
+          "succeeded": 7,
+          "complete_walk": 7
+        },
+        "2026-10-03": {
+          "succeeded": 6,
+          "complete_walk": 6
+        },
+        "2026-10-04": {
+          "succeeded": 7,
+          "complete_walk": 7
+        },
+        "2026-10-05": {
+          "succeeded": 6,
+          "complete_walk": 6
+        },
+        "2026-10-06": {
+          "succeeded": 7,
+          "complete_walk": 7
+        },
+        "2026-10-07": {
+          "succeeded": 6,
+          "complete_walk": 6
+        },
+        "2026-10-08": {
+          "succeeded": 6,
+          "complete_walk": 6
+        },
+        "2026-10-09": {
+          "succeeded": 7,
+          "complete_walk": 7,
+          "failed": 3
+        },
+        "2026-10-10": {
+          "succeeded": 11,
+          "complete_walk": 11,
+          "failed": 8
+        },
+        "2026-10-11": {
+          "succeeded": 10,
+          "complete_walk": 10,
+          "failed": 5
+        },
+        "2026-10-12": {
+          "succeeded": 11,
+          "complete_walk": 11,
+          "failed": 2
+        },
+        "2026-10-13": {
+          "succeeded": 11,
+          "complete_walk": 11,
+          "failed": 1
+        },
+        "2026-10-14": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-15": {
+          "succeeded": 11,
+          "complete_walk": 11,
+          "failed": 6
+        },
+        "2026-10-16": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-17": {
+          "succeeded": 12,
+          "complete_walk": 12,
+          "failed": 1
+        },
+        "2026-10-18": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-19": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-20": {
+          "succeeded": 11,
+          "complete_walk": 11,
+          "failed": 2
+        },
+        "2026-10-21": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-22": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-23": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-24": {
+          "succeeded": 12,
+          "complete_walk": 12,
+          "failed": 1
+        },
+        "2026-10-25": {
+          "succeeded": 12,
+          "complete_walk": 12
+        },
+        "2026-10-26": {
+          "succeeded": 10,
+          "complete_walk": 10,
+          "failed": 5,
+          "running": 1
+        }
+      },
+      "all_new_events": 4268,
+      "oldest_new_event": "2026-09-05T03:30:19.144886+08:00",
+      "latest_new_event": "2026-10-19T14:06:04.637908+08:00",
+      "new_events_30d": 3758,
+      "new_event_days_30d": 9,
+      "events_currently_active": 3755,
+      "events_with_snapshot": 3758,
+      "candidate_to_announcement_minutes": {
+        "n": 3758,
+        "p50": 3635.85,
+        "p95": 7522.12,
+        "max": 7522.14
+      },
+      "negative_candidate_delays": 0,
+      "new_events_7d": 0,
+      "new_events_24h": 0,
+      "notice_statuses_30d": {
+        "sent": 3758
+      },
+      "event_to_sent_seconds": {
+        "n": 3758,
+        "p50": 11.09,
+        "p95": 154828.6,
+        "max": 155460.61
+      },
+      "notice_attempts": {
+        "1": 3755,
+        "2": 3
+      },
+      "retained_health_samples": [
+        {
+          "success": true,
+          "n": 3766,
+          "from": "2026-09-26T22:46:03.705423+08:00",
+          "to": "2026-10-26T22:40:09.745575+08:00"
+        }
+      ],
+      "health_transitions_30d": {}
+    },
+    "lenovo": {
+      "retained_runs": 817,
+      "oldest_run": "2026-09-03T23:53:30.139102+08:00",
+      "latest_run": "2026-10-26T22:34:45.813102+08:00",
+      "runs_30d": 601,
+      "statuses_30d": {
+        "failed": 37,
+        "succeeded": 562,
+        "partial": 1,
+        "running": 1
+      },
+      "complete_walks_30d": 562,
+      "complete_days_30d": 30,
+      "walk_duration_minutes": {
+        "n": 562,
+        "p50": 29.06,
+        "p95": 33.92,
+        "max": 118.16
+      },
+      "complete_gap_hours": {
+        "n": 561,
+        "p50": 1.0,
+        "p95": 2.15,
+        "max": 3.01
+      },
+      "longest_complete_gaps": [
+        {
+          "hours": 3.01,
+          "from": "2026-10-14T07:34:51.991484+08:00",
+          "to": "2026-10-14T10:35:37.522139+08:00"
+        },
+        {
+          "hours": 2.91,
+          "from": "2026-09-28T13:37:01.287117+08:00",
+          "to": "2026-09-28T16:31:24.069082+08:00"
+        },
+        {
+          "hours": 2.62,
+          "from": "2026-09-28T22:59:07.157670+08:00",
+          "to": "2026-09-29T01:36:09.517127+08:00"
+        }
+      ],
+      "daily": {
+        "2026-09-27": {
+          "failed": 7,
+          "succeeded": 5,
+          "complete_walk": 5
+        },
+        "2026-09-28": {
+          "succeeded": 13,
+          "complete_walk": 13,
+          "failed": 2
+        },
+        "2026-09-29": {
+          "succeeded": 13,
+          "complete_walk": 13
+        },
+        "2026-09-30": {
+          "succeeded": 13,
+          "complete_walk": 13
+        },
+        "2026-10-01": {
+          "succeeded": 13,
+          "complete_walk": 13
+        },
+        "2026-10-02": {
+          "succeeded": 13,
+          "complete_walk": 13
+        },
+        "2026-10-03": {
+          "succeeded": 13,
+          "complete_walk": 13
+        },
+        "2026-10-04": {
+          "succeeded": 13,
+          "complete_walk": 13
+        },
+        "2026-10-05": {
+          "succeeded": 13,
+          "complete_walk": 13
+        },
+        "2026-10-06": {
+          "succeeded": 13,
+          "complete_walk": 13
+        },
+        "2026-10-07": {
+          "succeeded": 13,
+          "complete_walk": 13
+        },
+        "2026-10-08": {
+          "succeeded": 13,
+          "complete_walk": 13
+        },
+        "2026-10-09": {
+          "succeeded": 14,
+          "complete_walk": 14,
+          "failed": 3
+        },
+        "2026-10-10": {
+          "succeeded": 23,
+          "complete_walk": 23,
+          "failed": 7
+        },
+        "2026-10-11": {
+          "succeeded": 25,
+          "complete_walk": 25,
+          "failed": 2
+        },
+        "2026-10-12": {
+          "succeeded": 23,
+          "complete_walk": 23,
+          "failed": 2
+        },
+        "2026-10-13": {
+          "succeeded": 24,
+          "complete_walk": 24
+        },
+        "2026-10-14": {
+          "succeeded": 22,
+          "complete_walk": 22,
+          "partial": 1
+        },
+        "2026-10-15": {
+          "succeeded": 23,
+          "complete_walk": 23,
+          "failed": 6
+        },
+        "2026-10-16": {
+          "succeeded": 24,
+          "complete_walk": 24
+        },
+        "2026-10-17": {
+          "succeeded": 24,
+          "complete_walk": 24,
+          "failed": 1
+        },
+        "2026-10-18": {
+          "succeeded": 23,
+          "complete_walk": 23
+        },
+        "2026-10-19": {
+          "succeeded": 24,
+          "complete_walk": 24
+        },
+        "2026-10-20": {
+          "succeeded": 24,
+          "complete_walk": 24,
+          "failed": 2
+        },
+        "2026-10-21": {
+          "succeeded": 24,
+          "complete_walk": 24
+        },
+        "2026-10-22": {
+          "succeeded": 23,
+          "complete_walk": 23
+        },
+        "2026-10-23": {
+          "succeeded": 24,
+          "complete_walk": 24
+        },
+        "2026-10-24": {
+          "succeeded": 24,
+          "complete_walk": 24,
+          "failed": 1
+        },
+        "2026-10-25": {
+          "succeeded": 24,
+          "complete_walk": 24
+        },
+        "2026-10-26": {
+          "succeeded": 22,
+          "complete_walk": 22,
+          "failed": 4,
+          "running": 1
+        }
+      },
+      "all_new_events": 600,
+      "oldest_new_event": "2026-09-04T08:59:10.627934+08:00",
+      "latest_new_event": "2026-10-26T08:33:29.179350+08:00",
+      "new_events_30d": 286,
+      "new_event_days_30d": 29,
+      "events_currently_active": 286,
+      "events_with_snapshot": 286,
+      "candidate_to_announcement_minutes": {
+        "n": 286,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.01
+      },
+      "negative_candidate_delays": 0,
+      "new_events_7d": 115,
+      "new_events_24h": 3,
+      "notice_statuses_30d": {
+        "sent": 286
+      },
+      "event_to_sent_seconds": {
+        "n": 286,
+        "p50": 7.28,
+        "p95": 31957.55,
+        "max": 111868.58
+      },
+      "notice_attempts": {
+        "1": 286
+      },
+      "retained_health_samples": [
+        {
+          "success": false,
+          "n": 9,
+          "from": "2026-09-27T01:40:23.328835+08:00",
+          "to": "2026-10-18T20:26:44.816191+08:00"
+        },
+        {
+          "success": true,
+          "n": 3890,
+          "from": "2026-09-26T22:44:16.052454+08:00",
+          "to": "2026-10-26T22:37:23.725264+08:00"
+        }
+      ],
+      "health_transitions_30d": {
+        "healthy": 7,
+        "degraded": 7
+      }
+    }
+  }
+}

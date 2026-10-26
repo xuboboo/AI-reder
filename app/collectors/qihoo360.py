@@ -383,6 +383,77 @@ class Qihoo360Collector(BaseCollector):
         )
         sem = asyncio.Semaphore(self.effective_concurrency(min(3, self.settings.qihoo360_detail_concurrency)))
         collected: dict[str, CollectedItem] = {}
+        early_ids: set[str] = set()
+        enrich_ids: set[str] = set()
+        unlinked_poll_ids: set[str] = set()
+        detail_stats: dict = {}
+        unlinked_stats: dict = {}
+        async def enrich(item: CollectedItem) -> CollectedItem:
+            if not item.detail_url or item.store_item_id not in enrich_ids:
+                return item
+            is_snapshot_candidate = bool((item.raw_metadata or {}).get("full_catalog_snapshot"))
+            is_unlinked_candidate = item.store_item_id in unlinked_poll_ids
+            if is_snapshot_candidate:
+                detail_stats["attempted"] += 1
+            if is_unlinked_candidate:
+                unlinked_stats["attempted"] += 1
+            async with sem:
+                try:
+                    response = await self.fetch(item.detail_url)
+                    if is_snapshot_candidate:
+                        status_key = str(response.status_code)
+                        detail_stats["http_status_counts"][status_key] = (
+                            detail_stats["http_status_counts"].get(status_key, 0) + 1
+                        )
+                    if len(response.content) > self.settings.resolver_max_response_bytes:
+                        raise CollectorError("detail page exceeds size limit")
+                    item = self.parse_detail_page(response.text, str(response.url), item)
+                    item.evidence_body = response.content
+                    item.evidence_status = response.status_code
+                    item.evidence_content_type = response.headers.get("content-type")
+                    item.evidence_headers = dict(response.headers)
+                    item.raw_metadata["detail_verified"] = True
+                    if is_snapshot_candidate:
+                        detail_stats["detail_verified"] += 1
+                        if item.version_claimed:
+                            detail_stats["version_found"] += 1
+                        else:
+                            detail_stats["verified_without_version"] += 1
+                    if is_unlinked_candidate:
+                        unlinked_stats["detail_verified"] += 1
+                        if item.version_claimed:
+                            unlinked_stats["version_found"] += 1
+                        else:
+                            unlinked_stats["verified_without_version"] += 1
+                except (SourceHTTPError, CollectorError) as exc:
+                    if is_snapshot_candidate:
+                        if isinstance(exc, SourceHTTPError):
+                            detail_stats["source_http_failure"] += 1
+                            status_key = str(exc.status_code or exc.kind)
+                            detail_stats["http_status_counts"][status_key] = (
+                                detail_stats["http_status_counts"].get(status_key, 0) + 1
+                            )
+                        else:
+                            detail_stats["parse_or_payload_failure"] += 1
+                        if "soft-404" in str(exc):
+                            detail_stats["soft_404"] += 1
+                    if is_unlinked_candidate:
+                        if isinstance(exc, SourceHTTPError):
+                            unlinked_stats["source_http_failure"] += 1
+                        else:
+                            unlinked_stats["parse_or_payload_failure"] += 1
+                    # A dead or throttled detail page must not drop the item:
+                    # fall back to list data and let maintenance cleanup handle it.
+                    item.raw_metadata["detail_error"] = str(exc)
+                    if "soft-404" in str(exc):
+                        # Content-verified dead link (404 title / tiny shell).
+                        # 落戳供 runner 做两轮确认，每轮刷新时间戳；连续两轮
+                        # 软 404 才由 runner 置空 detail_url（对齐 microsoft
+                        # 404×2 口径），单轮误杀可被下一轮健康验证自愈——死
+                        # id 永远不会 verify，否则每轮都霸占轮转头部重烧预算。
+                        item.raw_metadata["qihoo360_dead_link"] = datetime.now(timezone.utc).isoformat()
+            return item
+
         page_count = 0
         # Published for the runner (same contract as the tencent collector):
         # did every category walk run to its natural end, or was the tail cut
@@ -460,7 +531,14 @@ class Qihoo360Collector(BaseCollector):
                     else:
                         stalled_pages = 0
                     for item in items:
-                        collected[item.store_item_id] = item
+                        sid = item.store_item_id
+                        collected[sid] = item
+                        if sid not in self.known_ids and sid not in early_ids:
+                            enrich_ids.add(sid)
+                            item = await enrich(item)
+                            collected[sid] = item
+                            early_ids.add(sid)
+                            yield item
                 page += 1
                 await asyncio.sleep(0.30)
                 if cat_total is not None and len(cat_ids) >= cat_total:
@@ -540,73 +618,7 @@ class Qihoo360Collector(BaseCollector):
             "parse_or_payload_failure": 0,
         }
 
-        async def enrich(item: CollectedItem) -> CollectedItem:
-            if not item.detail_url or item.store_item_id not in enrich_ids:
-                return item
-            is_snapshot_candidate = bool((item.raw_metadata or {}).get("full_catalog_snapshot"))
-            is_unlinked_candidate = item.store_item_id in unlinked_poll_ids
-            if is_snapshot_candidate:
-                detail_stats["attempted"] += 1
-            if is_unlinked_candidate:
-                unlinked_stats["attempted"] += 1
-            async with sem:
-                try:
-                    response = await self.fetch(item.detail_url)
-                    if is_snapshot_candidate:
-                        status_key = str(response.status_code)
-                        detail_stats["http_status_counts"][status_key] = (
-                            detail_stats["http_status_counts"].get(status_key, 0) + 1
-                        )
-                    if len(response.content) > self.settings.resolver_max_response_bytes:
-                        raise CollectorError("detail page exceeds size limit")
-                    item = self.parse_detail_page(response.text, str(response.url), item)
-                    item.evidence_body = response.content
-                    item.evidence_status = response.status_code
-                    item.evidence_content_type = response.headers.get("content-type")
-                    item.evidence_headers = dict(response.headers)
-                    item.raw_metadata["detail_verified"] = True
-                    if is_snapshot_candidate:
-                        detail_stats["detail_verified"] += 1
-                        if item.version_claimed:
-                            detail_stats["version_found"] += 1
-                        else:
-                            detail_stats["verified_without_version"] += 1
-                    if is_unlinked_candidate:
-                        unlinked_stats["detail_verified"] += 1
-                        if item.version_claimed:
-                            unlinked_stats["version_found"] += 1
-                        else:
-                            unlinked_stats["verified_without_version"] += 1
-                except (SourceHTTPError, CollectorError) as exc:
-                    if is_snapshot_candidate:
-                        if isinstance(exc, SourceHTTPError):
-                            detail_stats["source_http_failure"] += 1
-                            status_key = str(exc.status_code or exc.kind)
-                            detail_stats["http_status_counts"][status_key] = (
-                                detail_stats["http_status_counts"].get(status_key, 0) + 1
-                            )
-                        else:
-                            detail_stats["parse_or_payload_failure"] += 1
-                        if "soft-404" in str(exc):
-                            detail_stats["soft_404"] += 1
-                    if is_unlinked_candidate:
-                        if isinstance(exc, SourceHTTPError):
-                            unlinked_stats["source_http_failure"] += 1
-                        else:
-                            unlinked_stats["parse_or_payload_failure"] += 1
-                    # A dead or throttled detail page must not drop the item:
-                    # fall back to list data and let maintenance cleanup handle it.
-                    item.raw_metadata["detail_error"] = str(exc)
-                    if "soft-404" in str(exc):
-                        # Content-verified dead link (404 title / tiny shell).
-                        # 落戳供 runner 做两轮确认，每轮刷新时间戳；连续两轮
-                        # 软 404 才由 runner 置空 detail_url（对齐 microsoft
-                        # 404×2 口径），单轮误杀可被下一轮健康验证自愈——死
-                        # id 永远不会 verify，否则每轮都霸占轮转头部重烧预算。
-                        item.raw_metadata["qihoo360_dead_link"] = datetime.now(timezone.utc).isoformat()
-            return item
-
-        tasks = [asyncio.create_task(enrich(item)) for item in collected.values()]
+        tasks = [asyncio.create_task(enrich(item)) for item in collected.values() if item.store_item_id not in early_ids]
         for fut in asyncio.as_completed(tasks):
             yield await fut
         # region agent log

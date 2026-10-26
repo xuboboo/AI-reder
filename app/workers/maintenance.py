@@ -3,19 +3,25 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
 from sqlalchemy import String, cast, delete, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.collectors.qihoo360 import APPID_RE
 from app.config import get_settings
 from app.db import SessionLocal, init_db
 from app.models import ApiRequestLog, ArtifactVerification, CrawlStatus, DiscoveryEvent, EventType, CrawlRun, TencentVersionObservation, VersionChangeCandidate, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, MonitoringCheck, NotificationOutbox, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceExclusion, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
+from app.models import Workspace
+from app.services.api_log_cleanup import prune_api_logs
 from app.services.collector_runner import _lease_owner_alive
 from app.services.heartbeat import heartbeat_context
+from app.services.process_lock import ProcessLock
+from app.services.url_safety import PublicNetworkTransport
 from app.timeutil import ensure_utc, utcnow
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -667,9 +673,13 @@ async def cleanup_history() -> dict[str, int]:
             delete(LoginAttempt).where(LoginAttempt.created_at < source_sample_before)
         )
         # 开放 API 访问日志（管控面板数据源）：按 open_api_log_retention_days 保留。
-        api_log_result = await session.execute(
-            delete(ApiRequestLog).where(ApiRequestLog.created_at < api_log_before)
-        )
+        # Each scope is bounded; the next scheduled pass continues any backlog.
+        api_logs_deleted = await prune_api_logs(session, api_log_before, anonymous_only=True)
+        for workspace in (await session.scalars(select(Workspace))).all():
+            retention = workspace.api_log_retention_days or max(1, settings.open_api_log_retention_days)
+            api_logs_deleted += await prune_api_logs(
+                session, now - timedelta(days=retention), workspace_id=workspace.id)
+            workspace.api_log_last_cleanup_at = now
         await session.commit()
         return {
             "import_files": cleaned_files,
@@ -682,7 +692,7 @@ async def cleanup_history() -> dict[str, int]:
             "source_health_samples": int(source_sample_result.rowcount or 0),
             "source_health_events": int(source_event_result.rowcount or 0),
             "login_attempts": int(login_attempt_result.rowcount or 0),
-            "api_request_logs": int(api_log_result.rowcount or 0),
+            "api_request_logs": api_logs_deleted,
         }
 
 
@@ -716,6 +726,8 @@ async def verify_source_detail_links() -> int:
     dead: list[str] = []
     client = httpx.AsyncClient(
         timeout=settings.source_link_verify_timeout_seconds,
+        transport=PublicNetworkTransport(allow_private_networks=settings.allow_private_source_urls),
+        trust_env=False,
         follow_redirects=True,
         headers={"User-Agent": settings.user_agent},
         limits=httpx.Limits(
@@ -809,6 +821,8 @@ async def recover_dead_detail_links() -> int:
     restored: list[tuple[str, str]] = []
     client = httpx.AsyncClient(
         timeout=settings.source_link_verify_timeout_seconds,
+        transport=PublicNetworkTransport(allow_private_networks=settings.allow_private_source_urls),
+        trust_env=False,
         follow_redirects=True,
         headers={"User-Agent": settings.user_agent},
         limits=httpx.Limits(
@@ -928,22 +942,47 @@ async def deactivate_duplicate_copies() -> int:
 
 
 async def prune_snapshot_files() -> int:
-    """Delete raw collector page snapshots older than snapshot_retention_days.
-
-    data/snapshots/* grows roughly 100MB/day with zero pruning today; DB
-    evidence is unaffected (they are forensic raw-page copies only).
-    """
+    """Prune expired raw snapshots without blocking the service heartbeat."""
     settings = get_settings()
     cutoff = time.time() - settings.snapshot_retention_days * 86400
+    stop = threading.Event()
+    started = time.monotonic()
+    logger.info("maintenance snapshot sweep started")
+    try:
+        removed = await asyncio.to_thread(
+            _prune_snapshot_files_sync, settings.snapshot_dir, cutoff, stop
+        )
+    finally:
+        # Cancelling the await does not stop its executor thread. Stop between
+        # filesystem operations so shutdown does not continue a whole sweep.
+        stop.set()
+    logger.info(
+        "maintenance snapshot sweep finished snapshots_pruned=%s elapsed_seconds=%.2f",
+        removed,
+        time.monotonic() - started,
+    )
+    return removed
+
+
+def _prune_snapshot_files_sync(
+    snapshot_dir: Path, cutoff: float, stop: threading.Event
+) -> int:
     removed = 0
-    snapshot_dir = settings.snapshot_dir
-    if not snapshot_dir.is_dir():
+    if stop.is_set() or not snapshot_dir.is_dir():
+        return 0
+    if stop.is_set():
         return 0
     for root, _dirs, files in os.walk(snapshot_dir):
+        if stop.is_set():
+            break
         for name in files:
+            if stop.is_set():
+                return removed
             path = Path(root) / name
             try:
                 if path.stat().st_mtime < cutoff:
+                    if stop.is_set():
+                        return removed
                     path.unlink()
                     removed += 1
             except PermissionError:
@@ -953,31 +992,21 @@ async def prune_snapshot_files() -> int:
     return removed
 
 
-def rotate_logs() -> int:
-    """Safety valve: truncate logs/*.log above log_rotate_max_bytes.
+async def reconcile_targeted_watch() -> int:
+    """Refresh name bindings away from dashboard requests and their event loop."""
+    from app.models import TargetedWatchEntry
+    from app.services.targeted_watch import recompute_unmatched
+    async with SessionLocal() as session:
+        workspaces = (await session.scalars(select(TargetedWatchEntry.workspace_id)
+                     .where(TargetedWatchEntry.is_active.is_(True)).distinct())).all()
+        for workspace_id in workspaces:
+            await recompute_unmatched(session, workspace_id)
+        return len(workspaces)
 
-    Best effort: actively written files may refuse truncation (shared-handle
-    limitations); they simply retry on the next maintenance round.
-    """
-    settings = get_settings()
-    rotated = 0
-    log_dir = Path("logs")
-    if not log_dir.is_dir():
-        return 0
-    for path in log_dir.glob("*.log"):
-        try:
-            size = path.stat().st_size
-            if size > settings.log_rotate_max_bytes:
-                with open(path, "a", encoding="utf-8"):
-                    pass
-                path.write_bytes(b"")
-                rotated += 1
-                # Size read BEFORE the truncation: re-stat'ing afterwards
-                # always reported 0.0 MB and hid how much was discarded.
-                logger.info("rotated %s (%.1f MB discarded)", path.name, size / 1024 / 1024)
-        except (OSError, PermissionError):
-            pass
-    return rotated
+
+def rotate_logs() -> int:
+    """Rotation belongs to service_launcher, never truncate another writer's file."""
+    return 0
 
 
 async def main() -> None:
@@ -986,8 +1015,10 @@ async def main() -> None:
         logger.info("maintenance worker started")
         last_link_verify = datetime.min.replace(tzinfo=timezone.utc)
         last_dup_clean = datetime.min.replace(tzinfo=timezone.utc)
+        last_observation_clean = datetime.min.replace(tzinfo=timezone.utc)
         last_file_clean = datetime.min.replace(tzinfo=timezone.utc)
         last_backup_check = datetime.min.replace(tzinfo=timezone.utc)
+        last_targeted_match = datetime.min.replace(tzinfo=timezone.utc)
         async with heartbeat_context("maintenance-worker", lane="control"):
             while True:
                 try:
@@ -1004,6 +1035,10 @@ async def main() -> None:
                             cleaned,
                         )
                     now = utcnow()
+                    if now - last_targeted_match >= timedelta(hours=1):
+                        refreshed = await reconcile_targeted_watch()
+                        last_targeted_match = now
+                        logger.info("maintenance targeted matching workspaces=%s", refreshed)
                     if now - last_link_verify >= timedelta(hours=settings.source_link_verify_interval_hours):
                         cleared = await verify_source_detail_links()
                         restored = await recover_dead_detail_links()
@@ -1031,12 +1066,13 @@ async def main() -> None:
                         if qr:
                             logger.info("quality daily report dispatched to %d channel(s)", qr)
                     # 审计 V3：版本观测表按保留期清理（每日，与副本压平同一节拍）。
-                    if now - last_dup_clean >= timedelta(hours=24):
+                    if now - last_observation_clean >= timedelta(hours=24):
                         pruned_obs = await prune_version_observations()
+                        last_observation_clean = now
                         if pruned_obs:
                             logger.info("maintenance pruned %d version observations (retention %sd)", pruned_obs, settings.version_observation_retention_days)
-                    # 磁盘巡航：原始快照超保留期删除 + 超大日志安全阀（每 12h 一轮，
-                    # 遍历 5 万+ 快照文件属于轻量目录扫描，频率不宜过高）。
+                    # 磁盘巡航：原始快照超保留期删除（每 12h 一轮，
+                    # 扫描和删除在后台线程执行，避免阻塞心跳）。
                     if now - last_file_clean >= timedelta(hours=12):
                         pruned = await prune_snapshot_files()
                         rotated = rotate_logs()
@@ -1049,4 +1085,11 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    lock = ProcessLock(Path(__file__).resolve().parents[2] / "data" / "maintenance.instance.lock")
+    if lock.acquire():
+        try:
+            asyncio.run(main())
+        finally:
+            lock.release()
+    else:
+        logger.info("maintenance already running; duplicate exits")

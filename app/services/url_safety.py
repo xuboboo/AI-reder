@@ -6,10 +6,83 @@ import socket
 from urllib.parse import urljoin, urlparse
 
 import httpx
+import httpcore
 
 
 class UnsafeSourceUrl(ValueError):
     pass
+
+
+class _PublicNetworkBackend(httpcore.AsyncNetworkBackend):
+    """Resolve once, validate, then connect to a numeric IP; TLS keeps its SNI."""
+
+    def __init__(self, backend):
+        self.backend = backend
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        try:
+            async with asyncio.timeout(timeout):
+                infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+                addresses = list(dict.fromkeys(info[4][0] for info in infos))
+                if not addresses or any(_is_blocked_ip(address.split("%", 1)[0]) for address in addresses):
+                    raise UnsafeSourceUrl("连接目标解析到非公网地址，已拒绝建立连接")
+                last_error = None
+                for address in addresses:
+                    try:
+                        return await self.backend.connect_tcp(address, port, timeout=timeout,
+                                                              local_address=local_address, socket_options=socket_options)
+                    except httpcore.ConnectError as exc:
+                        last_error = exc
+                raise last_error or httpcore.ConnectError("域名没有可用公网地址")
+        except TimeoutError as exc:
+            raise httpcore.ConnectTimeout("公网目标解析或连接超时") from exc
+        except socket.gaierror as exc:
+            raise httpcore.ConnectError("无法解析公网目标") from exc
+
+    async def connect_unix_socket(self, *args, **kwargs):
+        raise UnsafeSourceUrl("公网请求禁止使用本机 Unix socket")
+
+    async def sleep(self, seconds):
+        await self.backend.sleep(seconds)
+
+
+class PublicNetworkTransport(httpx.AsyncHTTPTransport):
+    """Transport for untrusted outbound URLs, including redirected requests.
+
+    The adapter uses the pool backend slot in the pinned httpx 0.28.1 /
+    httpcore 1.0.9 pair. Fail closed if that layout changes on an upgrade.
+    Clients must set trust_env=False so environment proxies cannot replace it.
+    """
+
+    def __init__(self, *, allow_private_networks=False, **kwargs):
+        super().__init__(**kwargs)
+        if not allow_private_networks:
+            self._pool._network_backend = _PublicNetworkBackend(self._pool._network_backend)
+
+
+def same_origin(first: str, second: str) -> bool:
+    """Compare scheme, host and effective port before forwarding POST secrets."""
+    def origin(url: str):
+        parsed = urlparse(url)
+        return parsed.scheme.lower(), parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
+    return origin(first) == origin(second)
+
+
+async def safe_post(client: httpx.AsyncClient, url: str, *, max_redirects: int = 5, **kwargs) -> httpx.Response:
+    current = url
+    for count in range(max_redirects + 1):
+        await ensure_safe_source_url(current)
+        response = await client.post(current, follow_redirects=False, **kwargs)
+        await assert_post_connect_safe(current)
+        location = response.headers.get("location")
+        if response.status_code not in {301, 302, 303, 307, 308} or not location:
+            return response
+        target = urljoin(str(response.url), location)
+        await response.aclose()
+        if count >= max_redirects or not same_origin(current, target):
+            raise UnsafeSourceUrl("通知重定向次数过多或跨越来源，已拒绝转发凭据")
+        current = target
+    raise UnsafeSourceUrl("通知重定向失败")
 
 
 def _is_blocked_ip(value: str) -> bool:
@@ -141,6 +214,7 @@ async def safe_get(
     allowed_ports: set[int] | None = None,
     allow_private_networks: bool = False,
     max_redirects: int = 5,
+    max_response_bytes: int = 8 * 1024 * 1024,
     **kwargs,
 ) -> httpx.Response:
     current = url
@@ -150,16 +224,25 @@ async def safe_get(
             allowed_ports=allowed_ports,
             allow_private_networks=allow_private_networks,
         )
-        response = await client.get(current, follow_redirects=False, **kwargs)
-        await assert_post_connect_safe(current, allow_private_networks=allow_private_networks)
-        if response.status_code not in {301, 302, 303, 307, 308}:
-            return response
-        location = response.headers.get("location")
-        if not location:
-            return response
-        if redirect_count >= max_redirects:
-            await response.aclose()
-            raise UnsafeSourceUrl("自定义来源重定向次数过多")
-        current = urljoin(str(response.url), location)
-        await response.aclose()
+        async with client.stream("GET", current, follow_redirects=False, **kwargs) as response:
+            await assert_post_connect_safe(current, allow_private_networks=allow_private_networks)
+            location = response.headers.get("location")
+            if response.status_code in {301, 302, 303, 307, 308} and location:
+                if redirect_count >= max_redirects:
+                    raise UnsafeSourceUrl("自定义来源重定向次数过多")
+                current = urljoin(str(response.url), location)
+                continue
+            chunks = []
+            total = 0
+            async for chunk in response.aiter_bytes(chunk_size=min(64 * 1024, max_response_bytes + 1)):
+                total += len(chunk)
+                if total > max_response_bytes:
+                    raise ValueError("自定义来源响应超过大小限制")
+                chunks.append(chunk)
+            # aiter_bytes has decoded compression; drop encoding/length headers
+            # so the buffered Response does not try to decompress a second time.
+            headers = [(k, v) for k, v in response.headers.multi_items()
+                       if k.lower() not in {"content-encoding", "content-length"}]
+            return httpx.Response(response.status_code, headers=headers, content=b"".join(chunks),
+                                  request=response.request, extensions=response.extensions)
     raise UnsafeSourceUrl("自定义来源重定向失败")

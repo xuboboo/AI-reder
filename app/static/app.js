@@ -11,7 +11,7 @@ const state = {
   events: [], listings: [], sources: [], runs: [], notifications: [], channels: [], rules: [], team: [], apiKeys: [], audits: [],
   library: [], libraryStats: null, libraryOffset: 0, libraryLimit: 50, imports: [], tasks: [], activeSearch: null,
   apiKeyUsage: [], apiLogs: null, apiLogsOffset: 0, apiLogsLimit: 50,
-  twEntries: [], twUnmatched: [],
+  twEntries: [], twUnmatched: [], twPage: null, twUpdates: null, twOffset: 0, twUpdatesOffset: 0, twLoadSequence: 0,
   sourceSummaries: {}, sourceHealthSamples: [], sourceHealthEvents: [], selectedHealthSource: 'tencent',
   runtimeSummary: null, runtimeTimeline: null, monitoringTimer: null,
   qualitySummary: null, reviews: [], artifacts: [], activeReview: null,
@@ -172,6 +172,8 @@ async function handleDelegatedAction(event) {
       return void loadNotificationsPage();
     }
     if (action === 'revoke-key') return void revokeApiKey(id);
+    if (action === 'edit-api-key') return void openApiKeyEditor(id);
+    if (action === 'rotate-api-key') return void rotateApiKey(id);
     if (action === 'enable-key') return void enableApiKey(id);
     if (action === 'logs-for-key') return void filterLogsForKey(id);
     if (action === 'tw-delete') return void deleteTargetedEntry(id);
@@ -512,14 +514,64 @@ function updateNavBadges(stats) {
   const notify = $('#nav-notify-badge'); notify.textContent = stats.notifications_pending; notify.hidden = !stats.notifications_pending;
 }
 
-async function loadEvents() {
-  const params = new URLSearchParams({limit:'300'});
+let eventsOffset = 0;
+let eventsRequest = 0;
+let eventsSince = null;
+let eventsUntil = null;
+const EVENTS_PAGE_SIZE = 50;
+async function loadDiscoveryStatus() {
+  try {
+    const data = await api('/discovery/status');
+    const names = {fresh:'巡检正常', stale:'巡检超时', blocked:'采集受阻', paused:'已暂停', baseline:'建立基线中', unknown:'缺少完整巡检证据', degraded:'巡检异常'};
+    $('#discovery-summary').textContent = `近 24 小时 ${data.new_24h} 条新发现 · ${data.fresh_sources}/${data.sources.length} 个来源巡检正常 · 更新于 ${formatDate(data.as_of)}`;
+    $('#discovery-sources').innerHTML = data.sources.map(row => `<tr><td>${sourceBadge(row.source)}</td><td><span class="badge ${row.status === 'fresh' ? 'succeeded' : 'waiting'}">${escapeHtml(names[row.status] || row.status)}</span></td><td>${row.last_complete_at ? formatDate(row.last_complete_at) : '暂无'}<small class="table-sub">${row.last_complete_started_at ? `开始于 ${formatDate(row.last_complete_started_at)}` : '等待完整列表证据'}</small></td><td>${row.interval_minutes} 分钟 / ${row.walk_duration_minutes ?? '—'} 分钟</td><td>${row.new_24h}</td><td>${row.pending_first_seen || 0}${row.oldest_pending_first_seen_at ? `<small class="table-sub">最早 ${formatDate(row.oldest_pending_first_seen_at)}</small>` : ''}</td></tr>`).join('');
+    const delivery = data.delivery;
+    $('#discovery-delivery').textContent = delivery ? `通知链路：${delivery.notifier_fresh ? '心跳正常' : '心跳缺失，需要恢复'} · 待发送 ${delivery.pending} 条（最老 ${formatSeconds(delivery.oldest_pending_age_seconds)}） · 近 24 小时发送样本中 ${delivery.late_24h} 条曾等待超过 60 秒${delivery.truncated ? '（最近一万条样本）' : ''}` : '通知及时性暂无数据';
+  } catch (error) {
+    $('#discovery-summary').textContent = '发现时效加载失败，请点击刷新重试';
+    $('#discovery-sources').innerHTML = '<tr><td colspan="6" class="empty-state">暂时无法确认采集时效</td></tr>';
+    $('#discovery-delivery').textContent = '暂时无法确认通知链路，请刷新重试';
+  }
+}
+async function loadEvents(keepPage = false) {
+  if (keepPage !== true) {
+    eventsOffset = 0;
+    eventsUntil = new Date().toISOString();
+    const hours = Number($('#events-range').value);
+    eventsSince = hours ? new Date(Date.now() - hours * 3600000).toISOString() : null;
+  }
+  const request = ++eventsRequest;
+  const offset = eventsOffset;
+  const params = new URLSearchParams({limit:String(EVENTS_PAGE_SIZE + 1), offset:String(offset)});
   const q = $('#events-query').value.trim(); const source = $('#events-source').value; const type = $('#events-type').value;
-  const importantOnly = $('#events-important-only').checked;
-  params.set('important_only', String(importantOnly));
+  params.set('important_only', String($('#events-important-only').checked));
   if (q) params.set('q',q); if (source) params.set('source',source); if (type) params.set('event_type',type);
-  state.events = await api(`/events?${params}`); renderEventsTable();
-  await loadVersionCandidates();
+  if (eventsSince) params.set('since',eventsSince);
+  if (eventsUntil) params.set('until',eventsUntil);
+  $('#events-meta').textContent = '正在加载…';
+  state.events = [];
+  $('#events-table').innerHTML = '<tr><td colspan="7" class="empty-state">正在加载…</td></tr>';
+  $('#events-prev').disabled = true; $('#events-next').disabled = true;
+  // Auxiliary panels must not prevent the event list from rendering.
+  void loadDiscoveryStatus();
+  void loadVersionCandidates().catch(() => {
+    $('#candidate-table').innerHTML = '<tr><td colspan="7" class="empty-state">待确认版本加载失败，可单独刷新重试</td></tr>';
+  });
+  try {
+    const rows = await api(`/events?${params}`);
+    if (request !== eventsRequest) return;
+    state.events = rows.slice(0, EVENTS_PAGE_SIZE); renderEventsTable();
+    $('#events-meta').textContent = rows.length ? `显示第 ${offset+1}–${offset+state.events.length} 条动态` : '没有匹配的动态';
+    $('#events-page').textContent = `第 ${Math.floor(offset / EVENTS_PAGE_SIZE)+1} 页`;
+    $('#events-prev').disabled = offset === 0;
+    $('#events-next').disabled = rows.length <= EVENTS_PAGE_SIZE;
+  } catch (error) {
+    if (request !== eventsRequest) return;
+    state.events = [];
+    $('#events-meta').textContent = '加载失败，请点击刷新重试';
+    $('#events-table').innerHTML = '<tr><td colspan="7" class="empty-state">动态加载失败，请刷新重试</td></tr>';
+    $('#events-prev').disabled = offset === 0;
+  }
 }
 async function loadVersionCandidates() {
   const rows = await api('/version-candidates?limit=200');
@@ -537,11 +589,12 @@ function renderEventsTable() {
       return `<tr data-index="${index}"><td>${eventBadge(event.event_type)}</td><td>${cell}</td><td>${version}</td><td><span class="badge source">监控库</span></td><td>—</td><td title="${escapeHtml(event.created_at)}">${formatDate(event.created_at)}</td><td>${action}</td></tr>`;
     }
     const item = event.listing;
-    const version = event.event_type === 'store_version_changed' ? `<span class="version-change">${escapeHtml(event.old_version || '—')} <i>→</i> ${escapeHtml(event.new_version || '未知')}</span>` : escapeHtml(item.version_claimed || '未知');
+    const version = event.event_type === 'store_version_changed' ? `<span class="version-change">${escapeHtml(event.old_version || '—')} <i>→</i> ${escapeHtml(event.new_version || '未知')}</span>` : escapeHtml(event.new_version || item.version_claimed || '未知');
     // 详情页状态预标注：dead/placeholder 直接在动态列表里亮徽标，用户不必点开
     // 详情抽屉才发现链接已失效（live 不标注，避免每行都挂绿色"可追溯"噪音）。
+    const verificationNote = event.event_type === 'store_first_seen' ? `<small class="table-sub">详情核验：${item.detail_verified_at ? formatDate(item.detail_verified_at) : '暂无成功记录'}</small>` : '';
     const detailBadge = item.detail_url_state === 'dead' || item.detail_url_state === 'placeholder' ? detailStateBadge(item.detail_url_state) : '';
-    return `<tr data-index="${index}"><td>${eventBadge(event.event_type)}</td><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small>${detailBadge}</div></div></td><td>${version}</td><td>${sourceBadge(item.source)}</td><td>${escapeHtml(categoryDisplay(item))}</td><td title="${escapeHtml(event.created_at)}">${formatDate(event.created_at)}</td><td><button class="row-action" aria-label="查看详情">›</button></td></tr>`;
+    return `<tr data-index="${index}"><td>${eventBadge(event.event_type)}</td><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small>${detailBadge}${verificationNote}</div></div></td><td>${version}</td><td>${sourceBadge(item.source)}</td><td>${escapeHtml(categoryDisplay(item))}</td><td title="${escapeHtml(event.created_at)}">${formatDate(event.created_at)}</td><td><button class="row-action" aria-label="查看详情">›</button></td></tr>`;
   }).join('') : '<tr><td class="empty-state" colspan="7">没有匹配的动态</td></tr>';
   $$('tr[data-index]', $('#events-table')).forEach(row => row.addEventListener('click', () => { const event = state.events[Number(row.dataset.index)]; if (event.kind !== 'monitor') openDetail(event.listing,event); }));
   $$('[data-ack-event]', $('#events-table')).forEach(btn => btn.addEventListener('click', async (e) => {
@@ -820,11 +873,18 @@ async function revokeApiKey(id){const ok=await confirmDialog({title:'吊销 API 
 async function enableApiKey(id){try{await api(`/api-keys/${id}/enable`,{method:'POST'});toast('API Key 已重新启用','原有明文密钥继续有效','success');loadPage(state.page);}catch(e){toast('操作失败',e.message,'error');}}
 
 /* ===== 开放 API 管控（Key / 配额 / 调用日志） ===== */
+let apiConsoleSequence = 0;
 async function loadApiConsole(){
-  const [usage, logs] = await Promise.all([
+  const sequence = ++apiConsoleSequence;
+  const [usage, logs, overview] = await Promise.all([
     api('/api-keys/usage'),
     api(`/api-request-logs?${apiLogParams()}`),
+    api('/api-governance/overview'),
   ]);
+  if(sequence !== apiConsoleSequence) return;
+  state.apiGovernance = overview;
+  if(!overview.can_view_anonymous_logs && $('#apilogs-key').value==='anonymous') $('#apilogs-key').value='';
+  renderApiGovernance(overview);
   state.apiKeyUsage = usage; state.apiLogs = logs;
   renderApiConsoleMetrics(usage);
   renderApiKeyUsage(usage);
@@ -836,6 +896,19 @@ function apiLogParams(){
   if (key) params.set('api_key_id', key);
   if (status) params.set('status_class', status);
   if (path) params.set('path', path);
+  const hours = $('#apilogs-window').value;
+  $('#apilogs-custom-since').hidden=hours!=='custom';
+  $('#apilogs-custom-until').hidden=hours!=='custom';
+  if(hours && hours !== 'custom') params.set('since', new Date(Date.now()-Number(hours)*3600000).toISOString());
+  if(hours === 'custom') {
+    const since=$('#apilogs-since').value, until=$('#apilogs-until').value;
+    if(since) params.set('since',new Date(since).toISOString());
+    if(until) params.set('until',new Date(until).toISOString());
+  }
+  const statusCode=$('#apilogs-exact-status').value, slow=$('#apilogs-slow').value, requestId=$('#apilogs-request-id').value.trim();
+  if(statusCode) params.set('status_code',statusCode);
+  if(slow) params.set('min_duration_ms',slow);
+  if(requestId) params.set('request_id',requestId);
   return params;
 }
 function renderApiConsoleMetrics(rows){
@@ -859,21 +932,22 @@ function renderApiKeyUsage(rows){
   const now = Date.now();
   $('#apiusage-table').innerHTML = rows.length ? rows.map(row=>{
     const expired = !!(row.expires_at && parseInstant(row.expires_at).getTime() < now);
-    const status = expired ? '<span class="badge dead" title="已过有效期，调用会返回 401">已过期</span>' : statusBadge(row.is_active?'active':'inactive');
+    const expiring=!!(row.is_active && row.expires_at && !expired && parseInstant(row.expires_at).getTime()-now<=7*86400000);
+    const status = expired ? '<span class="badge dead" title="已过有效期，调用会返回 401">已过期</span>' : expiring ? '<span class="badge pending" title="将在 7 天内到期，请及时续期或轮换">即将到期</span>' : statusBadge(row.is_active?'active':'inactive');
     const ratePct = row.rate_limit_per_hour > 0 ? Math.min(100, Math.round(row.requests_this_hour / row.rate_limit_per_hour * 100)) : 0;
     const subPct = row.subscription_limit > 0 ? Math.min(100, Math.round(row.active_subscriptions / row.subscription_limit * 100)) : 0;
     const rateTone = ratePct >= 90 ? 'error-text' : ratePct >= 70 ? '' : '';
     const actions = row.is_active
       ? `<button type="button" class="row-action" data-action="revoke-key" data-id="${row.id}" title="吊销">×</button>`
       : `<button type="button" class="row-action" data-action="enable-key" data-id="${row.id}" title="重新启用">↻</button>`;
-    return `<tr><td><strong>${escapeHtml(row.name)}</strong><small class="table-sub">${escapeHtml(row.prefix)}…</small></td><td>${apiKeyScopeBadge(row.scopes)}</td><td>${status}</td><td><div class="usage-cell"><strong class="${rateTone}">${compactNumber(row.requests_this_hour)} / ${compactNumber(row.rate_limit_per_hour)}</strong><div class="progress"><span style="width:${ratePct}%"></span></div></div></td><td>${compactNumber(row.requests_24h)}</td><td><div class="usage-cell"><strong>${row.active_subscriptions} / ${row.subscription_limit}</strong><div class="progress"><span style="width:${subPct}%"></span></div></div></td><td>${relativeTime(row.last_used_at)}</td><td>${row.expires_at ? formatDate(row.expires_at,false) : '永不过期'}</td><td><button type="button" class="row-action" data-action="logs-for-key" data-id="${row.id}" title="查看该 Key 的调用日志">≡</button>${actions}</td></tr>`;
+    return `<tr><td><strong>${escapeHtml(row.name)}</strong><small class="table-sub">${escapeHtml(row.prefix)}…</small>${row.description?`<small class="table-sub">${escapeHtml(row.description)}</small>`:''}</td><td>${apiKeyScopeBadge(row.scopes)}</td><td>${status}</td><td><div class="usage-cell"><strong class="${rateTone}">${compactNumber(row.requests_this_hour)} / ${row.rate_limit_per_hour>0?compactNumber(row.rate_limit_per_hour):'不限'}</strong><div class="progress"><span style="width:${ratePct}%"></span></div></div></td><td>${compactNumber(row.requests_24h)}</td><td><div class="usage-cell"><strong>${row.active_subscriptions} / ${row.subscription_limit}</strong><div class="progress"><span style="width:${subPct}%"></span></div></div></td><td>${relativeTime(row.last_used_at)}</td><td>${row.expires_at ? formatDate(row.expires_at,false) : '永不过期'}</td><td><button type="button" class="row-action" data-action="logs-for-key" data-id="${row.id}" title="查看该 Key 的调用日志">≡</button><button type="button" class="row-action" data-action="edit-api-key" data-id="${row.id}" title="编辑名称、权限、有效期与配额">✎</button>${row.is_active&&!expired?`<button type="button" class="row-action" data-action="rotate-api-key" data-id="${row.id}" title="轮换密钥">⟳</button>`:''}${actions}</td></tr>`;
   }).join('') : '<tr><td colspan="9" class="empty-state">还没有 API Key — 点击右上角「创建 API Key」签发第一把</td></tr>';
   applyRoleVisibility();
 }
 function renderApiLogs(page){
   state.apiLogsTotal = page.total;
   const keySelect = $('#apilogs-key'); const selectedKey = keySelect.value;
-  keySelect.innerHTML = '<option value="">全部 Key</option><option value="anonymous">匿名 / 未授权</option>' + state.apiKeyUsage.map(k=>`<option value="${k.id}">${escapeHtml(k.name)}（${escapeHtml(k.prefix)}…）</option>`).join('');
+  keySelect.innerHTML = '<option value="">全部 Key</option>' + (state.apiGovernance?.can_view_anonymous_logs?'<option value="anonymous">匿名 / 未授权</option>':'') + state.apiKeyUsage.map(k=>`<option value="${k.id}">${escapeHtml(k.name)}（${escapeHtml(k.prefix)}…）</option>`).join('');
   keySelect.value = selectedKey;
   $('#apilogs-meta').textContent = `共 ${compactNumber(page.total)} 条调用记录`;
   const current = Math.floor(state.apiLogsOffset / state.apiLogsLimit) + 1;
@@ -886,7 +960,7 @@ function renderApiLogs(page){
       ? `<strong>${escapeHtml(row.key_name)}</strong><small class="table-sub">${escapeHtml(row.key_prefix)}…</small>`
       : '<span class="badge meta" title="未携带或携带无效 Key 的请求">匿名</span>';
     const shown = row.path.length > 56 ? `${row.path.slice(0,56)}…` : row.path;
-    return `<tr><td title="${escapeHtml(row.created_at)}">${formatDate(row.created_at)}</td><td>${keyCell}</td><td><code>${escapeHtml(row.method)}</code></td><td><code title="${escapeHtml(row.path)}">${escapeHtml(shown)}</code></td><td><span class="badge ${cls}">${row.status_code}</span></td><td>${formatLatency(row.duration_ms)}</td><td>${escapeHtml(row.client_ip || '—')}</td></tr>`;
+    return `<tr><td title="${escapeHtml(row.created_at)}">${formatDate(row.created_at)}</td><td>${keyCell}</td><td><code>${escapeHtml(row.method)}</code></td><td><code title="${escapeHtml(row.path)}">${escapeHtml(shown)}</code></td><td><span class="badge ${cls}">${row.status_code}</span></td><td>${formatLatency(row.duration_ms)}</td><td>${escapeHtml(row.client_ip || '—')}<small class="table-sub" title="${escapeHtml(row.request_id||'')}">${escapeHtml(row.request_id||'—')}</small></td></tr>`;
   }).join('') : '<tr><td colspan="7" class="empty-state">暂无匹配的调用记录</td></tr>';
 }
 function filterLogsForKey(id){
@@ -1151,7 +1225,7 @@ function renderRuntimeComponents(s){
   $('#runtime-nats-body').innerHTML=n.available?[runtimeStat('连接',compactNumber(server.connections)),runtimeStat('慢消费者',compactNumber(server.slow_consumers)),runtimeStat('JetStream 消息',compactNumber(js.messages),`${js.streams||0} streams · ${js.consumers||0} consumers`),runtimeStat('存储',formatBytes(js.storage_bytes),`内存 ${formatBytes(js.memory_bytes)}`),runtimeStat('流量',`${formatBytes(server.in_bytes)} / ${formatBytes(server.out_bytes)}`,'入站 / 出站'),runtimeStat('版本',server.version||'—',server.uptime||'')].join(''):`<div class="component-error">${escapeHtml(n.error||'NATS 不可用')}</div>`;
   const d=s.database||{},stats=d.statistics||{},activity=d.activity||{};$('#runtime-db-status').innerHTML=runtimeStatusBadge(d.available?'available':'unavailable');
   $('#runtime-db-body').innerHTML=d.available?[runtimeStat('连接延迟',`${d.latency_ms??'—'} ms`,d.dialect),runtimeStat('连接池',`${d.pool?.checked_out??'—'} 使用中`,`${d.pool?.checked_in??'—'} 空闲 · 上限 ${d.pool?.size??'—'}`),runtimeStat('缓存命中',stats.cache_hit_ratio==null?'—':`${Number(stats.cache_hit_ratio).toFixed(2)}%`),runtimeStat('事务',compactNumber((stats.xact_commit||0)+(stats.xact_rollback||0)),`回滚 ${compactNumber(stats.xact_rollback||0)}`),runtimeStat('活动连接',compactNumber(activity.active||0),`空闲 ${compactNumber(activity.idle||0)}`),runtimeStat('等待连接',compactNumber(d.waiting_connections||0),`死锁 ${compactNumber(stats.deadlocks||0)}`)].join(''):`<div class="component-error">${escapeHtml(d.error||'数据库不可用')}</div>`;
-  const nfy=s.notifications||{};$('#runtime-notify-status').innerHTML=runtimeStatusBadge(nfy.dead_in_window?'degraded':'healthy');$('#runtime-notify-body').innerHTML=[runtimeStat('启用渠道',`${nfy.enabled_channel_count||0}/${nfy.channel_count||0}`),runtimeStat('待发送',compactNumber(nfy.pending||0),`最老 ${formatSeconds(nfy.oldest_pending_age_seconds)}`),runtimeStat('窗口内发送',compactNumber(nfy.sent_in_window||0)),runtimeStat('死信',compactNumber(nfy.dead_in_window||0)),runtimeStat('成功率',nfy.delivery_success_rate==null?'—':`${nfy.delivery_success_rate.toFixed(1)}%`),runtimeStat('重试中',compactNumber(taskStatusCount(nfy.counts,'retry')))].join('');
+  const nfy=s.notifications||{};$('#runtime-notify-status').innerHTML=runtimeStatusBadge(nfy.dead_in_window||nfy.delivery_over_60s||Number(nfy.oldest_pending_age_seconds)>60?'degraded':'healthy');$('#runtime-notify-body').innerHTML=[runtimeStat('启用渠道',`${nfy.enabled_channel_count||0}/${nfy.channel_count||0}`),runtimeStat('待发送',compactNumber(nfy.pending||0),`最老 ${formatSeconds(nfy.oldest_pending_age_seconds)}`),runtimeStat('窗口内发送',compactNumber(nfy.sent_in_window||0)),runtimeStat('死信',compactNumber(nfy.dead_in_window||0)),runtimeStat('成功率',nfy.delivery_success_rate==null?'—':`${nfy.delivery_success_rate.toFixed(1)}%`),runtimeStat('重试中',compactNumber(taskStatusCount(nfy.counts,'retry'))),runtimeStat('投递等待 P95',nfy.delivery_latency_p95_seconds==null?'—':formatSeconds(nfy.delivery_latency_p95_seconds)),runtimeStat('超过 60 秒',compactNumber(nfy.delivery_over_60s||0),nfy.delivery_latency_truncated?'最近一万条样本':'窗口内投递样本')].join('');
 }
 function renderRuntimeServices(data){
   $('#runtime-service-note').textContent=`${data.healthy_instance_count||0} 健康 · ${data.stale_instance_count||0} 过期 · 阈值 ${data.stale_after_seconds||0}s`;
@@ -1308,46 +1382,74 @@ async function triggerHeatRun(btn){
 
 /* ===== 定向监控版块（名单 / 匹配 / 未匹配） ===== */
 async function loadTargetedWatch(){
-  const [entries, unmatched] = await Promise.all([
-    api('/targeted-watch/entries?limit=1000'),
-    api('/targeted-watch/unmatched'),
-  ]);
-  state.twEntries = entries; state.twUnmatched = unmatched;
-  renderTargetedWatch();
+  const sequence = ++state.twLoadSequence;
+  const query = new URLSearchParams({limit: '50', offset: String(state.twOffset),
+    match_status: $('#tw-filter').value, updates_offset: String(state.twUpdatesOffset)});
+  $('#tw-meta').textContent = '正在刷新…';
+  try {
+    const page = await api(`/targeted-watch/overview?${query}`);
+    if (sequence !== state.twLoadSequence) return;
+    state.twPage = page; state.twEntries = page.items; state.twUnmatched = page.unmatched;
+    state.twUpdates = page.updates;
+    renderTargetedWatch();
+  } catch (error) {
+    if (sequence !== state.twLoadSequence) return;
+    $('#tw-meta').textContent = '加载失败，请点击刷新重试';
+    if (!state.twPage) {
+      $('#tw-table').innerHTML = '<tr><td colspan="4" class="empty-state">加载失败，请点击刷新重试</td></tr>';
+      $('#tw-updates-table').innerHTML = '<tr><td colspan="4" class="empty-state">更新记录暂时不可用</td></tr>';
+      $('#tw-unmatched').innerHTML = '<tr><td colspan="2" class="empty-state">未匹配名单暂时不可用</td></tr>';
+    }
+    throw error;
+  }
 }
 function renderTargetedWatch(){
-  const entries = state.twEntries || [];
-  const matchedCount = entries.filter(e => e.matches.length > 0).length;
-  const bindings = entries.reduce((s, e) => s + e.matches.length, 0);
-  const fuzzyCount = entries.reduce((s, e) => s + e.matches.filter(m => m.match_type === 'fuzzy').length, 0);
+  const page = state.twPage;
+  if (!page) return;
+  const entries = state.twEntries || [], summary = page.summary;
   const items = [
-    {l:'名单条目', v:entries.length},
-    {l:'已匹配条目', v:matchedCount},
-    {l:'绑定商店条目', v:bindings},
-    {l:'未匹配名称', v:(state.twUnmatched||[]).length},
-    {l:'模糊匹配绑定', v:fuzzyCount},
+    {l:'名单条目', v:summary.entries}, {l:'已匹配条目', v:summary.matched_entries},
+    {l:'绑定商店条目', v:summary.bindings}, {l:'未匹配名称', v:summary.unmatched_names},
+    {l:'近 24 小时版本更新', v:summary.updates_24h},
   ];
   $('#tw-metrics').innerHTML = items.map(x=>`<div class="mini-metric"><span>${x.l}</span><strong>${compactNumber(x.v)}</strong></div>`).join('');
-  const filter = $('#tw-filter').value;
-  const shown = filter === 'matched' ? entries.filter(e => e.matches.length > 0)
-    : filter === 'unmatched' ? entries.filter(e => e.matches.length === 0) : entries;
-  $('#tw-meta').textContent = `共 ${entries.length} 个条目（${matchedCount} 已匹配），未匹配名称 ${(state.twUnmatched||[]).length} 个`;
-  $('#tw-table').innerHTML = shown.length ? shown.map(entry=>{
-    const alias = (entry.aliases||[]).length ? `<small class="table-sub" title="${escapeHtml((entry.aliases||[]).join('、'))}">另 ${entry.aliases.length} 种写法</small>` : '';
+  const verification = page.verification;
+  if (verification) {
+    $('#tw-verification').textContent = `${verification.watch_enabled ? `重点复查周期 ${verification.interval_minutes} 分钟` : '重点自动复查已关闭'}；活跃绑定 ${verification.total} 个，周期内核验 ${verification.fresh} 个，逾期 ${verification.overdue} 个，尚未核验 ${verification.unverified} 个。缺少详情链接 ${verification.missing_detail_links} 个，无法通过详情页核验；未匹配名称尚无监控来源。核验时间不代表官网发布时间；采集耗时、来源冷却和升级确认可能增加发现延迟。统计于 ${formatDate(verification.checked_at)}`;
+    const healthNames = {healthy:'正常', degraded:'降级', blocked:'受限', cooldown:'冷却', disabled:'停用', half_open:'恢复探测', unknown:'未知'};
+    $('#tw-verification-sources').innerHTML = verification.sources.length ? verification.sources.map(row=>`<tr><td>${escapeHtml(SOURCE_NAMES[row.source]||row.source)}</td><td>${escapeHtml(healthNames[row.health_status]||row.health_status)}${row.cooldown_until ? `<small class="table-sub">冷却至 ${formatDate(row.cooldown_until)}</small>` : ''}</td><td>${row.fresh} / ${row.total}</td><td><span class="badge ${row.overdue ? 'pending' : 'meta'}">${row.overdue}</span></td><td><span class="badge ${row.unverified ? 'pending' : 'meta'}">${row.unverified}</span></td></tr>`).join('') : '<tr><td colspan="5" class="empty-state">暂无活跃来源绑定</td></tr>';
+  }
+  $('#tw-meta').textContent = `共 ${page.total} 个条目，当前显示 ${page.total ? page.offset + 1 : 0}–${page.offset + entries.length}；全名单 ${summary.entries} 个`;
+  $('#tw-prev').disabled = page.offset === 0;
+  $('#tw-next').disabled = page.offset + entries.length >= page.total;
+  $('#tw-page').textContent = `第 ${Math.floor(page.offset / page.limit) + 1} 页`;
+  $('#tw-table').innerHTML = entries.length ? entries.map(entry=>{
+    const alias = (entry.aliases||[]).length ? `<small class="table-sub" title="${escapeHtml(entry.aliases.join('、'))}">另 ${entry.aliases.length} 种写法</small>` : '';
     const cells = entry.matches.length ? entry.matches.map(m=>{
-      const dead = m.is_active ? '' : ' <span class="badge dead" title="该条目已疑似下架">已下架</span>';
-      const fuzzy = m.match_type === 'fuzzy' ? ' <span class="badge meta" title="模糊匹配，建议人工确认">模糊</span>' : '';
-      return `<div class="tw-match"><span class="badge source">${escapeHtml(SOURCE_NAMES[m.source]||m.source)}</span> <strong>${escapeHtml(m.name)}</strong> <span class="version-change">${escapeHtml(m.version_claimed||'版本未知')}</span>${dead}${fuzzy}</div>`;
+      const dead = m.is_active ? '' : ' <span class="badge dead">已下架</span>';
+      const fuzzy = m.match_type === 'fuzzy' ? ' <span class="badge meta">模糊</span>' : '';
+      const checked = !m.detail_url ? '缺少详情链接，无法通过详情页核验' : (m.last_checked_at ? `最近核验 ${formatDate(m.last_checked_at)}` : '等待详情核验');
+      const freshness = m.is_active && m.verification_status === 'overdue' ? ' <span class="badge pending">核验逾期</span>' : '';
+      return `<div class="tw-match"><span class="badge source">${escapeHtml(SOURCE_NAMES[m.source]||m.source)}</span> <strong>${escapeHtml(m.name)}</strong> <span class="version-change">${escapeHtml(m.version_claimed||'版本未知')}</span>${dead}${fuzzy}${freshness}<small class="table-sub">${escapeHtml(checked)}</small></div>`;
     }).join('') : '<span class="badge pending">未匹配到目录条目</span>';
-    return `<tr><td><strong>${escapeHtml(entry.name)}</strong>${alias}</td><td>${cells}</td><td>—</td><td><button type="button" class="row-action" data-action="tw-delete" data-id="${entry.id}" title="移除该条目">×</button></td></tr>`;
-  }).join('') : '<tr><td colspan="4" class="empty-state">名单为空 — 点击右上角「导入名单」</td></tr>';
-  $('#tw-unmatched').innerHTML = (state.twUnmatched||[]).length ? state.twUnmatched.map(row=>`<tr><td><strong>${escapeHtml(row.name)}</strong></td><td><span class="badge meta">${escapeHtml(row.reason||'商店目录中未收录')}</span></td></tr>`).join('') : '<tr><td colspan="2" class="empty-state">全部名称都已匹配到目录条目</td></tr>';
+    const recent = entry.last_update_at
+      ? `<span class="version-change">${escapeHtml(entry.last_old_version||'未知')} → ${escapeHtml(entry.last_new_version||'未知')}</span><small class="table-sub">${escapeHtml(SOURCE_NAMES[entry.last_update_source]||entry.last_update_source||'')} · ${formatDate(entry.last_update_at)}</small>`
+      : '<span class="muted">暂无已确认版本更新</span>';
+    return `<tr><td><strong>${escapeHtml(entry.name)}</strong>${alias}</td><td>${cells}</td><td>${recent}</td><td><button type="button" class="row-action" data-action="tw-delete" data-id="${entry.id}" title="移除该条目">×</button></td></tr>`;
+  }).join('') : '<tr><td colspan="4" class="empty-state">当前筛选下没有条目</td></tr>';
+  const updates = state.twUpdates;
+  $('#tw-updates-meta').textContent = `共 ${updates.total} 条已确认版本更新，当前显示 ${updates.total ? updates.offset + 1 : 0}–${updates.offset + updates.items.length}`;
+  $('#tw-updates-prev').disabled = updates.offset === 0;
+  $('#tw-updates-next').disabled = updates.offset + updates.items.length >= updates.total;
+  $('#tw-updates-table').innerHTML = updates.items.length ? updates.items.map(row=>`<tr><td><strong>${escapeHtml(row.name)}</strong></td><td><span class="badge source">${escapeHtml(SOURCE_NAMES[row.source]||row.source)}</span></td><td><span class="version-change">${escapeHtml(row.old_version||'未知')} → ${escapeHtml(row.new_version||'未知')}</span></td><td>${formatDate(row.created_at)}</td></tr>`).join('') : '<tr><td colspan="4" class="empty-state">暂无已确认版本更新；首次核验只建立基线，版本升级确认后会显示在这里。</td></tr>';
+  $('#tw-unmatched').innerHTML = state.twUnmatched.length ? state.twUnmatched.map(row=>`<tr><td><strong>${escapeHtml(row.name)}</strong></td><td><span class="badge meta">${escapeHtml(row.reason||'商店目录中未收录')}</span></td></tr>`).join('') : '<tr><td colspan="2" class="empty-state">全部名称都已匹配到目录条目</td></tr>';
   applyRoleVisibility();
 }
+
 async function deleteTargetedEntry(id){
   const ok = await confirmDialog({title:'移除定向条目', message:'移除后该软件的版本变化不再进入定向更新事件流；重新导入名单可恢复。', confirmText:'移除', danger:true});
   if(!ok)return;
-  try{ await api(`/targeted-watch/entries/${id}`, {method:'DELETE'}); toast('条目已移除','','success'); loadTargetedWatch(); }
+  try{ await api(`/targeted-watch/entries/${id}`, {method:'DELETE'}); toast('条目已移除','','success'); state.twOffset=0; state.twUpdatesOffset=0; await loadTargetedWatch(); }
   catch(e){ toast('操作失败', e.message, 'error'); }
 }
 async function submitTargetedImport(event){
@@ -1404,7 +1506,10 @@ function wireEvents(){
     }
   });
   ['events-query','catalog-query'].forEach(id=>{$(`#${id}`).addEventListener('input',()=>{clearTimeout(listSearchTimer);listSearchTimer=setTimeout(()=>id==='events-query'?loadEvents():loadCatalog(),300);});});
-  ['events-source','events-type','events-important-only'].forEach(id=>$(`#${id}`).addEventListener('change',loadEvents)); $('#events-refresh').addEventListener('click',loadEvents); $('#candidate-refresh').addEventListener('click',()=>loadVersionCandidates().catch(e=>toast('候选加载失败',e.message,'error')));
+  ['events-source','events-type','events-important-only','events-range'].forEach(id=>$(`#${id}`).addEventListener('change',loadEvents)); $('#events-refresh').addEventListener('click',loadEvents); $('#candidate-refresh').addEventListener('click',()=>loadVersionCandidates().catch(e=>toast('候选加载失败',e.message,'error')));
+  $('#discovery-only-new').addEventListener('click',()=>{$('#events-type').value='store_first_seen';$('#events-important-only').checked=true;loadEvents();});
+  $('#events-prev').addEventListener('click',()=>{eventsOffset=Math.max(0,eventsOffset-EVENTS_PAGE_SIZE);loadEvents(true);});
+  $('#events-next').addEventListener('click',()=>{eventsOffset+=EVENTS_PAGE_SIZE;loadEvents(true);});
   ['catalog-source','catalog-active','catalog-detail'].forEach(id=>$(`#${id}`).addEventListener('change',loadCatalog)); $('#catalog-refresh').addEventListener('click',loadCatalog); $('#catalog-export').addEventListener('click',exportCatalog);
   $$('[data-close-dialog]').forEach(el=>el.addEventListener('click',()=>{const d=el.closest('dialog');if(d){try{d.close('cancel');}catch{}}})); $$('[data-close-drawer]').forEach(el=>el.addEventListener('click',closeDetail));
   $('#add-channel').addEventListener('click',openChannelModal); $('#channel-type').addEventListener('change',e=>$('#channel-fields').innerHTML=channelFieldMarkup(e.target.value));
@@ -1414,14 +1519,23 @@ function wireEvents(){
   $('#add-api-key').addEventListener('click',()=>{$('#api-key-form').reset();$('#api-key-modal').showModal();}); $('#api-key-form').addEventListener('submit',submitApiKey);
   $('#open-api-console-key').addEventListener('click',()=>{$('#api-key-form').reset();$('#api-key-modal').showModal();});
   $('#apiconsole-refresh').addEventListener('click',()=>loadApiConsole().catch(e=>toast('加载失败',e.message,'error'))); $('#apilogs-refresh').addEventListener('click',()=>loadApiConsole().catch(e=>toast('加载失败',e.message,'error')));
-  ['apilogs-key','apilogs-status'].forEach(id=>$(`#${id}`).addEventListener('change',()=>{state.apiLogsOffset=0;loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));}));
+  ['apilogs-key','apilogs-status','apilogs-window','apilogs-since','apilogs-until','apilogs-exact-status','apilogs-slow'].forEach(id=>$(`#${id}`).addEventListener('change',()=>{state.apiLogsOffset=0;loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));}));
+  $('#apilogs-request-id').addEventListener('change',()=>{state.apiLogsOffset=0;loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));});
+  $('#secret-modal').addEventListener('close',()=>{$('#secret-value').textContent='';});
+  $('#api-key-edit-form').addEventListener('submit',saveApiKeyEditor);
+  $('#api-log-policy-form').addEventListener('submit',saveApiLogPolicy);
+  $('#api-log-cleanup').addEventListener('click',cleanupApiLogs);
+  $('#apilogs-export').addEventListener('click',exportApiLogs);
   $('#apilogs-path').addEventListener('input',()=>{clearTimeout(listSearchTimer);listSearchTimer=setTimeout(()=>{state.apiLogsOffset=0;loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));},300);});
   $('#apilogs-prev').addEventListener('click',()=>{state.apiLogsOffset=Math.max(0,state.apiLogsOffset-state.apiLogsLimit);loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));});
   $('#apilogs-next').addEventListener('click',()=>{state.apiLogsOffset+=state.apiLogsLimit;loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));});
   $('#tw-import').addEventListener('click',()=>{$('#tw-import-names').value='';$('#tw-import-result').innerHTML='';$('#tw-import-modal').showModal();});
   $('#tw-import-form').addEventListener('submit',submitTargetedImport);
   $('#tw-refresh').addEventListener('click',()=>loadTargetedWatch().catch(e=>toast('加载失败',e.message,'error')));
-  $('#tw-filter').addEventListener('change',renderTargetedWatch);
+  $('#tw-filter').addEventListener('change',()=>{state.twOffset=0;loadTargetedWatch().catch(e=>toast('加载失败',e.message,'error'));});
+  for (const [id, key, step] of [['tw-prev','twOffset',-50],['tw-next','twOffset',50],['tw-updates-prev','twUpdatesOffset',-20],['tw-updates-next','twUpdatesOffset',20]]) {
+    $('#'+id).addEventListener('click',()=>{state[key]=Math.max(0,state[key]+step);loadTargetedWatch().catch(e=>toast('加载失败',e.message,'error'));});
+  }
   $('#change-password').addEventListener('click',()=>{$('#password-form').reset();$('#password-modal').showModal();}); $('#password-form').addEventListener('submit',submitPassword);
   $$('[data-close-secret]').forEach(el=>el.addEventListener('click',()=>$('#secret-modal').close())); $('#copy-secret').addEventListener('click',()=>navigator.clipboard.writeText($('#secret-value').textContent).then(()=>toast('已复制','','success')));
   $('#test-env-notifications').addEventListener('click',async event=>{setLoading(event.currentTarget,true);try{const result=await api('/notifications/test-environment',{method:'POST'});toast('环境通知测试完成',JSON.stringify(result),'success');}catch(e){toast('测试失败',e.message,'error');}finally{setLoading(event.currentTarget,false);}});
@@ -1448,7 +1562,7 @@ function wireEvents(){
 async function submitChannel(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const type=fd.get('channel_type');const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const config={};for(const [key,value] of fd.entries())if(!['name','channel_type','is_enabled'].includes(key))config[key]=value;try{await api('/channels',{method:'POST',body:JSON.stringify({name:fd.get('name'),channel_type:type,is_enabled:fd.get('is_enabled')==='on',config})});$('#channel-modal').close();toast('通知渠道已创建','建议立即发送测试消息','success');loadNotificationsPage();}catch(e){toast('创建失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
 async function submitRule(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const id=fd.get('id');const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const split=value=>String(value||'').split(/[,，]/).map(s=>s.trim()).filter(Boolean);const body={name:fd.get('name'),is_enabled:fd.get('is_enabled')==='on',event_types:fd.getAll('event_types'),sources:fd.getAll('sources'),keywords:split(fd.get('keywords')),categories:split(fd.get('categories')),channel_ids:fd.getAll('channel_ids')};try{await api(id?`/watch-rules/${id}`:'/watch-rules',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('#rule-modal').close();toast('订阅规则已保存','','success');loadNotificationsPage();}catch(e){toast('保存失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
 async function submitUser(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const body=Object.fromEntries(new FormData(form));try{await api('/team',{method:'POST',body:JSON.stringify(body)});$('#user-modal').close();toast('成员已添加','','success');loadTeam();}catch(e){toast('添加失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
-async function submitApiKey(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const body={name:fd.get('name'),scope:fd.get('scope')||'full',expires_in_days:fd.get('expires_in_days')?Number(fd.get('expires_in_days')):null};try{const data=await api('/api-keys',{method:'POST',body:JSON.stringify(body)});$('#api-key-modal').close();$('#secret-value').textContent=data.key;$('#secret-modal').showModal();loadPage(state.page);}catch(e){toast('创建失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
+async function submitApiKey(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const body={name:fd.get('name'),description:fd.get('description')||null,rate_limit_per_hour:fd.get('rate_limit_per_hour')?Number(fd.get('rate_limit_per_hour')):null,scope:fd.get('scope')||'catalog:read',expires_in_days:fd.get('expires_in_days')?Number(fd.get('expires_in_days')):null};try{const data=await api('/api-keys',{method:'POST',body:JSON.stringify(body)});$('#api-key-modal').close();$('#secret-value').textContent=data.key;$('#secret-modal').showModal();loadPage(state.page);}catch(e){toast('创建失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
 async function submitPassword(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);if(fd.get('new_password')!==fd.get('confirm_password')){toast('密码不一致','两次输入的新密码必须一致','error');return;}const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);try{await api('/auth/change-password',{method:'POST',body:JSON.stringify({current_password:fd.get('current_password'),new_password:fd.get('new_password')})});$('#password-modal').close();form.reset();toast('密码已更新','下次登录请使用新密码','success');}catch(e){toast('修改失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
 
 async function refreshCatalogSources(){
@@ -1482,7 +1596,61 @@ async function init(){
     if (page && page !== state.page) setPage(page, false);
   });
   try{await loadMe();applyRoleVisibility();await refreshCatalogSources();const params=new URLSearchParams(location.search);const page=params.get('page')||location.hash.slice(1)||'overview';setPage(page,false);const reviewId=params.get('review');if(page==='quality'&&reviewId){await loadQuality();await openReview(reviewId);}}catch(error){console.error(error);}
-  setInterval(()=>{if(document.visibilityState==='visible'&&['overview','events','notifications','sources','apiconsole'].includes(state.page))loadPage(state.page).catch(()=>{});},60000);
+  setInterval(()=>{if(document.visibilityState!=='visible')return;if(state.page==='events'){void loadDiscoveryStatus();return;}if(['overview','notifications','sources','apiconsole','targeted'].includes(state.page))loadPage(state.page).catch(()=>{});},60000);
 }
 
 init();
+
+function renderApiGovernance(o){
+  const errorRate=o.requests_24h?`${(o.errors_24h/o.requests_24h*100).toFixed(1)}%`:'—';
+  $('#apiconsole-health').innerHTML=[['24h 错误 / 错误率',`${o.errors_24h} / ${errorRate}`],['24h 限流拒绝',o.rate_limited_24h],['24h 平均耗时 / 慢请求',`${o.avg_duration_ms}ms / ${o.slow_requests_24h}`],['平台匿名请求（24h）',o.can_view_anonymous_logs?o.anonymous_24h:'仅部署所有者可见']].map(([label,value])=>`<div class="mini-metric"><span>${label}</span><strong>${escapeHtml(value)}</strong></div>`).join('');
+  const retention=$('#api-log-retention');
+  if(document.activeElement!==retention) retention.value=o.retention_override??'';
+  retention.placeholder=`继承部署配置（${o.default_retention_days} 天）`;
+  $('#api-log-storage').textContent=`当前保留 ${o.retention_days} 天 · 本工作区 ${o.total_logs} 条 · 待清理 ${o.cleanup_eligible} 条 · 最早记录 ${formatDate(o.oldest_log_at)} · 最近清理 ${formatDate(o.last_cleanup_at)} · 每批最多 ${o.cleanup_batch_size} 条。统计随日志清理变化。配额下次重置 ${formatDate(o.quota_reset_at)}。`;
+}
+function openApiKeyEditor(id){
+  const key=state.apiKeyUsage.find(k=>k.id===id);if(!key)return;
+  const form=$('#api-key-edit-form');form.reset();
+  for(const [name,value] of Object.entries({key_id:id,name:key.name,description:key.description||'',scope:(key.scopes||['full'])[0],rate_limit_per_hour:key.rate_limit_override??''})) form.elements[name].value=value;
+  form.dataset.originalRate=String(key.rate_limit_override??'');
+  $('#api-key-edit-modal').showModal();
+}
+async function saveApiKeyEditor(event){
+  if(isCancelDialogSubmit(event))return;event.preventDefault();
+  const form=event.currentTarget,fd=new FormData(form),button=form.querySelector('[type="submit"]');
+  const body={name:fd.get('name'),description:fd.get('description')||null,scope:fd.get('scope')};
+  if(String(fd.get('rate_limit_per_hour'))!==form.dataset.originalRate)body.rate_limit_per_hour=fd.get('rate_limit_per_hour')?Number(fd.get('rate_limit_per_hour')):null;
+  if(fd.get('expiry')!=='keep')body.expires_in_days=fd.get('expiry')==='never'?null:Number(fd.get('expiry'));
+  setLoading(button,true);
+  try{await api(`/api-keys/${fd.get('key_id')}`,{method:'PATCH',body:JSON.stringify(body)});$('#api-key-edit-modal').close();toast('Key 配置已保存','','success');await loadApiConsole();}catch(e){toast('保存失败',e.message,'error');}finally{setLoading(button,false);}
+}
+async function rotateApiKey(id){
+  const ok=await confirmDialog({title:'轮换 API Key',message:'旧密钥立即失效。新密钥仅展示一次，请更新调用方配置。原有配额、有效期与订阅保持关联。',confirmText:'轮换密钥',danger:true});if(!ok)return;
+  try{const result=await api(`/api-keys/${id}/rotate`,{method:'POST'});$('#secret-value').textContent=result.key;$('#secret-modal').showModal();await loadApiConsole();}catch(e){toast('轮换失败',e.message,'error');}
+}
+async function saveApiLogPolicy(event){
+  event.preventDefault();const button=event.currentTarget.querySelector('[type="submit"]');setLoading(button,true);
+  try{const days=$('#api-log-retention').value;await api('/api-governance/log-policy',{method:'PUT',body:JSON.stringify({retention_days:days?Number(days):null})});toast('日志保留策略已保存','维护服务将按此策略自动分批清理','success');await loadApiConsole();}catch(e){toast('保存失败',e.message,'error');}finally{setLoading(button,false);}
+}
+async function cleanupApiLogs(){
+  const button=$('#api-log-cleanup');setLoading(button,true);
+  try{
+    const days=state.apiGovernance.retention_days;
+    const preview=await api('/api-governance/log-cleanup',{method:'POST',body:JSON.stringify({older_than_days:days,dry_run:true})});
+    if(!preview.matched){toast('没有需要清理的过期日志','','success');return;}
+    const ok=await confirmDialog({title:'清理过期访问日志',message:`本工作区共 ${preview.matched} 条日志早于 ${formatDate(preview.cutoff)}，本次最多删除 ${preview.batch_size} 条。删除后无法恢复；匿名日志和操作审计不受影响。`,confirmText:'清理这一批',danger:true});if(!ok)return;
+    const result=await api('/api-governance/log-cleanup',{method:'POST',body:JSON.stringify({older_than_days:days,cutoff:preview.cutoff,dry_run:false})});
+    toast(`已清理 ${result.deleted} 条日志`,result.remaining?`还有 ${result.remaining} 条待清理，可继续操作或等待自动清理`:'过期日志已清理完毕','success');state.apiLogsOffset=0;await loadApiConsole();
+  }catch(e){toast('清理失败',e.message,'error');}finally{setLoading(button,false);}
+}
+async function exportApiLogs(){
+  const button=$('#apilogs-export');setLoading(button,true);
+  try{
+    const params=apiLogParams();params.set('limit','500');params.set('offset','0');
+    const response=await fetch(`/api/v1/api-governance/log-export?${params}`,{headers:{'X-CSRF-Token':state.csrf}});
+    if(!response.ok)throw new Error('日志导出失败，请检查筛选条件和登录状态');
+    const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download='api-request-logs.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    toast('日志已导出',`当前筛选共 ${response.headers.get('X-Export-Total')} 条，本次最多导出前 500 条`,'success');
+  }catch(e){toast('导出失败',e.message,'error');}finally{setLoading(button,false);}
+}

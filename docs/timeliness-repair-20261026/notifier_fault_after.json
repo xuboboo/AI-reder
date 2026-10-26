@@ -1,0 +1,25 @@
+{
+  "crash_at": "2026-10-26T23:04:15.7057803+08:00",
+  "observed_at": "2026-10-26T23:05:05.0742727+08:00",
+  "old_pids": [
+    22924,
+    22940
+  ],
+  "new_pids": [
+    13860,
+    26176
+  ],
+  "new_heartbeat": [
+    {
+      "pid": 26176,
+      "service": "notifier",
+      "age_seconds": 6.220858,
+      "started_at": "2026-10-26T23:04:58.218878+08:00",
+      "metadata": {
+        "last_poll_at": "2026-10-26T23:04:57.516248+08:00",
+        "batch_deadline_at": "2026-10-26T23:11:32.716248+08:00"
+      }
+    }
+  ],
+  "observed_recovery_seconds": 49.3700358
+}

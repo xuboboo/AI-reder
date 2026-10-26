@@ -28,6 +28,37 @@ import pytest
 import app.scheduler as scheduler_module
 from app.config import Settings
 
+
+async def test_busy_lanes_retry_after_release_without_waiting_full_interval(fast_loop, monkeypatch):
+    settings = Settings(_env_file=None, qihoo360_enabled=False, lenovo_enabled=False,
+                        tencent_hot_recheck_minutes=60, watch_recheck_minutes=120)
+    probe = LaneProbe(hot_block=set())
+    wire(monkeypatch, probe, settings)
+    calls = {"hot": 0, "watch": 0}
+    blocked = True
+
+    async def hot(source, settings=None):
+        calls["hot"] += 1
+        return {"checked": 0 if blocked else 1, "skipped": -4 if blocked else 0}
+
+    async def watch(source, settings=None):
+        calls["watch"] += 1
+        return {"checked": 0 if blocked else 1, "skipped": -7 if blocked else 0}
+
+    monkeypatch.setattr(scheduler_module, "recheck_hot_source", hot)
+    monkeypatch.setattr(scheduler_module, "recheck_watch_source", watch)
+    loop = asyncio.get_running_loop()
+    clock = FakeClock(loop.time())
+    monkeypatch.setattr(loop, "time", clock)
+    async with running_scheduler():
+        await wait_until(lambda: calls["hot"] == 1 and calls["watch"] == 1)
+        blocked = False
+        clock.advance(31)
+        await wait_until(lambda: calls["hot"] == 2 and calls["watch"] == 2)
+        clock.advance(31)
+        await _REAL_SLEEP(0.1)
+        assert calls == {"hot": 2, "watch": 2}
+
 # fast_loop 覆盖全局 asyncio.sleep 之前捕获原函数，测试自身的等待仍用真睡。
 _REAL_SLEEP = asyncio.sleep
 
@@ -144,6 +175,61 @@ async def wait_until(predicate, timeout: float = 5.0) -> None:
         waited += 0.02
         if waited > timeout:
             raise AssertionError("condition not met within timeout")
+
+
+async def test_zero_watch_interval_really_disables_watch(fast_loop, monkeypatch):
+    settings = Settings(_env_file=None, watch_recheck_minutes=0)
+    probe = LaneProbe(hot_block=set())
+    wire(monkeypatch, probe, settings)
+    async with running_scheduler():
+        await wait_until(lambda: len(probe.collected) == 3 and len(probe.hot_calls) == 3)
+        await _REAL_SLEEP(0.05)
+        assert probe.watch_calls == []
+
+
+async def test_short_watch_period_staggers_all_sources_within_first_period(fast_loop, monkeypatch):
+    settings = Settings(_env_file=None, watch_recheck_minutes=1)
+    probe = LaneProbe(hot_block=set())
+    wire(monkeypatch, probe, settings)
+    loop = asyncio.get_running_loop()
+    clock = FakeClock(loop.time())
+    monkeypatch.setattr(loop, "time", clock)
+    async with running_scheduler():
+        await wait_until(lambda: "tencent" in probe.watch_calls)
+        assert "qihoo360" not in probe.watch_calls and "lenovo" not in probe.watch_calls
+        clock.advance(46)
+        await wait_until(lambda: "qihoo360" in probe.watch_calls and "lenovo" in probe.watch_calls)
+        assert probe.watch_calls.count("tencent") == 1
+
+
+async def test_watch_cadence_does_not_add_pass_duration_to_period(fast_loop, monkeypatch):
+    settings = Settings(_env_file=None, watch_recheck_minutes=1, qihoo360_enabled=False, lenovo_enabled=False)
+    probe = LaneProbe(hot_block=set())
+    wire(monkeypatch, probe, settings)
+    loop = asyncio.get_running_loop()
+    clock = FakeClock(loop.time())
+    monkeypatch.setattr(loop, "time", clock)
+    gate = asyncio.Event()
+    calls = []
+
+    async def slow_watch(source, settings=None):
+        calls.append(source)
+        if len(calls) == 1:
+            await gate.wait()
+        return {"checked": 1, "skipped": 0}
+
+    monkeypatch.setattr(scheduler_module, "recheck_watch_source", slow_watch)
+    async with running_scheduler():
+        await wait_until(lambda: len(calls) == 1)
+        clock.advance(90)
+        await _REAL_SLEEP(0.03)
+        assert len(calls) == 1  # No overlapping pass even after its period.
+        gate.set()
+        await _REAL_SLEEP(0.03)
+        clock.advance(6)  # Wake the scheduler's five-second poll after completion.
+        await wait_until(lambda: len(calls) == 2)
+        await _REAL_SLEEP(0.03)
+        assert len(calls) == 2  # The next normal period still applies.
 
 
 # ---------------------------------------------------------------------------

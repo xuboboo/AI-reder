@@ -1,4 +1,5 @@
 ﻿# start-tunnel.ps1 - 启动（或复用）Cloudflare 临时隧道，并把公网地址写入 logs\tunnel-url.txt
+param([switch]$Restart)
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
@@ -19,7 +20,7 @@ $tunnelRunning = @(
 )
 if (Test-Path $urlFile) {
     $existing = (Get-Content $urlFile -Raw).Trim()
-    if ($existing -match "https://[a-z0-9-]+\.trycloudflare\.com" -and $tunnelRunning.Count -gt 0) {
+    if (-not $Restart -and $existing -match "https://[a-z0-9-]+\.trycloudflare\.com" -and $tunnelRunning.Count -gt 0) {
         Write-Output "REUSE $existing"
         exit 0
     }
@@ -34,7 +35,7 @@ Start-Sleep -Seconds 1
 
 # 3) 启动新隧道：后台进程，输出写入日志文件
 $proc = Start-Process -FilePath $cloudflared `
-    -ArgumentList "tunnel", "--url", "http://127.0.0.1:8000", "--no-autoupdate" `
+    -ArgumentList "tunnel", "--url", "http://127.0.0.1:8000", "--no-autoupdate", "--protocol", "http2" `
     -WindowStyle Hidden -RedirectStandardOutput $tunnelLog -RedirectStandardError $tunnelErrLog `
     -PassThru
 

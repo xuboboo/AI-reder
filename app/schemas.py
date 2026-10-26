@@ -397,12 +397,21 @@ class TeamUserUpdate(BaseModel):
 
 class ApiKeyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=500)
+    rate_limit_per_hour: int | None = Field(default=None, ge=1, le=1000000)
     expires_in_days: int | None = Field(default=None, ge=1, le=3650)
     # "full" keys act as their creator on every internal endpoint (legacy
     # behaviour); "catalog:read" keys are limited to the public read-only
     # data API (/api/v1/open/*) and rejected everywhere else; "catalog:webhook"
     # is catalog:read plus management of the key's own webhook subscriptions.
     scope: Literal["full", "catalog:read", "catalog:webhook"] = "full"
+
+    @field_validator("name")
+    @classmethod
+    def validate_key_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("名称不能为空")
+        return value.strip()
 
 
 class ApiKeyCreated(BaseModel):
@@ -419,17 +428,26 @@ class ApiKeyOut(ORMModel):
     id: str
     name: str
     prefix: str
+    description: str | None = None
+    rate_limit_per_hour: int | None = None
+    rotated_at: datetime | None = None
     is_active: bool
     scopes: list[str] = Field(default_factory=lambda: ["full"])
     last_used_at: datetime | None
     expires_at: datetime | None
     created_at: datetime
 
+    @field_validator("scopes", mode="before")
+    @classmethod
+    def legacy_key_scopes(cls, value):
+        return value or ["full"]
+
 
 class ApiKeyUsageOut(ApiKeyOut):
     """Per-key quota snapshot for the operator console (开放 API 管控页)."""
 
     requests_this_hour: int = 0
+    rate_limit_override: int | None = None
     requests_24h: int = 0
     rate_limit_per_hour: int
     active_subscriptions: int = 0
@@ -438,6 +456,7 @@ class ApiKeyUsageOut(ApiKeyOut):
 
 class ApiRequestLogOut(BaseModel):
     id: str
+    request_id: str | None = None
     api_key_id: str | None
     key_name: str | None
     key_prefix: str | None
@@ -574,6 +593,13 @@ class OpenSubscriptionCreate(BaseModel):
     categories: list[str] = Field(default_factory=list)
     keywords: list[str] = Field(default_factory=list, max_length=50)
 
+    @field_validator("name")
+    @classmethod
+    def nonempty_subscription_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("订阅名称不能为空")
+        return value.strip()
+
 
 class OpenSubscriptionOut(BaseModel):
     """Subscription as seen by its owning key (URL masked, secret never)."""
@@ -677,6 +703,7 @@ class TargetedWatchMatchOut(BaseModel):
     detail_url: str | None = None
     match_type: str = "exact"
     last_update_at: datetime | None = None
+    last_checked_at: datetime | None = None
 
 
 class TargetedWatchEntryOut(BaseModel):
@@ -686,3 +713,7 @@ class TargetedWatchEntryOut(BaseModel):
     is_active: bool
     created_at: datetime
     matches: list[TargetedWatchMatchOut] = Field(default_factory=list)
+    last_update_at: datetime | None = None
+    last_old_version: str | None = None
+    last_new_version: str | None = None
+    last_update_source: str | None = None

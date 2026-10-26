@@ -37,6 +37,8 @@ from app.models import (
     VersionChangeCandidate,
     TencentVersionObservation,
     WatchedItem,
+    TargetedWatchEntry,
+    TargetedWatchMatch,
 )
 from app.algorithms.versions import (
     ComparableVersion,
@@ -48,6 +50,7 @@ from app.services.entity_resolution import resolve_or_create_software
 from app.services.normalization import clean_text, has_cjk, normalize_name, stable_fingerprint, strip_display_brackets
 from app.services.notifications import enqueue_event_notifications
 from app.services.snapshots import store_snapshot
+from app.services.watch_reconciliation import reconcile_watch_links
 from app.timeutil import ensure_utc, utcnow
 from app.services.source_health import (
     ensure_source_state,
@@ -125,6 +128,12 @@ BACKOFF_KEYS = ("detail_backoff_until", "detail_backoff_count")
 BACKOFF_MARKER = "msstore_blocked_403"
 
 
+def _targeted_listing_ids(source: str):
+    return select(TargetedWatchMatch.listing_id).join(
+        TargetedWatchEntry, TargetedWatchEntry.id == TargetedWatchMatch.entry_id
+    ).where(TargetedWatchEntry.is_active.is_(True), TargetedWatchMatch.source == source)
+
+
 def _detail_poll_query(
     source: str,
     update_counts,
@@ -157,6 +166,32 @@ def _detail_poll_query(
     )
     if excluded_ids:
         stmt = stmt.where(StoreListing.store_item_id.not_in(excluded_ids))
+    # Full crawls can hold the source lease for an entire watch interval.
+    # Prioritize overdue targeted entries in that crawl as well, so a busy
+    # source cannot starve them while the separate watch lane waits its turn.
+    targeted_due = and_(
+        StoreListing.id.in_(_targeted_listing_ids(source)),
+        or_(StoreListing.detail_verified_at.is_(None),
+            StoreListing.detail_verified_at < utcnow() - timedelta(minutes=max(1, settings.watch_recheck_minutes))),
+    )
+    # Reserve a bounded slice for recent unannounced discoveries. Otherwise
+    # they wait behind the full FIFO/hot rotation, even after a flood cap frees
+    # up. Keep at least 90% of a normal budget for existing monitoring work.
+    recent_candidates = select(StoreListing.id).where(
+        StoreListing.source == source, StoreListing.is_active.is_(True),
+        StoreListing.detail_url.is_not(None), StoreListing.detail_url != "",
+        StoreListing.first_seen_at >= utcnow() - timedelta(days=7),
+        StoreListing.raw_metadata["first_seen_announced"].as_boolean().is_not(True),
+        StoreListing.raw_metadata["first_seen_hold"].as_boolean().is_(True),
+        ~select(DiscoveryEvent.id).where(
+            DiscoveryEvent.listing_id == StoreListing.id,
+            DiscoveryEvent.event_type == EventType.STORE_FIRST_SEEN,
+        ).exists(),
+        _backoff_rotation_filter(),
+    ).order_by(StoreListing.detail_verified_at.asc().nullsfirst(), StoreListing.first_seen_at.desc()).limit(max(1, min(100, limit // 10)))
+    if excluded_ids:
+        recent_candidates = recent_candidates.where(StoreListing.store_item_id.not_in(excluded_ids))
+    stmt = stmt.order_by(StoreListing.id.in_(recent_candidates).desc(), targeted_due.desc())
     auto_hot_match = StoreListing.store_item_id.in_(auto_hot_sids) if auto_hot_sids else None
     hot_match = StoreListing.name.in_(hot_names) if hot_names else None
     if auto_hot_match is not None:
@@ -677,7 +712,7 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
 
     Same mechanics as recheck_hot_source (detail fetch -> parse -> lift the
     version -> normal upsert with all guards), but candidates come from
-    watched_items instead of the auto hot list, and the run is gate-aware:
+    watched_items plus active targeted bindings instead of the auto hot list, and the run is gate-aware:
     never fires while the full collector holds the source lease, never fires
     during cooldown/disabled/blocked protection, and excludes hot ids plus
     permanently excluded ids.
@@ -700,6 +735,10 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
     traffic_policy: dict[str, Any] = {}
     try:
         async with SessionLocal() as session:
+            repaired = await reconcile_watch_links(session, source)
+            await session.commit()
+            if any(repaired.values()):
+                logger.info("watch links source=%s %s", source, repaired)
             state = await _get_or_create_source_state(session, source)
             now = utcnow()
             # Gates 1-3 (shared helper, mirrors the hot lane): the watch pass
@@ -725,7 +764,10 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
                 # stand aside for hot candidates verified within the last
                 # ~1.5h — everything else falls to the watch lane. (Shared by
                 # qihoo360 and lenovo, which run the same ranking hot lane.)
-                hot_all = set(await _hot_candidates(session, src, max(10, settings.tencent_hot_auto_top)))
+                hot_all = (
+                    set(_load_auto_hot_sids()) if src == "tencent"
+                    else set(await _hot_candidates(session, src, max(10, settings.tencent_hot_auto_top)))
+                )
                 if not hot_all:
                     return set()
                 hot_rows = (
@@ -741,9 +783,7 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
                 ).scalars().all()
                 return set(hot_rows)
 
-            if source == "tencent":
-                hot_ids = _load_auto_hot_sids()
-            elif source in {"qihoo360", "lenovo"}:
+            if source in {"tencent", "qihoo360", "lenovo"}:
                 hot_ids = await _recent_hot_verified(source)
             else:
                 # microsoft: no auto hot lane — every watched id is checked.
@@ -759,13 +799,17 @@ async def recheck_watch_source(source: str, settings: Settings | None = None) ->
             rows = (
                 await session.execute(
                     select(StoreListing.store_item_id)
-                    .join(WatchedItem, WatchedItem.listing_id == StoreListing.id)
                     .where(
-                        WatchedItem.source == source,
-                        WatchedItem.is_active.is_(True),
+                        StoreListing.source == source,
+                        or_(
+                            StoreListing.id.in_(select(WatchedItem.listing_id).where(
+                                WatchedItem.source == source, WatchedItem.is_active.is_(True))),
+                            StoreListing.id.in_(_targeted_listing_ids(source)),
+                        ),
                         StoreListing.is_active.is_(True),
                         StoreListing.detail_url.is_not(None),
                         StoreListing.detail_url != "",
+                        StoreListing.store_item_id.not_in(hot_ids | excluded_ids),
                     )
                     .order_by(StoreListing.detail_verified_at.asc().nullsfirst())
                     .limit(max(10, settings.watch_recheck_max_items)),
@@ -1747,8 +1791,10 @@ async def run_collector(source: str) -> CrawlRun:
         # serialized so bursts stay polite.
         confirm_client: httpx.AsyncClient | None = None
         if source == "tencent":
+            from app.services.url_safety import PublicNetworkTransport
             confirm_client = httpx.AsyncClient(
                 follow_redirects=True,
+                transport=PublicNetworkTransport(allow_private_networks=settings.allow_private_source_urls),
                 timeout=settings.request_timeout_seconds,
                 trust_env=False,
                 headers={
@@ -2573,7 +2619,7 @@ async def _first_seen_duplicate_of(
     return row[0] if row else None
 
 
-async def _first_seen_announce_allowed(session: AsyncSession, source: str) -> bool:
+async def _first_seen_announce_allowed(session: AsyncSession, source: str, *, first_seen_at: datetime | None = None) -> bool:
     """Flood cap: True when the rolling-window budget for STORE_FIRST_SEEN
     announcements still has room **for this source**. A source switching id
     schemes (every sid unknown at once) would otherwise mint thousands of
@@ -2610,7 +2656,11 @@ async def _first_seen_announce_allowed(session: AsyncSession, source: str) -> bo
             DiscoveryEvent.created_at >= utcnow() - window,
         )
     )
-    return (count or 0) < cap
+    # Historical backfill cannot spend the entire source budget before a
+    # genuinely recent listing arrives. Small test/operator caps keep their
+    # exact semantics; with the normal cap reserve 10% for the last 24h.
+    reserve = cap // 10 if first_seen_at and ensure_utc(first_seen_at) < utcnow() - timedelta(hours=24) else 0
+    return (count or 0) < cap - reserve
 
 
 async def _deferred_first_seen(
@@ -2709,7 +2759,7 @@ async def _deferred_first_seen(
             listing.source, listing.store_item_id, duplicate_of,
         )
         return False, 0
-    if not await _first_seen_announce_allowed(session, listing.source):
+    if not await _first_seen_announce_allowed(session, listing.source, first_seen_at=listing.first_seen_at):
         # Burst in flight: stay on hold (no announce flag) so a later pass
         # retries. v11: hold rows re-offer ONLY on a detail-verified pass —
         # the detail-poll rotation guarantees one arrives — because a plain
@@ -3380,7 +3430,7 @@ async def _upsert_item(
             )
             await session.flush()
             return UpsertOutcome("new")
-        if not await _first_seen_announce_allowed(session, item.source):
+        if not await _first_seen_announce_allowed(session, item.source, first_seen_at=listing.first_seen_at):
             # Flood cap (id-scheme change, mass known-id mismatch): create the
             # row silently and mark it on hold; _deferred_first_seen retries
             # the announcement once the window budget frees up (with detail

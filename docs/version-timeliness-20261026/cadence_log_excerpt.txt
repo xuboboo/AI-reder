@@ -1,0 +1,9 @@
+logs/collector_scheduler.err.log:62201 2026-10-26 20:39:33,354 INFO __main__ watch recheck tencent {'checked': 0, 'changed': 0, 'failed': 0, 'skipped': -4}
+logs/collector_scheduler.err.log:67053 2026-10-26 21:09:32,450 INFO __main__ watch recheck qihoo360 {'checked': 0, 'changed': 0, 'failed': 0, 'skipped': -4}
+logs/collector_scheduler.err.log:74080 2026-10-26 22:05:22,012 INFO __main__ watch recheck tencent {'checked': 1021, 'changed': 1, 'failed': 0, 'skipped': 1}
+logs/collector_scheduler.err.log:74343 2026-10-26 22:09:42,778 INFO __main__ watch recheck qihoo360 {'checked': 0, 'changed': 0, 'failed': 0, 'skipped': -4}
+logs/collector_scheduler.err.log:74354 2026-10-26 22:09:57,951 INFO __main__ collector scheduled finish source=qihoo360 next_due_monotonic=8649.312 duration_seconds=5429.5
+logs/collector_scheduler.err.log:74960 2026-10-26 22:20:03,926 INFO __main__ hot recheck qihoo360 {'checked': 300, 'changed': 1, 'failed': 0, 'skipped': 0}
+logs/collector_scheduler.err.log:75400 2026-10-26 22:34:44,056 INFO __main__ scheduler started pid=19136
+logs/collector_scheduler.err.log:75417 2026-10-26 22:34:49,046 INFO __main__ watch recheck tencent {'checked': 0, 'changed': 0, 'failed': 0, 'skipped': -4}
+logs/collector_scheduler.err.log:76211 2026-10-26 22:40:01,818 INFO __main__ watch recheck tencent {'checked': 0, 'changed': 0, 'failed': 0, 'skipped': -4}

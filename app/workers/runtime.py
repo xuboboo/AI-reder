@@ -37,7 +37,7 @@ async def run_subject_worker(
     settings = get_settings()
     await init_db()
     nc = await connect_nats(settings, name=name, worker=True)
-    await ensure_streams(nc, settings)
+    await ensure_streams(nc, settings, cleanup_legacy=False)
     js = nc.jetstream()
     limit = max(1, concurrency or settings.worker_concurrency)
     consumer_config = ConsumerConfig(

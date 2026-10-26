@@ -1,0 +1,14 @@
+{
+  "app/api.py": "71d990a6cc8dcda8e4e1deadc8c4b1edfa62ff5aa901e4eafa9acf0b776ce591",
+  "app/api_governance.py": "cd152ba07ba4496a45c6996826145ee04f332500948532739abe2d809aa54d18",
+  "app/services/api_access.py": "700cdf786cf61639ea6b4f4ed18dcc9f73a38b29f01a0d5db0edc789df821595",
+  "app/services/notifications.py": "09116b856ca472a25e7b147571fa47f4c49ae2577b6d771cda99b32be3fe4ec3",
+  "app/security.py": "5ae2ed9b506fea13e878475372372437b5cf4a1f2d593e9e9b353a094ce15aba",
+  "app/external_api.py": "05b662bd8c3cb72d4cacfa4adba4d9c275900d06172423ec2d13df558dab38e1",
+  "app/main.py": "18b652fb229a8b418b6811496438da21250c338cd3193d962282dc47ca0f7248",
+  "app/schemas.py": "f9b624de280214358f03bd81e57b1527167406e318baf4b4e48ee0cf6576f0f2",
+  "app/static/app.js": "9d0577ad0176b32a52929af22b6162c402b25d55521c1954c365a36017c5053c",
+  "tests/test_api_console_v1.py": "e240caf541691720dc71605ff687a9766830170478da56ea5eb842fb9e014fe0",
+  "tests/test_api_subscription_authority.py": "f38c90d7d87e573af2836fa569d754ce7cea0c15b9687378c9ad7e86788683a9",
+  "tools/audit_api_governance_20.py": "6507273d5e65aebac1b60351a59bd8457d11812f36f6392dfb098100687e8bc6"
+}

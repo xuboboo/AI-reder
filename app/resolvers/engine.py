@@ -18,6 +18,7 @@ from app.resolvers.manual import ManualResolver
 from app.resolvers.jsonfeed import JsonEndpointResolver
 from app.resolvers.store_search import StoreSearchResolver
 from app.resolvers.winget import WinGetResolver
+from app.services.url_safety import PublicNetworkTransport
 
 logger = logging.getLogger(__name__)
 # Order: explicit feeds first, then local catalog, online store name search, winget, github discovery.
@@ -39,7 +40,8 @@ async def resolve_latest_version(session: AsyncSession, settings: Settings, item
     timeout = httpx.Timeout(settings.resolver_timeout_seconds)
     diagnostics: list[dict[str, object]] = []
     observations: list[CandidateObservation] = []
-    async with httpx.AsyncClient(timeout=timeout, limits=limits, follow_redirects=True, headers={"User-Agent": settings.user_agent}) as client:
+    transport = PublicNetworkTransport(limits=limits, allow_private_networks=settings.allow_private_source_urls)
+    async with httpx.AsyncClient(timeout=timeout, transport=transport, trust_env=False, follow_redirects=True, headers={"User-Agent": settings.user_agent}) as client:
         context = ResolverContext(session=session, settings=settings, client=client, item=item, diagnostics=diagnostics, allow_discovery=allow_discovery)
         for resolver in RESOLVERS:
             if not await resolver.supports(context):

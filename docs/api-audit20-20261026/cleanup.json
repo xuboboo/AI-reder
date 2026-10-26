@@ -1,0 +1,10 @@
+{
+  "isolated_server_stopped": true,
+  "recorded_schema_removed": true,
+  "schemas_removed": [
+    "audit_api_633eaff3737d4be4b3399c36326b812f",
+    "audit_api_000dda956a194011b377f915d9ab2989"
+  ],
+  "unrelated_nonempty_schemas_retained": [],
+  "production_temporary_workspaces_removed": true
+}

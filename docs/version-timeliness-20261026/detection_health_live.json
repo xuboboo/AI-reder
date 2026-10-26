@@ -1,0 +1,258 @@
+{
+  "cadence": {
+    "watch_recheck_minutes": 120,
+    "watch_recheck_max_items": 4000,
+    "tencent_hot_recheck_minutes": 60,
+    "tencent_version_decision_mode": "shadow"
+  },
+  "clock": [
+    {
+      "checked_at": "2026-10-26 14:34:59.988581+00:00"
+    }
+  ],
+  "services": [
+    {
+      "service_name": "heat-worker",
+      "last_seen": "2026-10-26 14:34:52.096764+00:00"
+    },
+    {
+      "service_name": "monitor-default-worker",
+      "last_seen": "2026-10-26 14:34:52.642382+00:00"
+    },
+    {
+      "service_name": "search-windows-worker",
+      "last_seen": "2026-10-26 14:34:57.102433+00:00"
+    },
+    {
+      "service_name": "task-dispatcher",
+      "last_seen": "2026-10-26 14:34:50.334435+00:00"
+    },
+    {
+      "service_name": "search-default-worker",
+      "last_seen": "2026-10-26 14:34:54.278497+00:00"
+    },
+    {
+      "service_name": "monitor-scheduler",
+      "last_seen": "2026-10-26 14:34:46.708853+00:00"
+    },
+    {
+      "service_name": "bulk-worker",
+      "last_seen": "2026-10-26 14:34:50.895907+00:00"
+    },
+    {
+      "service_name": "collector-scheduler",
+      "last_seen": "2026-10-26 14:34:44.056622+00:00"
+    },
+    {
+      "service_name": "maintenance-worker",
+      "last_seen": "2026-10-26 14:34:50.427427+00:00"
+    },
+    {
+      "service_name": "source-health-worker",
+      "last_seen": "2026-10-26 14:34:56.075371+00:00"
+    },
+    {
+      "service_name": "artifact-worker",
+      "last_seen": "2026-10-26 14:34:58.285613+00:00"
+    },
+    {
+      "service_name": "report-worker",
+      "last_seen": "2026-10-26 14:34:51.299249+00:00"
+    },
+    {
+      "service_name": "monitor-windows-worker",
+      "last_seen": "2026-10-26 14:34:57.102433+00:00"
+    },
+    {
+      "service_name": "notifier",
+      "last_seen": "2026-10-26 14:34:54.616979+00:00"
+    },
+    {
+      "service_name": "api",
+      "last_seen": "2026-10-26 14:34:46.520799+00:00"
+    },
+    {
+      "service_name": "artifact-windows-worker",
+      "last_seen": "2026-10-26 14:34:57.101834+00:00"
+    },
+    {
+      "service_name": "import-worker",
+      "last_seen": "2026-10-26 14:34:50.248374+00:00"
+    }
+  ],
+  "coverage": [
+    {
+      "source": "lenovo",
+      "targets": 51,
+      "checked_1h": 32,
+      "checked_6h": 51,
+      "unverified": 0,
+      "pending": 0,
+      "oldest": "2026-10-26 13:24:33.659869+00:00",
+      "newest": "2026-10-26 14:17:07.001897+00:00"
+    },
+    {
+      "source": "qihoo360",
+      "targets": 70,
+      "checked_1h": 4,
+      "checked_6h": 70,
+      "unverified": 0,
+      "pending": 0,
+      "oldest": "2026-10-26 11:50:34.449579+00:00",
+      "newest": "2026-10-26 14:19:56.085768+00:00"
+    },
+    {
+      "source": "tencent",
+      "targets": 74,
+      "checked_1h": 70,
+      "checked_6h": 70,
+      "unverified": 4,
+      "pending": 0,
+      "oldest": "1970-01-01 00:00:00+00:00",
+      "newest": "2026-10-26 14:05:19.467482+00:00"
+    }
+  ],
+  "sources": [
+    {
+      "source": "qihoo360",
+      "health_status": "HEALTHY",
+      "last_success_at": "2026-10-26 14:09:57.925756+00:00",
+      "cooldown_until": null,
+      "lease_expires_at": "2026-10-26 17:04:45.810101+00:00"
+    },
+    {
+      "source": "microsoft",
+      "health_status": "DISABLED",
+      "last_success_at": null,
+      "cooldown_until": null,
+      "lease_expires_at": null
+    },
+    {
+      "source": "tencent",
+      "health_status": "HEALTHY",
+      "last_success_at": "2026-10-26 13:43:01.138014+00:00",
+      "cooldown_until": null,
+      "lease_expires_at": "2026-10-26 17:04:45.812102+00:00"
+    },
+    {
+      "source": "lenovo",
+      "health_status": "HEALTHY",
+      "last_success_at": "2026-10-26 14:07:16.711783+00:00",
+      "cooldown_until": null,
+      "lease_expires_at": "2026-10-26 17:04:45.813102+00:00"
+    }
+  ],
+  "unverified_targets": [
+    {
+      "source": "tencent",
+      "store_item_id": "62516",
+      "name": "豆包",
+      "detail_url": null,
+      "detail_error": null
+    },
+    {
+      "source": "tencent",
+      "store_item_id": "62515",
+      "name": "WPS Office",
+      "detail_url": null,
+      "detail_error": null
+    },
+    {
+      "source": "tencent",
+      "store_item_id": "62523",
+      "name": "百度网盘",
+      "detail_url": null,
+      "detail_error": null
+    },
+    {
+      "source": "tencent",
+      "store_item_id": "62517",
+      "name": "WorkBuddy",
+      "detail_url": null,
+      "detail_error": null
+    }
+  ],
+  "runs": [
+    {
+      "source": "lenovo",
+      "status": "RUNNING",
+      "started_at": "2026-10-26 14:34:45.813102+00:00",
+      "finished_at": null,
+      "fetched_count": 0,
+      "changed_count": 0,
+      "error_count": 0
+    },
+    {
+      "source": "tencent",
+      "status": "RUNNING",
+      "started_at": "2026-10-26 14:34:45.812102+00:00",
+      "finished_at": null,
+      "fetched_count": 0,
+      "changed_count": 0,
+      "error_count": 0
+    },
+    {
+      "source": "qihoo360",
+      "status": "RUNNING",
+      "started_at": "2026-10-26 14:34:45.811103+00:00",
+      "finished_at": null,
+      "fetched_count": 0,
+      "changed_count": 0,
+      "error_count": 0
+    },
+    {
+      "source": "lenovo",
+      "status": "SUCCEEDED",
+      "started_at": "2026-10-26 13:39:29.470267+00:00",
+      "finished_at": "2026-10-26 14:07:16.711783+00:00",
+      "fetched_count": 4617,
+      "changed_count": 1,
+      "error_count": 0
+    },
+    {
+      "source": "lenovo",
+      "status": "SUCCEEDED",
+      "started_at": "2026-10-26 12:39:30.532368+00:00",
+      "finished_at": "2026-10-26 13:07:49.984233+00:00",
+      "fetched_count": 4617,
+      "changed_count": 0,
+      "error_count": 0
+    },
+    {
+      "source": "qihoo360",
+      "status": "SUCCEEDED",
+      "started_at": "2026-10-26 12:39:30.518362+00:00",
+      "finished_at": "2026-10-26 14:09:57.925756+00:00",
+      "fetched_count": 20727,
+      "changed_count": 29,
+      "error_count": 0
+    },
+    {
+      "source": "tencent",
+      "status": "SUCCEEDED",
+      "started_at": "2026-10-26 12:39:30.517363+00:00",
+      "finished_at": "2026-10-26 13:43:01.138014+00:00",
+      "fetched_count": 38919,
+      "changed_count": 7,
+      "error_count": 0
+    },
+    {
+      "source": "qihoo360",
+      "status": "FAILED",
+      "started_at": "2026-10-26 12:20:12.326086+00:00",
+      "finished_at": "2026-10-26 12:39:29.874218+00:00",
+      "fetched_count": 18613,
+      "changed_count": 16,
+      "error_count": 0
+    },
+    {
+      "source": "tencent",
+      "status": "FAILED",
+      "started_at": "2026-10-26 12:20:12.326086+00:00",
+      "finished_at": "2026-10-26 12:39:29.874218+00:00",
+      "fetched_count": 0,
+      "changed_count": 0,
+      "error_count": 0
+    }
+  ]
+}

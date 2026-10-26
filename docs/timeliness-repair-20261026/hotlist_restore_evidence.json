@@ -1,0 +1,61 @@
+{
+  "restored_active_ids": 300,
+  "replaced_id_count": 2,
+  "evidence": [
+    {
+      "offset": 0,
+      "snapshot": "8cf92850-a34c-4e23-847f-f55c732a6877",
+      "fetched_at": "2026-10-24 17:30:10.429960+00:00"
+    },
+    {
+      "offset": 30,
+      "snapshot": "2bae0096-48a0-40bc-aaca-5b3de8767b65",
+      "fetched_at": "2026-10-26 07:31:18.464680+00:00"
+    },
+    {
+      "offset": 270,
+      "snapshot": "e25c5a3b-b64d-4735-ac1c-2dab6ad40548",
+      "fetched_at": "2026-10-19 13:56:42.858400+00:00"
+    },
+    {
+      "offset": 300,
+      "snapshot": "6c3477d2-8815-4eef-bfe0-b86c0ab0a516",
+      "fetched_at": "2026-10-23 17:24:50.660120+00:00"
+    },
+    {
+      "offset": 330,
+      "snapshot": "bf8b489a-7f85-40de-adf6-3718dffbdc7b",
+      "fetched_at": "2026-10-23 17:24:52.290461+00:00"
+    },
+    {
+      "offset": 360,
+      "snapshot": "e754da51-ab42-465b-bdb2-6353dac83557",
+      "fetched_at": "2026-10-23 17:24:53.598411+00:00"
+    },
+    {
+      "offset": 390,
+      "snapshot": "e225b6cb-4e11-4680-8b82-dd4d3a07d27d",
+      "fetched_at": "2026-10-23 17:24:54.689817+00:00"
+    },
+    {
+      "offset": 420,
+      "snapshot": "48194afc-1650-43d1-9a04-d3f186f10652",
+      "fetched_at": "2026-10-23 17:24:55.889833+00:00"
+    },
+    {
+      "offset": 450,
+      "snapshot": "2eb55428-d8e3-4dc0-881e-2e6e2ea658c3",
+      "fetched_at": "2026-10-23 17:24:57.182040+00:00"
+    },
+    {
+      "offset": 480,
+      "snapshot": "6a8f300b-991d-46b6-b531-ec846d8d301a",
+      "fetched_at": "2026-10-23 17:24:58.339466+00:00"
+    },
+    {
+      "offset": 510,
+      "snapshot": "03cd6e2a-c863-4d43-8612-deda21e13ba4",
+      "fetched_at": "2026-10-23 17:24:59.353947+00:00"
+    }
+  ]
+}

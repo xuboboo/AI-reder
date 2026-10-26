@@ -174,6 +174,8 @@ class Workspace(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     name: Mapped[str] = mapped_column(String(200))
     slug: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    api_log_retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    api_log_last_cleanup_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -220,6 +222,9 @@ class ApiKey(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    rate_limit_per_hour: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     prefix: Mapped[str] = mapped_column(String(16), index=True)
     key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -264,6 +269,7 @@ class ApiRequestLog(Base):
         ForeignKey("api_keys.id", ondelete="SET NULL"), nullable=True, index=True
     )
     method: Mapped[str] = mapped_column(String(8))
+    request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     path: Mapped[str] = mapped_column(String(500))
     status_code: Mapped[int] = mapped_column(Integer, index=True)
     duration_ms: Mapped[int] = mapped_column(Integer, default=0)
@@ -515,7 +521,7 @@ class WatchedItem(Base):
 
 class TargetedWatchEntry(Base):
     """定向监控版块：运营名单里的一条软件（独立于 watch_rules 通知订阅和
-    watched_items 快轮转——这里是"名单"语义，把运营关心的软件钉在目录上，
+    watched_items 手工表——活跃绑定会直接加入快速复查，把运营关心的软件钉在目录上，
     供开放 API 按名单吐版本更新）。同一软件的多种写法（谷歌浏览器 /
     谷歌浏览器Google Chrome / WinRAR官方版免费版）按 canonical 归一形合并为
     一个条目，其余原始写法存 aliases_json。"""

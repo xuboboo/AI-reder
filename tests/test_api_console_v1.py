@@ -110,6 +110,7 @@ async def harness(tmp_path, monkeypatch) -> AsyncIterator[Harness]:
         open_api_rate_limit_per_hour=50,
         open_api_max_subscriptions_per_key=2,
         open_api_log_retention_days=30,
+        bootstrap_workspace_slug="api-console",
         notifications_enabled=False,
     )
     monkeypatch.setattr(Settings, "model_config", {**Settings.model_config, "env_file": None})
@@ -391,3 +392,309 @@ async def test_maintenance_prunes_api_request_logs_by_retention(harness: Harness
     assert result["api_request_logs"] == 1
     rows = await _all_log_rows(harness)
     assert [row.id for row in rows] == [fresh_id]
+
+
+async def seed_console_logs(harness, key_id, *, age_days=0, count=1, status=200, duration=5):
+    async with harness.maker() as session:
+        rows=[ApiRequestLog(api_key_id=key_id, method="GET", path=f"{OPEN}/meta",
+               status_code=status, duration_ms=duration, request_id=f"request-{uuid4().hex}",
+               created_at=datetime.now(timezone.utc)-timedelta(days=age_days)) for _ in range(count)]
+        session.add_all(rows)
+        await session.commit()
+        return [row.id for row in rows]
+
+
+@pytest.mark.asyncio
+async def test_governance_policy_cleanup_is_scoped_and_preserves_quota(harness):
+    from app.models import AuditLog
+    raw, key_id=await harness.seed_key(scopes=["catalog:read"])
+    async with harness.maker() as session:
+        other=Workspace(name="Other",slug="other")
+        session.add(other); await session.flush()
+        other_key=ApiKey(workspace_id=other.id,name="other",prefix="other",key_hash=uuid4().hex)
+        session.add(other_key);await session.commit();other_id=other_key.id
+    await seed_console_logs(harness,key_id,age_days=15,count=2)
+    keep=await seed_console_logs(harness,key_id,age_days=1)
+    foreign=await seed_console_logs(harness,other_id,age_days=40)
+    anonymous=await seed_console_logs(harness,None,age_days=40)
+    async with harness.client() as client:
+        await client.get(f"{OPEN}/meta",headers={"X-API-Key":raw})
+        await harness.login(client,OWNER_EMAIL,OWNER_PASSWORD)
+        saved=await client.put(f"{PREFIX}/api-governance/log-policy",json={"retention_days":7},headers={"X-CSRF-Token":security.generate_csrf_token()})
+        # A forged token must fail without a write.
+        assert saved.status_code==403
+        csrf=await harness.login(client,OWNER_EMAIL,OWNER_PASSWORD)
+        headers={"X-CSRF-Token":csrf}
+        assert (await client.put(f"{PREFIX}/api-governance/log-policy",json={"retention_days":7},headers=headers)).status_code==200
+        overview=(await client.get(f"{PREFIX}/api-governance/overview")).json()
+        assert overview["retention_days"]==7 and overview["cleanup_eligible"]==2
+        preview=(await client.post(f"{PREFIX}/api-governance/log-cleanup",json={"older_than_days":7},headers=headers)).json()
+        assert preview["matched"]==2 and preview["deleted"]==0
+        result=(await client.post(f"{PREFIX}/api-governance/log-cleanup",json={"older_than_days":7,"cutoff":preview["cutoff"],"dry_run":False},headers=headers)).json()
+        assert result["deleted"]==2 and result["remaining"]==0
+        usage=(await client.get(f"{PREFIX}/api-keys/usage")).json()[0]
+        assert usage["requests_this_hour"]==1
+    ids={row.id for row in await _all_log_rows(harness)}
+    assert set(keep+foreign+anonymous)<=ids
+    async with harness.maker() as session:
+        audits=(await session.scalars(select(AuditLog))).all()
+        assert any(a.action=="api_logs.cleaned" and a.metadata_json["deleted"]==2 for a in audits)
+        assert raw not in str([a.metadata_json for a in audits])
+
+
+@pytest.mark.asyncio
+async def test_maintenance_respects_workspace_policy_and_anonymous_default(harness):
+    _,key_id=await harness.seed_key(scopes=["catalog:read"])
+    old=await seed_console_logs(harness,key_id,age_days=15)
+    keep=await seed_console_logs(harness,key_id,age_days=1)
+    anon_keep=await seed_console_logs(harness,None,age_days=15)
+    await seed_console_logs(harness,None,age_days=40)
+    async with harness.maker() as session:
+        workspace=await session.get(Workspace,harness.workspace_id)
+        workspace.api_log_retention_days=7;await session.commit()
+    result=await harness.maintenance.cleanup_history()
+    assert result["api_request_logs"]==2
+    assert {r.id for r in await _all_log_rows(harness)}==set(keep+anon_keep)
+    assert not set(old)&{r.id for r in await _all_log_rows(harness)}
+
+
+@pytest.mark.asyncio
+async def test_cleanup_is_bounded_and_rejects_future_cutoff(harness,monkeypatch):
+    from app import api_governance
+    from app.services.api_log_cleanup import prune_api_logs
+    _,key_id=await harness.seed_key(scopes=["catalog:read"])
+    await seed_console_logs(harness,key_id,age_days=40,count=4)
+    async with harness.maker() as session:
+        assert await prune_api_logs(session,datetime.now(timezone.utc)-timedelta(days=30),workspace_id=harness.workspace_id,batch_size=2)==2
+        await session.commit()
+    async with harness.client() as client:
+        csrf=await harness.login(client,OWNER_EMAIL,OWNER_PASSWORD)
+        response=await client.post(f"{PREFIX}/api-governance/log-cleanup",headers={"X-CSRF-Token":csrf},json={"older_than_days":30,"dry_run":False,"cutoff":datetime.now(timezone.utc).isoformat()})
+        assert response.status_code==422
+    assert len(await _all_log_rows(harness))==2
+
+
+@pytest.mark.asyncio
+async def test_edit_key_override_enforced_and_rotation_preserves_identity(harness):
+    from app.models import AuditLog
+    raw,key_id=await harness.seed_key(scopes=["catalog:read"])
+    async with harness.client() as client:
+        csrf=await harness.login(client,OWNER_EMAIL,OWNER_PASSWORD);headers={"X-CSRF-Token":csrf}
+        edited=await client.patch(f"{PREFIX}/api-keys/{key_id}",headers=headers,json={"name":"  partner  ","description":"Owner: Alice","rate_limit_per_hour":2,"expires_in_days":30})
+        assert edited.status_code==200,edited.text
+        assert edited.json()["name"]=="partner"
+        assert (await client.get(f"{OPEN}/meta",headers={"X-API-Key":raw})).status_code==200
+        rotated=await client.post(f"{PREFIX}/api-keys/{key_id}/rotate",headers=headers)
+        assert rotated.status_code==200,rotated.text
+        assert rotated.headers["Cache-Control"]=="no-store"
+        new=rotated.json()["key"];assert new!=raw and rotated.json()["id"]==key_id
+        assert (await client.get(f"{OPEN}/meta",headers={"X-API-Key":raw})).status_code==401
+        assert (await client.get(f"{OPEN}/meta",headers={"X-API-Key":new})).status_code==200
+        blocked=await client.get(f"{OPEN}/meta",headers={"X-API-Key":new})
+        assert blocked.status_code==429 and int(blocked.headers["Retry-After"])>0
+        usage=(await client.get(f"{PREFIX}/api-keys/usage")).json()[0]
+        assert usage["rate_limit_per_hour"]==2 and usage["rate_limit_override"]==2 and usage["rotated_at"]
+        assert (await client.patch(f"{PREFIX}/api-keys/{key_id}",headers=headers,json={"rate_limit_per_hour":None})).status_code==200
+        assert (await client.get(f"{OPEN}/meta",headers={"X-API-Key":new})).status_code==200
+        keys=(await client.get(f"{PREFIX}/api-keys")).text
+        assert raw not in keys and new not in keys and "key_hash" not in keys
+    async with harness.maker() as session:
+        metadata=str([a.metadata_json for a in (await session.scalars(select(AuditLog))).all()])
+        assert raw not in metadata and new not in metadata
+
+
+@pytest.mark.asyncio
+async def test_expired_key_cannot_enable_or_rotate_until_renewed(harness):
+    _,key_id=await harness.seed_key(scopes=["catalog:read"])
+    async with harness.maker() as session:
+        key=await session.get(ApiKey,key_id);key.expires_at=datetime.now(timezone.utc)-timedelta(days=1);key.is_active=False;await session.commit()
+    async with harness.client() as client:
+        csrf=await harness.login(client,OWNER_EMAIL,OWNER_PASSWORD);headers={"X-CSRF-Token":csrf}
+        for suffix in ["enable","rotate"]:
+            assert (await client.post(f"{PREFIX}/api-keys/{key_id}/{suffix}",headers=headers)).status_code==409
+        assert (await client.patch(f"{PREFIX}/api-keys/{key_id}",headers=headers,json={"expires_in_days":30})).status_code==200
+        assert (await client.post(f"{PREFIX}/api-keys/{key_id}/enable",headers=headers)).status_code==200
+
+
+@pytest.mark.asyncio
+async def test_log_filter_stats_request_id_export_and_csv_safety(harness):
+    raw,key_id=await harness.seed_key(scopes=["catalog:read"],name="\t=HYPERLINK(test)")
+    await seed_console_logs(harness,key_id,age_days=2,status=500)
+    await seed_console_logs(harness,key_id,status=429,duration=1500)
+    async with harness.client() as client:
+        response=await client.get(f"{OPEN}/meta?api_key=DO_NOT_LOG",headers={"X-API-Key":raw,"X-Request-ID":"untrusted-secret"})
+        assert response.status_code==200
+        request_id=response.headers["X-Request-ID"]
+        assert request_id!="untrusted-secret"
+        await harness.login(client,OWNER_EMAIL,OWNER_PASSWORD)
+        overview=(await client.get(f"{PREFIX}/api-governance/overview")).json()
+        assert overview["requests_24h"]==2 and overview["errors_24h"]==1
+        assert overview["rate_limited_24h"]==1 and overview["slow_requests_24h"]==1
+        page=(await client.get(f"{PREFIX}/api-request-logs",params={"request_id":request_id})).json()
+        assert page["total"]==1 and page["items"][0]["request_id"]==request_id
+        page=(await client.get(f"{PREFIX}/api-request-logs",params={"status_code":429,"min_duration_ms":1000})).json()
+        assert page["total"]==1
+        assert all("DO_NOT_LOG" not in row.path for row in await _all_log_rows(harness))
+        export=await client.get(f"{PREFIX}/api-governance/log-export",params={"status_code":429,"min_duration_ms":1000})
+        assert export.status_code==200,export.text
+        assert export.headers["X-Export-Total"]=="1" and "'\t=HYPERLINK" in export.text
+        assert export.headers["Cache-Control"]=="no-store"
+        assert (await client.get(f"{PREFIX}/api-governance/log-export?limit=501")).status_code==422
+        assert (await client.get(f"{PREFIX}/api-request-logs",params={"since":"2026-10-26T00:00:00Z","until":"2026-10-25T00:00:00Z"})).status_code==422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path,method,payload",[
+    ("/api-governance/overview","GET",None),
+    ("/api-governance/log-policy","PUT",{"retention_days":7}),
+    ("/api-governance/log-cleanup","POST",{"older_than_days":30,"dry_run":False}),
+    ("/api-governance/log-export","GET",None),
+    ("/api-keys/{id}","PATCH",{"name":"changed"}),
+    ("/api-keys/{id}/rotate","POST",None),
+])
+async def test_governance_viewer_and_anonymous_denied(harness,path,method,payload):
+    _,key_id=await harness.seed_key(scopes=["catalog:read"])
+    path=path.replace("{id}",key_id)
+    kwargs={"json":payload} if payload is not None else {}
+    async with harness.client() as client:
+        assert (await client.request(method,f"{PREFIX}{path}",**kwargs)).status_code==401
+        csrf=await harness.login(client,VIEWER_EMAIL,VIEWER_PASSWORD)
+        assert (await client.request(method,f"{PREFIX}{path}",headers={"X-CSRF-Token":csrf},**kwargs)).status_code==403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload",[{"name":" "},{"name":None},{"scope":None},{"rate_limit_per_hour":0},{"expires_in_days":0},{"unknown":True}])
+async def test_key_edit_rejects_invalid_configuration(harness,payload):
+    _,key_id=await harness.seed_key(scopes=["catalog:read"])
+    async with harness.client() as client:
+        csrf=await harness.login(client,OWNER_EMAIL,OWNER_PASSWORD)
+        response=await client.patch(f"{PREFIX}/api-keys/{key_id}",json=payload,headers={"X-CSRF-Token":csrf})
+        assert response.status_code==422,response.text
+
+
+@pytest.mark.asyncio
+async def test_key_edit_and_rotation_do_not_cross_workspace(harness):
+    async with harness.maker() as session:
+        workspace=Workspace(name="Other",slug="foreign");session.add(workspace);await session.flush()
+        key=ApiKey(workspace_id=workspace.id,name="private",prefix="private",key_hash=uuid4().hex)
+        session.add(key);await session.commit();key_id=key.id
+    async with harness.client() as client:
+        csrf=await harness.login(client,OWNER_EMAIL,OWNER_PASSWORD);headers={"X-CSRF-Token":csrf}
+        assert (await client.patch(f"{PREFIX}/api-keys/{key_id}",json={"name":"bad"},headers=headers)).status_code==404
+        assert (await client.post(f"{PREFIX}/api-keys/{key_id}/rotate",headers=headers)).status_code==404
+
+
+@pytest.mark.asyncio
+async def test_scope_downgrade_requires_stopping_subscriptions(harness):
+    _,key_id=await harness.seed_key(scopes=["full"])
+    async with harness.maker() as session:
+        session.add(WatchRule(workspace_id=harness.workspace_id,name="existing",event_types=["store_version_changed"],is_enabled=True,created_by_api_key_id=key_id))
+        await session.commit()
+    async with harness.client() as client:
+        csrf=await harness.login(client,OWNER_EMAIL,OWNER_PASSWORD)
+        response=await client.patch(f"{PREFIX}/api-keys/{key_id}",json={"scope":"catalog:read"},headers={"X-CSRF-Token":csrf})
+        assert response.status_code==409
+
+
+@pytest.mark.asyncio
+async def test_legacy_key_scopes_can_be_edited(harness):
+    _,key_id=await harness.seed_key(scopes=None)
+    async with harness.client() as client:
+        csrf=await harness.login(client,OWNER_EMAIL,OWNER_PASSWORD)
+        response=await client.patch(f"{PREFIX}/api-keys/{key_id}",json={"description":"legacy key"},headers={"X-CSRF-Token":csrf})
+        assert response.status_code==200 and response.json()["scopes"]==["full"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("days",[0,-1,3651,"invalid"])
+async def test_log_policy_rejects_invalid_retention(harness,days):
+    async with harness.client() as client:
+        csrf=await harness.login(client,OWNER_EMAIL,OWNER_PASSWORD)
+        response=await client.put(f"{PREFIX}/api-governance/log-policy",json={"retention_days":days},headers={"X-CSRF-Token":csrf})
+        assert response.status_code==422
+
+
+@pytest.mark.asyncio
+async def test_longer_workspace_retention_is_not_overridden_by_global_cleanup(harness):
+    _,key_id=await harness.seed_key(scopes=["catalog:read"])
+    keep=await seed_console_logs(harness,key_id,age_days=45)
+    await seed_console_logs(harness,None,age_days=45)
+    async with harness.maker() as session:
+        workspace=await session.get(Workspace,harness.workspace_id)
+        workspace.api_log_retention_days=90;await session.commit()
+    result=await harness.maintenance.cleanup_history()
+    assert result["api_request_logs"]==1
+    assert [r.id for r in await _all_log_rows(harness)]==keep
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode",["tenant_owner","bootstrap_admin"])
+async def test_audit20_anonymous_logs_restricted_to_deployment_owner(harness,mode):
+    async with harness.client() as client:
+        await client.get(f"{OPEN}/meta")
+        await harness.login(client,OWNER_EMAIL,OWNER_PASSWORD)
+        async with harness.maker() as session:
+            if mode=="tenant_owner":
+                workspace=await session.get(Workspace,harness.workspace_id);workspace.slug="tenant"
+            else:
+                user=await session.scalar(select(User).where(User.email==OWNER_EMAIL));user.role=UserRole.ADMIN
+            await session.commit()
+        assert (await client.get(f"{PREFIX}/api-request-logs?api_key_id=anonymous")).status_code==403
+        assert (await client.get(f"{PREFIX}/api-governance/log-export?api_key_id=anonymous")).status_code==403
+        assert (await client.get(f"{PREFIX}/api-request-logs")).json()["total"]==0
+        overview=(await client.get(f"{PREFIX}/api-governance/overview")).json()
+        assert not overview["can_view_anonymous_logs"] and overview["anonymous_24h"]==0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name",["", "   ", "\t", "\n"])
+async def test_audit20_subscription_name_rejected_before_dns(harness,name):
+    raw,_=await harness.seed_key(scopes=["catalog:webhook"])
+    async with harness.client() as client:
+        response=await client.post(f"{OPEN}/subscriptions",headers={"X-API-Key":raw},json={"name":name,"url":"https://example.com/"})
+        assert response.status_code==422
+
+
+@pytest.mark.asyncio
+async def test_audit20_quota_storage_failure_fails_closed(harness,monkeypatch):
+    from app import security
+    raw,key_id=await harness.seed_key(scopes=["catalog:read"])
+    async def broken_counter(*args,**kwargs):
+        raise RuntimeError("private storage diagnostic")
+    monkeypatch.setattr(security,"_consume_rate_window",broken_counter)
+    async with harness.client() as client:
+        response=await client.get(f"{OPEN}/meta",headers={"X-API-Key":raw})
+        assert response.status_code==503 and response.headers["Retry-After"]=="1"
+        assert response.json()["detail"]["code"]=="service_unavailable"
+        assert "private storage diagnostic" not in response.text
+    rows=await _all_log_rows(harness)
+    assert len(rows)==1 and rows[0].api_key_id==key_id and rows[0].status_code==503
+
+
+@pytest.mark.asyncio
+async def test_audit20_internal_rule_cannot_bind_foreign_or_api_owned_channel(harness):
+    from app.models import NotificationChannel,ChannelType
+    _,key_id=await harness.seed_key(scopes=["catalog:webhook"])
+    async with harness.maker() as session:
+        other=Workspace(name="Other",slug="channel-foreign");session.add(other);await session.flush()
+        channels=[NotificationChannel(workspace_id=other.id,name="foreign",channel_type=ChannelType.WEBHOOK,config_encrypted="unused"),NotificationChannel(workspace_id=harness.workspace_id,name="external",channel_type=ChannelType.WEBHOOK,config_encrypted="unused",created_by_api_key_id=key_id)]
+        session.add_all(channels);await session.commit();ids=[c.id for c in channels]
+    async with harness.client() as client:
+        csrf=await harness.login(client,OWNER_EMAIL,OWNER_PASSWORD)
+        for i,channel_id in enumerate(ids):
+            response=await client.post(f"{PREFIX}/watch-rules",headers={"X-CSRF-Token":csrf},json={"name":f"invalid-{i}","channel_ids":[channel_id]})
+            assert response.status_code==422,response.text
+
+
+@pytest.mark.asyncio
+async def test_audit20_revocation_stops_orphan_channel(harness):
+    from app.models import NotificationChannel,ChannelType
+    _,key_id=await harness.seed_key(scopes=["catalog:webhook"])
+    async with harness.maker() as session:
+        channel=NotificationChannel(workspace_id=harness.workspace_id,name="orphan",channel_type=ChannelType.WEBHOOK,is_enabled=True,config_encrypted="unused",created_by_api_key_id=key_id)
+        session.add(channel);await session.commit();channel_id=channel.id
+    async with harness.client() as client:
+        csrf=await harness.login(client,OWNER_EMAIL,OWNER_PASSWORD)
+        assert (await client.delete(f"{PREFIX}/api-keys/{key_id}",headers={"X-CSRF-Token":csrf})).status_code==200
+    async with harness.maker() as session:
+        assert not (await session.get(NotificationChannel,channel_id)).is_enabled

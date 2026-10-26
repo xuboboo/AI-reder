@@ -16,6 +16,8 @@
 #
 # Manual run:  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\qihoo360-weekly.ps1
 $ErrorActionPreference = "Continue"  # native stderr must not throw; steps are judged by $LASTEXITCODE
+$env:PYTHONIOENCODING = "utf-8"
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $root = Split-Path $PSScriptRoot -Parent
 $py = Join-Path $root ".venv\Scripts\python.exe"
 $logFile = Join-Path $root "logs\qihoo360-weekly.log"
@@ -35,7 +37,7 @@ function Write-WeeklyLog([string]$message) {
         if ((Test-Path $logFile) -and ((Get-Item $logFile).Length -gt 1MB)) {
             Remove-Item $logFile -Force  # rotate: weekly chatter stays small
         }
-        Add-Content -Path $logFile -Value ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $message)
+        Add-Content -Path $logFile -Encoding utf8 -Value ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $message)
     }
     catch { }
 }
@@ -59,7 +61,7 @@ Set-Content -Path $lockFile -Value (Get-Date -Format o)
 
 function Invoke-Step([string]$name, [string[]]$pyArgs) {
     Write-WeeklyLog "step $name started"
-    & $py @pyArgs *>> $logFile
+    & $py @pyArgs 2>&1 | Out-File -FilePath $logFile -Append -Encoding utf8
     $code = $LASTEXITCODE
     Write-WeeklyLog "step $name finished exit=$code"
     return $code

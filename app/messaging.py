@@ -34,7 +34,7 @@ async def connect_nats(settings: Settings | None = None, *, name: str = "radar-s
     )
 
 
-async def ensure_streams(nc: NATS, settings: Settings | None = None) -> None:
+async def ensure_streams(nc: NATS, settings: Settings | None = None, *, cleanup_legacy: bool = True) -> None:
     if StreamConfig is None:
         raise RuntimeError("缺少 nats-py 依赖")
     settings = settings or get_settings()
@@ -56,6 +56,9 @@ async def ensure_streams(nc: NATS, settings: Settings | None = None) -> None:
         except NotFoundError:
             await js.add_stream(config=config)
             logger.info("created nats stream=%s", config.name)
+
+    if not cleanup_legacy:
+        return  # Consumer credentials must never attempt administrative deletion.
 
     # Transition cleanup: the event stream never had a publisher or consumer.
     # Remove once every deployment has run this build. Best-effort by design:

@@ -1,4 +1,8 @@
-param([switch]$PlanOnly)
+﻿param([switch]$PlanOnly)
+. (Join-Path $PSScriptRoot "_stack_lock.ps1")
+$stackMutex = Enter-RadarStackLock
+if ($null -eq $stackMutex) { Write-Output "stack startup/recovery already in progress; skipped"; return }
+try {
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 if (!(Test-Path .venv\Scripts\python.exe)) { throw "Run scripts\setup-windows.ps1 first" }
@@ -103,12 +107,12 @@ foreach ($name in $services.Keys) {
     # so trusting 127.0.0.1 lets uvicorn read the real client IP from
     # X-Forwarded-For. Without --proxy-headers every tunneled request shows as
     # 127.0.0.1 and the login throttle collapses into one global counter.
-    $proc = Start-Process -FilePath $python -ArgumentList "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=127.0.0.1" -WorkingDirectory $root -RedirectStandardOutput (Join-Path $logsDir "api.out.log") -RedirectStandardError (Join-Path $logsDir "api.err.log") -PassThru -WindowStyle Hidden
+    $proc = Start-Process -FilePath $python -ArgumentList "-m", "app.service_launcher", "--module", "uvicorn", "--log-name", "api", "--", "app.main:app", "--host", "127.0.0.1", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=127.0.0.1" -WorkingDirectory $root -PassThru -WindowStyle Hidden
   } else {
     # Stagger launches: 13 services writing to one SQLite file in the same
     # second turns every BEGIN IMMEDIATE into a 12-writer queue.
     Start-Sleep -Milliseconds (Get-Random -Minimum 800 -Maximum 2200)
-    $proc = Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $launcher, "-Python", $python, "-Module", $services[$name] -WorkingDirectory $root -RedirectStandardOutput (Join-Path $logsDir "$name.out.log") -RedirectStandardError (Join-Path $logsDir "$name.err.log") -PassThru -WindowStyle Hidden
+    $proc = Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $launcher, "-Python", $python, "-Module", $services[$name], "-LogName", $name -WorkingDirectory $root -PassThru -WindowStyle Hidden
   }
   $pids[$name] = $proc.Id
 }
@@ -117,3 +121,8 @@ foreach ($name in $services.Keys) {
 $pids | ConvertTo-Json | Set-Content (Join-Path $logsDir "pids.json") -Encoding utf8
 Write-Host "Full Windows stack started: http://127.0.0.1:8000 ($($pids.Count) services, PIDs in logs\pids.json)"
 Write-Host "Stop everything: scripts\stop-windows.ps1"
+
+} finally {
+    $stackMutex.ReleaseMutex()
+    $stackMutex.Dispose()
+}

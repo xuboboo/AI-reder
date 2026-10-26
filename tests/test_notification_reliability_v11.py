@@ -114,7 +114,7 @@ def test_claim_deadline_formula_is_position_aware() -> None:
     assert _claim_stale_after_seconds(settings, 99) == 100 * budget + 60.0
     assert _claim_stale_after_seconds(settings, 99) > _claim_stale_after_seconds(settings, 0)
     # 线性增长：单一输入各加 Δ，预算增量恰为对应系数 × Δ
-    slower = make_settings(request_timeout_seconds=3.0, notification_send_delay_seconds=0.5)
+    slower = make_settings(request_timeout_seconds=3.0, notification_send_delay_seconds=0.5, notification_send_timeout_seconds=120)
     assert _per_row_send_budget_seconds(slower) - budget == (WEBHOOK_MAX_REDIRECTS + 1) * 2.0 * 2.0
     delayed = make_settings(request_timeout_seconds=1.0, notification_send_delay_seconds=2.5)
     assert _per_row_send_budget_seconds(delayed) - budget == 2.0
@@ -237,8 +237,8 @@ async def test_externally_reset_row_is_skipped(db_factory, patch_session_local, 
 
     real_claim = notifications._claim_due
 
-    async def claim_then_human_reset(s):
-        ids = await real_claim(s)
+    async def claim_then_human_reset(s, **kwargs):
+        ids = await real_claim(s, **kwargs)
         # 站在 retry_notification 的位置：status=PENDING + next_attempt_at=now
         async with db_factory() as human_session:
             reset = await human_session.get(NotificationOutbox, notification_id)

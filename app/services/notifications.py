@@ -30,6 +30,7 @@ from app.models import (
 from app.security import decrypt_secret
 from app.source_registry import RETIRED_SOURCE_KEYS, active_source_names
 from app.timeutil import utcnow
+from app.services.api_access import subscription_delivery_allowed
 
 logger = logging.getLogger(__name__)
 # Webhook 渠道手动跟随重定向的上限：每一跳都要重新过 SSRF 校验，超限视为
@@ -187,15 +188,27 @@ async def enqueue_event_notifications(
         channels_by_workspace.setdefault(channel.workspace_id, []).append(channel)
 
     queued_keys: set[tuple[str, str]] = set()
+    api_key_allowed: dict[tuple[str, str], bool] = {}
     for rule in rules:
         if not rule_matches(rule, event, listing):
             continue
+        if rule.created_by_api_key_id:
+            identity = (rule.created_by_api_key_id, rule.workspace_id)
+            if identity not in api_key_allowed:
+                api_key_allowed[identity] = await subscription_delivery_allowed(session, *identity, settings)
+            if not api_key_allowed[identity]:
+                continue
         selected = (
             [channels_by_id[channel_id] for channel_id in rule.channel_ids if channel_id in channels_by_id]
             if rule.channel_ids
             else channels_by_workspace.get(rule.workspace_id, [])
         )
         for channel in selected:
+            # The workspace's default all-events rule must not bypass an
+            # external subscription's own filters or another tenant's rules.
+            if (channel.workspace_id != rule.workspace_id
+                    or channel.created_by_api_key_id != rule.created_by_api_key_id):
+                continue
             unique = (rule.workspace_id, channel.id)
             if unique in queued_keys:
                 continue
@@ -310,7 +323,8 @@ async def _send_feishu(client: httpx.AsyncClient, payload: dict[str, Any], confi
     if secret:
         body["timestamp"] = str(timestamp)
         body["sign"] = _feishu_signature(secret, timestamp)
-    response = await client.post(webhook_url, json=body)
+    from app.services.url_safety import safe_post
+    response = await safe_post(client, webhook_url, json=body)
     response.raise_for_status()
     data = response.json()
     code = data.get("code", data.get("StatusCode", 0))
@@ -352,7 +366,8 @@ async def _send_ntfy(client: httpx.AsyncClient, payload: dict[str, Any], config:
     }
     if payload.get("detail_url"):
         body["click"] = payload["detail_url"]
-    response = await client.post(server_url, headers=headers, json=body)
+    from app.services.url_safety import safe_post
+    response = await safe_post(client, server_url, headers=headers, json=body)
     response.raise_for_status()
     return DeliveryResult(response.status_code, response.text[:2000])
 
@@ -363,7 +378,7 @@ async def _send_webhook(client: httpx.AsyncClient, payload: dict[str, Any], conf
         raise ValueError("Webhook URL 不能为空")
     # Reuse the SSRF guard so a misconfigured webhook cannot target private
     # networks, loopback or cloud metadata endpoints.
-    from app.services.url_safety import assert_post_connect_safe, ensure_safe_source_url
+    from app.services.url_safety import UnsafeSourceUrl, assert_post_connect_safe, ensure_safe_source_url, same_origin
 
     await ensure_safe_source_url(url)
     timestamp = str(int(time.time()))
@@ -393,8 +408,11 @@ async def _send_webhook(client: httpx.AsyncClient, payload: dict[str, Any], conf
             await response.aclose()
             raise ValueError("Webhook 重定向次数过多")
         redirects_left -= 1
-        current = urljoin(str(response.url), response.headers["location"])
+        target = urljoin(str(response.url), response.headers["location"])
         await response.aclose()
+        if not same_origin(current, target):
+            raise UnsafeSourceUrl("Webhook 跨来源重定向，已拒绝转发凭据")
+        current = target
     response.raise_for_status()
     return DeliveryResult(response.status_code, response.text[:2000])
 
@@ -410,7 +428,8 @@ async def send_channel_config(
     settings = settings or get_settings()
     owns_client = client is None
     if client is None:
-        client = httpx.AsyncClient(timeout=settings.request_timeout_seconds, follow_redirects=True)
+        from app.services.url_safety import PublicNetworkTransport
+        client = httpx.AsyncClient(timeout=settings.request_timeout_seconds, follow_redirects=True, transport=PublicNetworkTransport(), trust_env=False)
     try:
         if channel_type == ChannelType.FEISHU.value:
             return await _send_feishu(client, payload, config)
@@ -460,7 +479,7 @@ def _per_row_send_budget_seconds(settings: Settings) -> float:
     # （现实上界按其中两段串行计），webhook 渠道手动跟随重定向每跳按完整预算
     # 计，另加 DB 往返与 SSRF/DNS 探测裕量。
     per_request = settings.request_timeout_seconds * 2
-    return (WEBHOOK_MAX_REDIRECTS + 1) * per_request + settings.notification_send_delay_seconds + 5.0
+    return min(settings.notification_send_timeout_seconds, (WEBHOOK_MAX_REDIRECTS + 1) * per_request) + settings.notification_send_delay_seconds + 5.0
 
 
 def _claim_stale_after_seconds(settings: Settings, position: int) -> float:
@@ -471,7 +490,7 @@ def _claim_stale_after_seconds(settings: Settings, position: int) -> float:
     return (position + 1) * _per_row_send_budget_seconds(settings) + 60.0
 
 
-async def _claim_due(settings: Settings) -> list[str]:
+async def _claim_due(settings: Settings, *, newest: bool = False, excluded_ids: set[str] | None = None, attempts: dict[str, int] | None = None) -> list[str]:
     from app.db import SessionLocal
 
     now = utcnow()
@@ -500,7 +519,8 @@ async def _claim_due(settings: Settings) -> list[str]:
                     ),
                 )
             )
-            .order_by(NotificationOutbox.created_at)
+            .where(NotificationOutbox.id.not_in(excluded_ids or set()))
+            .order_by(NotificationOutbox.created_at.desc() if newest else NotificationOutbox.created_at.asc(), NotificationOutbox.id)
             .limit(settings.notification_batch_size)
             .with_for_update(skip_locked=True)
         )
@@ -514,6 +534,8 @@ async def _claim_due(settings: Settings) -> list[str]:
             row.attempt_count += 1
             row.next_attempt_at = now + timedelta(seconds=_claim_stale_after_seconds(settings, position))
             ids.append(row.id)
+            if attempts is not None:
+                attempts[row.id] = row.attempt_count
         await session.commit()
         return ids
 
@@ -552,17 +574,32 @@ async def process_pending_once(settings: Settings | None = None) -> dict[str, in
     settings = settings or get_settings()
     if not settings.notifications_enabled:
         return {"claimed": 0, "sent": 0, "failed": 0, "dead": 0, "lost": 0}
-    ids = await _claim_due(settings)
-    result = {"claimed": len(ids), "sent": 0, "failed": 0, "dead": 0, "lost": 0}
-    async with httpx.AsyncClient(timeout=settings.request_timeout_seconds, follow_redirects=True) as client:
-        for notification_id in ids:
+    result = {"claimed": 0, "sent": 0, "failed": 0, "dead": 0, "lost": 0}
+    started = time.monotonic()
+    seen: set[str] = set()
+    single = settings.model_copy(update={"notification_batch_size": 1})
+    from app.services.url_safety import PublicNetworkTransport
+    async with httpx.AsyncClient(timeout=settings.request_timeout_seconds, follow_redirects=True, transport=PublicNetworkTransport(), trust_env=False) as client:
+        for position in range(max(1, settings.notification_batch_size)):
+            if position and time.monotonic() - started >= settings.notification_batch_max_seconds:
+                break
+            attempts: dict[str, int] = {}
+            # Alternate newest and oldest. New discoveries bypass an old
+            # backlog; half the slots still drain old work. Claim just in time
+            # so a slow provider cannot lock a hundred unattempted messages.
+            ids = await _claim_due(single, newest=position % 2 == 0, excluded_ids=seen, attempts=attempts)
+            if not ids:
+                break
+            notification_id = ids[0]
+            seen.add(notification_id)
+            result["claimed"] += 1
             async with SessionLocal() as session:
                 row = await session.get(NotificationOutbox, notification_id)
                 if row is None:
                     continue
                 # 归属门：人工 /notifications/{id}/retry 重置或 crash 恢复
                 # 重领可能已把行接走，此刻再发必然重复投递，直接放弃本 claim。
-                if row.status != NotificationStatus.SENDING:
+                if row.status != NotificationStatus.SENDING or row.attempt_count != attempts.get(notification_id):
                     continue
                 # claim 时的 attempt_count 快照：下方 CAS 用它证明行没有被
                 # 二次领取（二次领取会把它 +1）。
@@ -579,12 +616,42 @@ async def process_pending_once(settings: Settings | None = None) -> dict[str, in
                         channel = await session.get(NotificationChannel, row.channel_id)
                         if channel is None or not channel.is_enabled:
                             raise RuntimeError("通知渠道已删除或停用")
+                        if not await subscription_delivery_allowed(
+                                session, channel.created_by_api_key_id, channel.workspace_id, settings):
+                            won = await _complete_outbox_row(session, row.id, expected_attempts, {
+                                "status": NotificationStatus.DEAD,
+                                "last_error": "API subscription credential expired, disabled or unauthorized",
+                            })
+                            result["dead" if won else "lost"] += 1
+                            continue
+                        if channel.created_by_api_key_id:
+                            # Recheck the current rule at send time as well:
+                            # historical queue rows or older producers may
+                            # have routed through a workspace-wide rule.
+                            rules = (await session.scalars(select(WatchRule).where(
+                                WatchRule.workspace_id == channel.workspace_id,
+                                WatchRule.created_by_api_key_id == channel.created_by_api_key_id,
+                                WatchRule.is_enabled.is_(True)))).all()
+                            event = await session.get(DiscoveryEvent, row.event_id) if row.event_id else None
+                            listing = await session.get(StoreListing, event.listing_id) if event else None
+                            if not event or not listing or not any(
+                                    channel.id in (rule.channel_ids or []) and rule_matches(rule, event, listing)
+                                    for rule in rules):
+                                won = await _complete_outbox_row(session, row.id, expected_attempts, {
+                                    "status": NotificationStatus.DEAD,
+                                    "last_error": "API subscription no longer matches the queued event",
+                                })
+                                result["dead" if won else "lost"] += 1
+                                continue
                         config = json.loads(decrypt_secret(channel.config_encrypted, settings))
                         channel_type = channel.channel_type.value
                     else:
                         channel_type = row.channel
                         config = environment_channel_config(channel_type, settings)
-                    delivery = await send_channel_config(channel_type, config, row.payload_json, settings=settings, client=client)
+                    delivery = await asyncio.wait_for(
+                        send_channel_config(channel_type, config, row.payload_json, settings=settings, client=client),
+                        timeout=min(settings.notification_send_timeout_seconds, _per_row_send_budget_seconds(settings)),
+                    )
                     values = {
                         "status": NotificationStatus.SENT,
                         "sent_at": utcnow(),
@@ -593,7 +660,7 @@ async def process_pending_once(settings: Settings | None = None) -> dict[str, in
                     }
                 except Exception as exc:
                     logger.exception("notification delivery failed id=%s channel=%s", row.id, row.channel)
-                    values = {"last_error": str(exc)[:4000]}
+                    values = {"last_error": (str(exc) or type(exc).__name__)[:4000]}
                     if row.attempt_count >= settings.notification_max_attempts:
                         values["status"] = NotificationStatus.DEAD
                     else:
@@ -630,14 +697,22 @@ async def notification_worker_loop() -> None:
 
     await init_db()
     logger.info("notification worker started; env_channels=%s", settings.enabled_notification_channels())
-    async with heartbeat_context("notifier", lane="delivery"):
+    progress: dict[str, Any] = {}
+    async with heartbeat_context("notifier", lane="delivery", metadata=progress):
         while True:
+            progress["last_poll_at"] = utcnow().isoformat()
+            progress["batch_deadline_at"] = (utcnow() + timedelta(
+                seconds=settings.notification_batch_max_seconds + _per_row_send_budget_seconds(settings) + 30
+            )).isoformat()
             try:
                 stats = await process_pending_once(settings)
                 if stats["claimed"]:
                     logger.info("notification delivery stats=%s", stats)
             except Exception:
                 logger.exception("notification worker iteration failed")
+            finally:
+                progress["last_batch_finished_at"] = utcnow().isoformat()
+                progress["batch_deadline_at"] = None
             await asyncio.sleep(settings.notification_poll_seconds)
 
 
@@ -648,7 +723,8 @@ async def send_test_notifications(settings: Settings | None = None) -> dict[str,
         return {"status": "no_channels_configured"}
     payload = test_payload(settings)
     results: dict[str, str] = {}
-    async with httpx.AsyncClient(timeout=settings.request_timeout_seconds, follow_redirects=True) as client:
+    from app.services.url_safety import PublicNetworkTransport
+    async with httpx.AsyncClient(timeout=settings.request_timeout_seconds, follow_redirects=True, transport=PublicNetworkTransport(), trust_env=False) as client:
         for channel in channels:
             try:
                 await send_channel_config(

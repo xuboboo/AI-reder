@@ -81,3 +81,31 @@ def test_migrated_schema_matches_models_metadata(migrated_db_url: str) -> None:
     assert diffs == [], f"迁移终态与 models 元数据存在漂移（共 {len(diffs)} 处）:\n" + "\n".join(
         f"  - {d}" for d in diffs
     )
+
+
+def test_api_governance_incremental_migration_preserves_legacy_rows(tmp_path):
+    import importlib.util
+    from alembic.operations import Operations
+    from sqlalchemy import inspect
+    path=ROOT/"alembic"/"versions"/"20261026_0022_api_governance.py"
+    spec=importlib.util.spec_from_file_location("governance_migration",path)
+    migration=importlib.util.module_from_spec(spec);spec.loader.exec_module(migration)
+    engine=create_engine(f"sqlite:///{(tmp_path/'legacy.sqlite').as_posix()}")
+    try:
+        with engine.begin() as conn:
+            for table in ("workspaces","api_keys","api_request_logs"):
+                conn.execute(text(f"CREATE TABLE {table} (id VARCHAR(36) PRIMARY KEY)"))
+                conn.execute(text(f"INSERT INTO {table} (id) VALUES ('preserve-me')"))
+            with Operations.context(MigrationContext.configure(conn)):
+                migration.upgrade()
+                migration.upgrade()
+                for table,columns in migration.COLUMNS.items():
+                    actual={c["name"] for c in inspect(conn).get_columns(table)}
+                    assert {c.name for c in columns}<=actual
+                    assert conn.execute(text(f"SELECT id FROM {table}")).scalar_one()=="preserve-me"
+                migration.downgrade()
+                for table in migration.COLUMNS:
+                    assert {c["name"] for c in inspect(conn).get_columns(table)}=={"id"}
+                    assert conn.execute(text(f"SELECT id FROM {table}")).scalar_one()=="preserve-me"
+    finally:
+        engine.dispose()

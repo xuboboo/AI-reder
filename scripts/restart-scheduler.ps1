@@ -7,6 +7,7 @@
 # Usage: powershell -File scripts\restart-scheduler.ps1
 $ErrorActionPreference = "Continue"
 Set-Location (Split-Path $PSScriptRoot -Parent)
+. (Join-Path $PSScriptRoot "_service_guard.ps1")
 
 # ---------- 0. request graceful drain and wait for exit ----------
 $stopFile = "data\scheduler.stop"
@@ -14,8 +15,7 @@ New-Item -ItemType File -Path $stopFile -Force | Out-Null
 Write-Output "[step0] stop-file written; waiting up to 150s for graceful drain"
 $deadline = (Get-Date).AddSeconds(150)
 while ((Get-Date) -lt $deadline) {
-    $alive = @(Get-CimInstance Win32_Process -Filter "Name like '%python%'" |
-        Where-Object { $_.CommandLine -match 'app\.scheduler' })
+    $alive = @(Get-RadarServiceProcesses (Get-Location).Path 'app.scheduler')
     if ($alive.Count -eq 0) {
         Write-Output "[step0] scheduler exited gracefully"
         break
@@ -24,8 +24,7 @@ while ((Get-Date) -lt $deadline) {
 }
 
 # ---------- 1. find and kill every scheduler process ----------
-$schedulers = @(Get-CimInstance Win32_Process -Filter "Name like '%python%'" |
-    Where-Object { $_.CommandLine -match 'app\.scheduler' })
+$schedulers = @(Get-RadarServiceProcesses (Get-Location).Path 'app.scheduler')
 $killedPids = @()
 if ($schedulers.Count -eq 0) {
     Write-Output "[step1] no scheduler process found"
@@ -58,10 +57,8 @@ Write-Output "[step3b] stop-file removed"
 
 # ---------- 4. start a fresh detached scheduler ----------
 $python = (Resolve-Path ".venv\Scripts\python.exe").Path
-$proc = Start-Process -FilePath $python -ArgumentList "-m", "app.scheduler" `
+$proc = Start-Process -FilePath $python -ArgumentList "-m", "app.service_launcher", "--module", "app.scheduler", "--log-name", "collector_scheduler" `
     -WorkingDirectory (Get-Location).Path `
-    -RedirectStandardOutput "logs\collector_scheduler.out.log" `
-    -RedirectStandardError "logs\collector_scheduler.err.log" `
     -PassThru -WindowStyle Hidden
 Write-Output "[step4] new scheduler pid=$($proc.Id)"
 

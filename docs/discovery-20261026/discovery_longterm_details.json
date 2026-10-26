@@ -1,0 +1,60 @@
+{
+  "outbox_now": [
+    {
+      "status": "sent",
+      "n": 11914,
+      "oldest_created": "2026-08-27T04:08:42.745596+08:00",
+      "latest_sent": "2026-10-26T22:38:03.881861+08:00"
+    }
+  ],
+  "latest_three_new": [
+    {
+      "name": "动漫之家在线漫画阅读器",
+      "event": "2026-10-26T08:33:29.179350+08:00",
+      "enqueued": "2026-10-26T08:33:29.191349+08:00",
+      "sent": "2026-10-26T17:18:04.578908+08:00"
+    },
+    {
+      "name": "键盘坏键检测",
+      "event": "2026-10-26T08:25:26.431365+08:00",
+      "enqueued": "2026-10-26T08:25:26.445910+08:00",
+      "sent": "2026-10-26T17:18:03.985274+08:00"
+    },
+    {
+      "name": "SRSAudioSandbox",
+      "event": "2026-10-26T08:18:23.921175+08:00",
+      "enqueued": "2026-10-26T08:18:23.939829+08:00",
+      "sent": "2026-10-26T17:18:03.343677+08:00"
+    }
+  ],
+  "delayed_candidate_flags": {
+    "first_seen_baseline": "2026-09-04T15:40:57.573740+00:00",
+    "first_seen_announced": true
+  },
+  "text_logs": {
+    "notifier.err.log": {
+      "first": "2026-10-20 18:58:58",
+      "last": "2026-10-26 22:38:04",
+      "exception_classes": {
+        "RuntimeError": 1
+      },
+      "restart_mentions": 0,
+      "today_worker_started_at_local": "2026-10-26 17:17:57"
+    },
+    "scheduler-stderr.log": {
+      "first": "2026-10-09 20:08:23",
+      "last": "2026-10-09 22:51:01",
+      "exception_classes": {
+        "NameError": 2029
+      },
+      "restart_mentions": 0,
+      "NameError_urlparse_count": 2029
+    },
+    "watchdog.log": {
+      "first": "2026-09-27 00:34:51",
+      "last": "2026-10-26 22:42:38",
+      "exception_classes": {},
+      "restart_mentions": 29
+    }
+  }
+}

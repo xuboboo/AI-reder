@@ -14,7 +14,7 @@ from fastapi import Cookie, Depends, Header, HTTPException, Request, Security, s
 from fastapi.security import APIKeyHeader
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
@@ -283,24 +283,23 @@ async def get_open_api_key(
     if not allowed_scopes.intersection(scopes):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="此 API Key 无权访问开放数据接口")
 
-    limit = settings.open_api_rate_limit_per_hour
-    allowed, retry_after, count, window_start = await _consume_rate_window(session, row.id, limit)
+    limit = row.rate_limit_per_hour if row.rate_limit_per_hour is not None else settings.open_api_rate_limit_per_hour
     request.state.open_rate_limit = {
-        "key_id": row.id,
-        "limit": limit,
-        "count": count,
-        "window_started_at": window_start,
+        "key_id": row.id, "limit": limit, "count": 0,
+        "window_started_at": utcnow().replace(minute=0, second=0, microsecond=0),
     }
-    row.last_used_at = utcnow()
     try:
-        # Counted in its own commit so handler failures cannot erase the
-        # quota accounting, mirroring last_used_at in get_current_user.
+        allowed, retry_after, count, window_start = await _consume_rate_window(session, row.id, limit)
+        request.state.open_rate_limit.update(count=count, window_started_at=window_start)
+        row.last_used_at = utcnow()
         await session.commit()
     except Exception:
-        # Quota accounting must never take the data API down; fail open.
         await session.rollback()
-        logger.exception("open-api rate window commit failed; failing open")
-        allowed, retry_after = True, None
+        # Never return an expired ORM instance after rollback or serve a
+        # request whose durable quota accounting failed.
+        logger.exception("open-api quota accounting unavailable")
+        raise HTTPException(status_code=503, detail="调用配额暂不可用，请稍后重试",
+                            headers={"Retry-After": "1"}) from None
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -320,25 +319,28 @@ async def _consume_rate_window(
     Returns (allowed, retry_after, current_count, window_started_at): the
     count and window feed the X-RateLimit-* headers and the 304 compensation
     in app.external_api. Windows align to clock hours so the reset point is
-    predictable for consumers. Counting is best-effort under concurrent
-    writers (SELECT then increment); the quota is a protective bound, not an
-    exact ledger.
+    predictable for consumers. The upsert increments in the database, so
+    concurrent API workers cannot overwrite each other's accounting.
     """
     now = utcnow()
     window_start = now.replace(minute=0, second=0, microsecond=0)
     if limit_per_hour <= 0:
         return True, 0, 0, window_start
-    row = await session.get(ApiKeyRateWindow, api_key_id)
-    if row is None:
-        session.add(ApiKeyRateWindow(api_key_id=api_key_id, window_started_at=window_start, request_count=1))
-        count = 1
-    elif ensure_utc(row.window_started_at) < window_start:
-        row.window_started_at = window_start
-        row.request_count = 1
-        count = 1
+    if session.get_bind().dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
     else:
-        row.request_count += 1
-        count = row.request_count
+        from sqlalchemy.dialects.sqlite import insert
+    statement = insert(ApiKeyRateWindow).values(
+        api_key_id=api_key_id, window_started_at=window_start, request_count=1,
+    ).on_conflict_do_update(
+        index_elements=[ApiKeyRateWindow.api_key_id],
+        set_={
+            "window_started_at": window_start,
+            "request_count": case((ApiKeyRateWindow.window_started_at < window_start, 1),
+                                  else_=ApiKeyRateWindow.request_count + 1),
+        },
+    ).returning(ApiKeyRateWindow.request_count)
+    count = (await session.execute(statement)).scalar_one()
     if count <= limit_per_hour:
         return True, 0, count, window_start
     retry_after = max(1, int((window_start + timedelta(hours=1) - now).total_seconds()))

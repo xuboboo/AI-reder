@@ -42,7 +42,7 @@ class HtmlResolver:
 
     async def resolve(self, context: ResolverContext) -> list[CandidateObservation]:
         url = str(context.item.source_ref)
-        response = await safe_get(context.client, url, allowed_ports=set(context.settings.custom_source_allowed_ports), allow_private_networks=context.settings.allow_private_source_urls)
+        response = await safe_get(context.client, url, allowed_ports=set(context.settings.custom_source_allowed_ports), allow_private_networks=context.settings.allow_private_source_urls, max_response_bytes=context.settings.resolver_max_response_bytes)
         response.raise_for_status()
         if len(response.content) > context.settings.resolver_max_response_bytes:
             raise ValueError("HTML 响应超过大小限制")

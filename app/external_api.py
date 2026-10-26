@@ -45,7 +45,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse
-from sqlalchemy import desc, func, select, tuple_
+from sqlalchemy import desc, func, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -582,9 +582,10 @@ async def list_subscriptions(
 
 @router.post("/subscriptions", response_model=OpenSubscriptionCreated, status_code=200, summary="创建订阅")
 async def create_subscription(
-    data: OpenSubscriptionCreate, key: _WEBHOOK_KEY, session: _SESSION, settings: _SETTINGS
+    data: OpenSubscriptionCreate, response: Response, key: _WEBHOOK_KEY, session: _SESSION, settings: _SETTINGS
 ) -> OpenSubscriptionCreated:
     _require_subscriptions_enabled(settings)
+    response.headers["Cache-Control"] = "no-store"
     # SSRF guard, creation time (hard constraint): http/https only, hostname
     # screened, literal and DNS-resolved addresses must be global — the same
     # app/services/url_safety.py chain the delivery path enforces per hop.
@@ -597,6 +598,16 @@ async def create_subscription(
     if bad_sources:
         raise _error(400, "unknown_source", f"未知来源：{bad_sources[0]}，可用值见 /sources")
     name = data.name.strip()
+
+    # Serialize subscription count + INSERT with revocation and scope edits.
+    # Auth committed before DNS validation; reload under the lock so a Key
+    # revoked/expired while validation ran cannot create another subscription.
+    locked_key = await session.scalar(select(ApiKey).where(ApiKey.id == key.id)
+                                      .with_for_update().execution_options(populate_existing=True))
+    if (locked_key is None or not locked_key.is_active
+            or (locked_key.expires_at is not None and ensure_utc(locked_key.expires_at) <= utcnow())
+            or not {API_KEY_SCOPE_CATALOG_WEBHOOK, API_KEY_SCOPE_FULL}.intersection(api_key_scopes(locked_key))):
+        raise _error(401, "unauthorized", "无效 API Key")
 
     # Quota is checked AFTER payload safety/duplicate validation so callers get
     # the actionable error (a bad URL is bad regardless of remaining quota).
@@ -752,12 +763,15 @@ async def _compensate_304(key_id: str, window_started_at: datetime) -> None:
         # app_db.SessionLocal is read lazily: tests rebind it on the module and
         # the api service builds it from DATABASE_URL at import.
         async with app_db.SessionLocal() as session:
-            row = await session.get(ApiKeyRateWindow, key_id)
-            if row is None or row.request_count <= 0:
+            if ensure_utc(window_started_at) != current_window:
                 return
-            if ensure_utc(row.window_started_at) != current_window:
-                return
-            row.request_count -= 1
+            await session.execute(
+                update(ApiKeyRateWindow).where(
+                    ApiKeyRateWindow.api_key_id == key_id,
+                    ApiKeyRateWindow.window_started_at == current_window,
+                    ApiKeyRateWindow.request_count > 0,
+                ).values(request_count=ApiKeyRateWindow.request_count - 1)
+            )
             await session.commit()
     except Exception:
         # Compensation is best-effort, matching the fail-open counting design.
@@ -802,6 +816,7 @@ async def _write_open_access_log(
                 ApiRequestLog(
                     api_key_id=str(info["key_id"]) if info else None,
                     method=request.method[:8],
+                    request_id=getattr(request.state, "open_request_id", None),
                     path=request.url.path[:500],
                     status_code=status_code,
                     duration_ms=max(0, duration_ms),
@@ -816,10 +831,20 @@ async def _write_open_access_log(
 
 async def _open_access_log(request: Request, call_next):
     started = time.perf_counter()
-    response = await call_next(request)
+    # Generate correlation IDs server-side; never persist arbitrary header
+    # content or credentials accidentally supplied as a request ID.
+    request.state.open_request_id = uuid_module.uuid4().hex
+    try:
+        response = await call_next(request)
+    except Exception:
+        if _is_open_path(request.url.path) and request.url.path != _PING_PATH:
+            await _write_open_access_log(request, 500, int((time.perf_counter() - started) * 1000),
+                                         getattr(request.state, "open_rate_limit", None))
+        raise
     try:
         path = request.url.path
         if _is_open_path(path) and path != _PING_PATH:
+            response.headers["X-Request-ID"] = request.state.open_request_id
             info = getattr(request.state, "open_rate_limit", None)
             duration_ms = int((time.perf_counter() - started) * 1000)
             await _write_open_access_log(request, response.status_code, duration_ms, info)
@@ -843,6 +868,7 @@ _STATUS_CODE_MAP = {
     410: "gone",
     422: "validation_error",
     429: "rate_limited",
+    503: "service_unavailable",
     500: "internal_error",
     503: "service_unavailable",
 }
@@ -874,7 +900,7 @@ def _install_error_envelope(app) -> None:
         # Contract (5.4): open-surface errors carry X-Request-ID. The global
         # middleware sets one too; this guards the envelope on its own.
         merged = dict(headers or {})
-        merged.setdefault("X-Request-ID", request.headers.get("x-request-id") or uuid_module.uuid4().hex)
+        merged.setdefault("X-Request-ID", getattr(request.state, "open_request_id", None) or uuid_module.uuid4().hex)
         return merged
 
     @app.exception_handler(StarletteHTTPException)

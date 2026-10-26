@@ -25,6 +25,34 @@ from app.models import (
 NOW = datetime(2026, 9, 3, 12, 0, 0, tzinfo=timezone.utc)
 
 
+async def test_observation_cleanup_runs_after_duplicate_cleanup(monkeypatch):
+    import contextlib
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(maintenance, "get_settings", lambda: Settings(_env_file=None, quality_report_enabled=False))
+    monkeypatch.setattr(maintenance, "utcnow", lambda: NOW)
+    calls = {}
+    for name in ["init_db", "recover_stale_tasks", "recover_stale_monitor_checks", "recover_source_leases", "verify_source_detail_links", "recover_dead_detail_links", "deactivate_duplicate_copies", "check_backup_freshness", "alert_dead_letters", "prune_version_observations", "prune_snapshot_files", "reconcile_targeted_watch"]:
+        calls[name] = AsyncMock(return_value=0)
+        monkeypatch.setattr(maintenance, name, calls[name])
+    monkeypatch.setattr(maintenance, "cleanup_history", AsyncMock(return_value={}))
+    monkeypatch.setattr(maintenance, "rotate_logs", lambda: 0)
+    @contextlib.asynccontextmanager
+    async def heartbeat(*args, **kwargs):
+        yield
+    monkeypatch.setattr(maintenance, "heartbeat_context", heartbeat)
+    sleeps = 0
+    async def sleep(delay):
+        nonlocal sleeps
+        sleeps += 1
+        if sleeps == 2:
+            raise maintenance.asyncio.CancelledError
+    monkeypatch.setattr(maintenance.asyncio, "sleep", sleep)
+    with pytest.raises(maintenance.asyncio.CancelledError):
+        await maintenance.main()
+    calls["deactivate_duplicate_copies"].assert_awaited_once()
+    calls["prune_version_observations"].assert_awaited_once()
+
+
 @pytest.fixture
 async def db_engine():
     engine = create_async_engine(

@@ -128,11 +128,14 @@ async def main():
                 if watch is None:
                     session.add(WatchedItem(
                         source="qihoo360", store_item_id=sid, name=info["name"],
+                        listing_id=(existing or listing).id,
                     ))
                     added_w += 1
                 elif watch.is_active is False:
                     watch.is_active = True
                     added_w += 1
+                if watch is not None:
+                    watch.listing_id = (existing or listing).id
                 await session.commit()
                 await asyncio.sleep(0.1)
         print(f"\n完成: 新增 listings={added_l}, watch={added_w}")

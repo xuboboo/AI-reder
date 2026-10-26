@@ -1,0 +1,189 @@
+{
+  "live_parallel_quota": {
+    "requests": 8,
+    "allowed": 2,
+    "limited": 6
+  },
+  "live_rotation_expiry_revocation": true,
+  "live_log_cleanup": {
+    "preview": 5003,
+    "first_deleted": 5000,
+    "remaining_after_first": 3,
+    "second_deleted": 3,
+    "foreign_log_preserved": true,
+    "quota_preserved": true
+  },
+  "live_channel_provenance": {
+    "foreign_binding_rejected": true,
+    "orphan_disabled_on_revoke": true
+  },
+  "all_live_checks_passed": true,
+  "temporary_workspaces_removed": true,
+  "http_requests": [
+    {
+      "method": "GET",
+      "path": "/ready",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api-governance/overview",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api-keys",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/open/meta",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/open/meta",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/open/meta",
+      "status": 429
+    },
+    {
+      "method": "GET",
+      "path": "/open/meta",
+      "status": 429
+    },
+    {
+      "method": "GET",
+      "path": "/open/meta",
+      "status": 429
+    },
+    {
+      "method": "GET",
+      "path": "/open/meta",
+      "status": 429
+    },
+    {
+      "method": "GET",
+      "path": "/open/meta",
+      "status": 429
+    },
+    {
+      "method": "GET",
+      "path": "/open/meta",
+      "status": 429
+    },
+    {
+      "method": "POST",
+      "path": "/api-keys/4eabe6e1-6016-43b4-86d7-c47a74bd6b3c/rotate",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/open/meta",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "path": "/open/meta",
+      "status": 429
+    },
+    {
+      "method": "PATCH",
+      "path": "/api-keys/4eabe6e1-6016-43b4-86d7-c47a74bd6b3c",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/open/meta",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/open/meta",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "path": "/api-keys/4eabe6e1-6016-43b4-86d7-c47a74bd6b3c/enable",
+      "status": 409
+    },
+    {
+      "method": "PATCH",
+      "path": "/api-keys/4eabe6e1-6016-43b4-86d7-c47a74bd6b3c",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/open/meta",
+      "status": 200
+    },
+    {
+      "method": "DELETE",
+      "path": "/api-keys/4eabe6e1-6016-43b4-86d7-c47a74bd6b3c",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/open/meta",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "path": "/api-keys/4eabe6e1-6016-43b4-86d7-c47a74bd6b3c/enable",
+      "status": 200
+    },
+    {
+      "method": "PATCH",
+      "path": "/api-keys/4eabe6e1-6016-43b4-86d7-c47a74bd6b3c",
+      "status": 404
+    },
+    {
+      "method": "POST",
+      "path": "/api-keys/4eabe6e1-6016-43b4-86d7-c47a74bd6b3c/rotate",
+      "status": 404
+    },
+    {
+      "method": "GET",
+      "path": "/api-request-logs?api_key_id=anonymous",
+      "status": 403
+    },
+    {
+      "method": "GET",
+      "path": "/api-governance/log-export?api_key_id=anonymous",
+      "status": 403
+    },
+    {
+      "method": "POST",
+      "path": "/watch-rules",
+      "status": 422
+    },
+    {
+      "method": "POST",
+      "path": "/api-governance/log-cleanup",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api-governance/log-cleanup",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api-governance/log-cleanup",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api-governance/log-export",
+      "status": 200
+    },
+    {
+      "method": "DELETE",
+      "path": "/api-keys/4eabe6e1-6016-43b4-86d7-c47a74bd6b3c",
+      "status": 200
+    }
+  ]
+}

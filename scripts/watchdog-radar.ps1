@@ -1,91 +1,62 @@
-# watchdog-radar.ps1 - 5-minute crash guard for the collector stack.
-#
-# 2026-09-24 incident: the scheduler (and the workers with it) died and
-# nothing restarted them - discovery froze ~21h until a manual restart. This
-# script runs from Task Scheduler (register-watchdog.ps1) every 5 minutes:
-# when the collector scheduler or the maintenance worker is missing, it
-# invokes the matching restart script (which drains via the stop-file
-# protocol first, so a graceful restart never orphans run rows).
-#
-# Self-kill safety: process matching filters on python.exe only; this script
-# is powershell.exe and never matches its own query. The restart scripts it
-# invokes use the same python-only matching.
-#
-# Restart-storm safety: a per-component 10-minute cooldown stamp prevents a
-# crash loop from restarting every 5 minutes forever.
-#
-# Unregister: Unregister-ScheduledTask -TaskName RadarWatchdog -Confirm:$false
-$ErrorActionPreference = "Continue"
+# Local stack recovery. Process ownership + DB heartbeat, never quiet log age.
+param([switch]$PlanOnly, [string]$OnlyService)
+$ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$logFile = Join-Path $root "logs\watchdog.log"
-$cooldownMinutes = 10
-
-function Write-WatchdogLog([string]$message) {
-    try {
-        $logDir = Split-Path $logFile -Parent
-        if (-not (Test-Path $logDir)) {
-            New-Item -ItemType Directory -Path $logDir -Force | Out-Null
-        }
-        if ((Test-Path $logFile) -and ((Get-Item $logFile).Length -gt 1MB)) {
-            Remove-Item $logFile -Force  # rotate: watchdog chatter stays small
-        }
-        Add-Content -Path $logFile -Value ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $message)
-    }
-    catch { }
-}
-
-function Test-PythonRunning([string]$pattern) {
-    $procs = @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" |
-        Where-Object { $_.CommandLine -match $pattern })
-    return ($procs.Count -gt 0)
-}
-
-function Test-RestartCooldown([string]$component) {
-    # Touch-style stamp: returns $true (and records now) only when the last
-    # restart attempt for this component is older than the cooldown window.
-    $stamp = Join-Path $root ("logs\watchdog.{0}.last" -f $component)
-    if (Test-Path $stamp) {
-        $last = (Get-Item $stamp).LastWriteTime
-        if (((Get-Date) - $last).TotalMinutes -lt $cooldownMinutes) {
-            Write-WatchdogLog ("{0} restart skipped: cooldown active (last attempt {1:HH:mm:ss})" -f $component, $last)
-            return $false
-        }
-    }
-    Set-Content -Path $stamp -Value (Get-Date -Format o)
-    return $true
-}
-
-if (-not (Test-PythonRunning 'app\.scheduler')) {
-    if (Test-RestartCooldown "scheduler") {
-        Write-WatchdogLog "scheduler process missing; invoking restart-scheduler.ps1"
-        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "restart-scheduler.ps1") | Out-Null
-        Write-WatchdogLog "scheduler restart attempted"
-    }
-}
-else {
-    # 审计 D14：进程在但可能挂死——调度器日志（httpx 访问流水）连续
-    # 90 分钟无写入即视为 hang，走冷却重启。正常全量爬取的日志间隔
-    # 远小于 1 分钟，90 分钟阈值不会误伤慢轮次。
-    $schedLog = Join-Path $root "logs\collector_scheduler.err.log"
-    # PS 5.1 不支持 && 分隔符（计划任务跑的是 Windows PowerShell），改用 -and。
-    $logStale = (Test-Path $schedLog) -and (((Get-Date) - (Get-Item $schedLog).LastWriteTime).TotalMinutes -gt 90)
-    if ($logStale) {
-        if (Test-RestartCooldown "scheduler") {
-            Write-WatchdogLog "scheduler alive but log stale >90min; invoking restart-scheduler.ps1"
-            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "restart-scheduler.ps1") | Out-Null
-            Write-WatchdogLog "scheduler stale-log restart attempted"
+Set-Location $root
+. (Join-Path $PSScriptRoot '_stack_lock.ps1')
+. (Join-Path $PSScriptRoot '_service_guard.ps1')
+$stackMutex = Enter-RadarStackLock
+if ($null -eq $stackMutex) { Write-Output 'stack operation in progress; skipped'; return }
+try {
+    $python = (Resolve-Path '.venv\Scripts\python.exe').Path
+    $snapshot = Get-RadarHeartbeatSnapshot $python
+    $services = Get-RadarServices
+    if ($OnlyService -and -not $services.Contains($OnlyService)) { throw 'Unknown service' }
+    $failed = $false
+    foreach ($name in $services.Keys) {
+        if ($OnlyService -and $name -ne $OnlyService) { continue }
+        $module = $services[$name]
+        $processes = @(Get-RadarServiceProcesses $root $module)
+        $reason = Get-RadarRecoveryReason $processes $snapshot
+        if (-not $reason) { continue }
+        Write-RadarGuardLog $root "$name needs recovery: $reason (plan_only=$PlanOnly)"
+        if ($PlanOnly) { Write-Output "$name : $reason"; continue }
+        if (-not (Test-RadarRecoveryCooldown $root $name)) { continue }
+        try {
+            if ($name -eq 'collector_scheduler') {
+                # Preserve its cooperative drain and lease reconciliation.
+                & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'restart-scheduler.ps1') | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw 'scheduler restart failed' }
+            } else {
+                # Children first, then launchers; only checked project processes.
+                foreach ($process in ($processes | Sort-Object CreationDate -Descending)) {
+                    Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+                }
+                if ($processes.Count) { Start-Sleep -Seconds 1 }
+                $arguments = @('-m', 'app.service_launcher', '--module', $module, '--log-name', $name)
+                if ($name -eq 'api') { $arguments += @('--', 'app.main:app', '--host', '127.0.0.1', '--port', '8000', '--proxy-headers', '--forwarded-allow-ips=127.0.0.1') }
+                $newProcess = Start-Process -FilePath $python -ArgumentList $arguments -WorkingDirectory $root -PassThru -WindowStyle Hidden
+                Set-RadarServicePid $root $name $newProcess.Id
+            }
+            $ready = $false
+            $deadline = (Get-Date).AddSeconds(40)
+            do {
+                Start-Sleep -Seconds 2
+                $current = @(Get-RadarServiceProcesses $root $module)
+                $health = Get-RadarHeartbeatSnapshot $python
+                if ($current.Count -gt 0 -and $health.available -and (Test-RadarFreshHeartbeat $current $health)) { $ready = $true; break }
+            } while ((Get-Date) -lt $deadline)
+            if (-not $ready) { throw 'fresh process heartbeat not confirmed' }
+            Write-RadarGuardLog $root "$name recovery verified by fresh heartbeat"
+            Write-Output "$name recovered"
+        } catch {
+            $failed = $true
+            Write-RadarGuardLog $root "$name recovery failed: $($_.Exception.Message)"
         }
     }
+    Write-RadarGuardLog $root "guard completed; heartbeat_database=$($snapshot.available) failed=$failed"
+    if ($failed) { exit 1 }
+} finally {
+    $stackMutex.ReleaseMutex()
+    $stackMutex.Dispose()
 }
-
-if (-not (Test-PythonRunning 'app\.workers\.maintenance')) {
-    if (Test-RestartCooldown "maintenance") {
-        Write-WatchdogLog "maintenance worker missing; invoking restart-maintenance.ps1"
-        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "restart-maintenance.ps1") | Out-Null
-        Write-WatchdogLog "maintenance restart attempted"
-    }
-}
-
-$schedulerAlive = Test-PythonRunning 'app\.scheduler'
-$maintenanceAlive = Test-PythonRunning 'app\.workers\.maintenance'
-Write-WatchdogLog ("status: scheduler={0} maintenance={1}" -f $schedulerAlive, $maintenanceAlive)

@@ -1,0 +1,415 @@
+{
+  "watch_interval_minutes": 120,
+  "clock": [
+    {
+      "sampled_at": "2026-10-26 14:40:35.084305+00:00"
+    }
+  ],
+  "target_coverage": [
+    {
+      "source": "lenovo",
+      "targets": 51,
+      "verified_within_120m": 51,
+      "overdue": 0,
+      "unverified": 0,
+      "oldest_verified_age_minutes": "76.0237406000000000"
+    },
+    {
+      "source": "qihoo360",
+      "targets": 70,
+      "verified_within_120m": 63,
+      "overdue": 7,
+      "unverified": 0,
+      "oldest_verified_age_minutes": "170.0105787666666667"
+    },
+    {
+      "source": "tencent",
+      "targets": 74,
+      "verified_within_120m": 70,
+      "overdue": 0,
+      "unverified": 4,
+      "oldest_verified_age_minutes": "57.3875171000000000"
+    }
+  ],
+  "overdue_examples": [
+    {
+      "source": "qihoo360",
+      "name": "WinRAR",
+      "store_item_id": "15",
+      "detail_verified_at": "2026-10-26 11:50:34.449579+00:00",
+      "age_minutes": "170.0105787666666667"
+    },
+    {
+      "source": "qihoo360",
+      "name": "Firefox火狐浏览器 64位",
+      "store_item_id": "104799695",
+      "detail_verified_at": "2026-10-26 11:51:02.603192+00:00",
+      "age_minutes": "169.5413518833333333"
+    },
+    {
+      "source": "qihoo360",
+      "name": "Everything",
+      "store_item_id": "10202",
+      "detail_verified_at": "2026-10-26 11:53:24.791361+00:00",
+      "age_minutes": "167.1715490666666667"
+    },
+    {
+      "source": "qihoo360",
+      "name": "Winstep Nexus",
+      "store_item_id": "102007232",
+      "detail_verified_at": "2026-10-26 11:53:36.801883+00:00",
+      "age_minutes": "166.9713737000000000"
+    },
+    {
+      "source": "qihoo360",
+      "name": "思源黑体",
+      "store_item_id": "104271340",
+      "detail_verified_at": "2026-10-26 11:56:53.850166+00:00",
+      "age_minutes": "163.6872356500000000"
+    },
+    {
+      "source": "qihoo360",
+      "name": "微信",
+      "store_item_id": "600001358",
+      "detail_verified_at": "2026-10-26 12:03:22.489000+00:00",
+      "age_minutes": "157.2099217500000000"
+    },
+    {
+      "source": "qihoo360",
+      "name": "Snipaste 32位",
+      "store_item_id": "1900014055",
+      "detail_verified_at": "2026-10-26 12:03:36.099489+00:00",
+      "age_minutes": "156.9830802666666667"
+    }
+  ],
+  "recent_runs": [
+    {
+      "source": "lenovo",
+      "status": "RUNNING",
+      "started_at": "2026-10-26 14:34:45.813102+00:00",
+      "finished_at": null,
+      "duration_minutes": null,
+      "fetched_count": 3309,
+      "error_count": 0
+    },
+    {
+      "source": "tencent",
+      "status": "RUNNING",
+      "started_at": "2026-10-26 14:34:45.812102+00:00",
+      "finished_at": null,
+      "duration_minutes": null,
+      "fetched_count": 0,
+      "error_count": 0
+    },
+    {
+      "source": "qihoo360",
+      "status": "RUNNING",
+      "started_at": "2026-10-26 14:34:45.811103+00:00",
+      "finished_at": null,
+      "duration_minutes": null,
+      "fetched_count": 0,
+      "error_count": 0
+    },
+    {
+      "source": "lenovo",
+      "status": "SUCCEEDED",
+      "started_at": "2026-10-26 13:39:29.470267+00:00",
+      "finished_at": "2026-10-26 14:07:16.711783+00:00",
+      "duration_minutes": "27.7873586000000000",
+      "fetched_count": 4617,
+      "error_count": 0
+    },
+    {
+      "source": "lenovo",
+      "status": "SUCCEEDED",
+      "started_at": "2026-10-26 12:39:30.532368+00:00",
+      "finished_at": "2026-10-26 13:07:49.984233+00:00",
+      "duration_minutes": "28.3241977500000000",
+      "fetched_count": 4617,
+      "error_count": 0
+    },
+    {
+      "source": "qihoo360",
+      "status": "SUCCEEDED",
+      "started_at": "2026-10-26 12:39:30.518362+00:00",
+      "finished_at": "2026-10-26 14:09:57.925756+00:00",
+      "duration_minutes": "90.4567899000000000",
+      "fetched_count": 20727,
+      "error_count": 0
+    },
+    {
+      "source": "tencent",
+      "status": "SUCCEEDED",
+      "started_at": "2026-10-26 12:39:30.517363+00:00",
+      "finished_at": "2026-10-26 13:43:01.138014+00:00",
+      "duration_minutes": "63.5103441833333333",
+      "fetched_count": 38919,
+      "error_count": 0
+    },
+    {
+      "source": "qihoo360",
+      "status": "FAILED",
+      "started_at": "2026-10-26 12:20:12.326086+00:00",
+      "finished_at": "2026-10-26 12:39:29.874218+00:00",
+      "duration_minutes": "19.2924688666666667",
+      "fetched_count": 18613,
+      "error_count": 0
+    },
+    {
+      "source": "tencent",
+      "status": "FAILED",
+      "started_at": "2026-10-26 12:20:12.326086+00:00",
+      "finished_at": "2026-10-26 12:39:29.874218+00:00",
+      "duration_minutes": "19.2924688666666667",
+      "fetched_count": 0,
+      "error_count": 0
+    },
+    {
+      "source": "lenovo",
+      "status": "FAILED",
+      "started_at": "2026-10-26 12:20:12.325088+00:00",
+      "finished_at": "2026-10-26 12:39:29.874218+00:00",
+      "duration_minutes": "19.2924855000000000",
+      "fetched_count": 4086,
+      "error_count": 0
+    },
+    {
+      "source": "lenovo",
+      "status": "FAILED",
+      "started_at": "2026-10-26 12:09:26.794681+00:00",
+      "finished_at": "2026-10-26 12:20:17.128833+00:00",
+      "duration_minutes": "10.8389025333333333",
+      "fetched_count": 3262,
+      "error_count": 0
+    },
+    {
+      "source": "qihoo360",
+      "status": "FAILED",
+      "started_at": "2026-10-26 12:09:26.793673+00:00",
+      "finished_at": "2026-10-26 12:20:17.128833+00:00",
+      "duration_minutes": "10.8389193333333333",
+      "fetched_count": 0,
+      "error_count": 0
+    },
+    {
+      "source": "tencent",
+      "status": "FAILED",
+      "started_at": "2026-10-26 12:09:26.782165+00:00",
+      "finished_at": "2026-10-26 12:20:17.128833+00:00",
+      "duration_minutes": "10.8391111333333333",
+      "fetched_count": 0,
+      "error_count": 0
+    },
+    {
+      "source": "lenovo",
+      "status": "FAILED",
+      "started_at": "2026-10-26 12:04:39.640657+00:00",
+      "finished_at": "2026-10-26 12:13:29.836378+00:00",
+      "duration_minutes": "8.8365953500000000",
+      "fetched_count": 3241,
+      "error_count": 0
+    },
+    {
+      "source": "tencent",
+      "status": "FAILED",
+      "started_at": "2026-10-26 12:04:39.640657+00:00",
+      "finished_at": "2026-10-26 12:13:29.836378+00:00",
+      "duration_minutes": "8.8365953500000000",
+      "fetched_count": 0,
+      "error_count": 0
+    },
+    {
+      "source": "qihoo360",
+      "status": "FAILED",
+      "started_at": "2026-10-26 12:04:39.639658+00:00",
+      "finished_at": "2026-10-26 12:13:29.836378+00:00",
+      "duration_minutes": "8.8366120000000000",
+      "fetched_count": 0,
+      "error_count": 0
+    },
+    {
+      "source": "lenovo",
+      "status": "SUCCEEDED",
+      "started_at": "2026-10-26 11:10:12.640013+00:00",
+      "finished_at": "2026-10-26 11:38:09.843181+00:00",
+      "duration_minutes": "27.9533861333333333",
+      "fetched_count": 4617,
+      "error_count": 0
+    },
+    {
+      "source": "qihoo360",
+      "status": "SUCCEEDED",
+      "started_at": "2026-10-26 10:10:13.650026+00:00",
+      "finished_at": "2026-10-26 11:41:16.905459+00:00",
+      "duration_minutes": "91.0542572166666667",
+      "fetched_count": 20812,
+      "error_count": 0
+    }
+  ],
+  "source_state": [
+    {
+      "source": "qihoo360",
+      "health_status": "HEALTHY",
+      "lease_owner": "DESKTOP-ETAC0OG:19136:1793025282.651:befd1266",
+      "lease_expires_at": "2026-10-26 17:04:45.810101+00:00",
+      "cooldown_until": null
+    },
+    {
+      "source": "tencent",
+      "health_status": "HEALTHY",
+      "lease_owner": "DESKTOP-ETAC0OG:19136:1793025282.651:0f097193",
+      "lease_expires_at": "2026-10-26 17:04:45.812102+00:00",
+      "cooldown_until": null
+    },
+    {
+      "source": "lenovo",
+      "health_status": "HEALTHY",
+      "lease_owner": "DESKTOP-ETAC0OG:19136:1793025282.651:bed2b09b",
+      "lease_expires_at": "2026-10-26 17:04:45.813102+00:00",
+      "cooldown_until": null
+    }
+  ],
+  "latest_version_events": [
+    {
+      "name": "明日方舟:终末地",
+      "source": "lenovo",
+      "old_version": "1.5.0.1504",
+      "new_version": "1.6.0.1604",
+      "created_at": "2026-10-26 14:37:53.011915+00:00",
+      "catalog_date": "2026-10-26 20:48:00+00:00"
+    },
+    {
+      "name": "kimi 智能助手",
+      "source": "qihoo360",
+      "old_version": "3.2.15",
+      "new_version": "3.2.20",
+      "created_at": "2026-10-26 14:20:07.119705+00:00",
+      "catalog_date": "2026-10-23 00:00:00+00:00"
+    },
+    {
+      "name": "王者天下",
+      "source": "qihoo360",
+      "old_version": "1.0.0.1013",
+      "new_version": "2.0.0.1005",
+      "created_at": "2026-10-26 13:16:20.300379+00:00",
+      "catalog_date": "2026-10-26 00:00:00+00:00"
+    },
+    {
+      "name": "GitHub Desktop",
+      "source": "qihoo360",
+      "old_version": "3.6.6",
+      "new_version": "3.6.9",
+      "created_at": "2026-10-26 13:16:18.739735+00:00",
+      "catalog_date": "2026-10-26 00:00:00+00:00"
+    },
+    {
+      "name": "可牛记账",
+      "source": "qihoo360",
+      "old_version": "6.60.19",
+      "new_version": "6.60.22",
+      "created_at": "2026-10-26 13:16:13.872249+00:00",
+      "catalog_date": "2026-10-26 00:00:00+00:00"
+    },
+    {
+      "name": "可牛英语",
+      "source": "qihoo360",
+      "old_version": "1.10.1",
+      "new_version": "1.10.5",
+      "created_at": "2026-10-26 13:16:11.875077+00:00",
+      "catalog_date": "2026-10-26 00:00:00+00:00"
+    }
+  ],
+  "watch_logs_since_2039": {
+    "tencent": {
+      "passes": 120,
+      "busy_or_gated": 119,
+      "successful_passes": [
+        {
+          "at": "2026-10-26 22:05:22,012",
+          "source": "tencent",
+          "stats": {
+            "checked": 1021,
+            "changed": 1,
+            "failed": 0,
+            "skipped": 1
+          },
+          "path": "logs\\collector_scheduler.err.log",
+          "line": 74080
+        }
+      ],
+      "first_gate": {
+        "at": "2026-10-26 20:39:33,354",
+        "source": "tencent",
+        "stats": {
+          "checked": 0,
+          "changed": 0,
+          "failed": 0,
+          "skipped": -4
+        },
+        "path": "logs\\collector_scheduler.err.log",
+        "line": 62201
+      },
+      "last_gate": {
+        "at": "2026-10-26 22:40:01,818",
+        "source": "tencent",
+        "stats": {
+          "checked": 0,
+          "changed": 0,
+          "failed": 0,
+          "skipped": -4
+        },
+        "path": "logs\\collector_scheduler.err.log",
+        "line": 76211
+      }
+    },
+    "qihoo360": {
+      "passes": 104,
+      "busy_or_gated": 104,
+      "successful_passes": [],
+      "first_gate": {
+        "at": "2026-10-26 21:09:32,450",
+        "source": "qihoo360",
+        "stats": {
+          "checked": 0,
+          "changed": 0,
+          "failed": 0,
+          "skipped": -4
+        },
+        "path": "logs\\collector_scheduler.err.log",
+        "line": 67053
+      },
+      "last_gate": {
+        "at": "2026-10-26 22:09:42,778",
+        "source": "qihoo360",
+        "stats": {
+          "checked": 0,
+          "changed": 0,
+          "failed": 0,
+          "skipped": -4
+        },
+        "path": "logs\\collector_scheduler.err.log",
+        "line": 74343
+      }
+    },
+    "lenovo": {
+      "passes": 1,
+      "busy_or_gated": 0,
+      "successful_passes": [
+        {
+          "at": "2026-10-26 21:25:11,125",
+          "source": "lenovo",
+          "stats": {
+            "checked": 38,
+            "changed": 0,
+            "failed": 0,
+            "skipped": 0
+          },
+          "path": "logs\\collector_scheduler.err.log",
+          "line": 68794
+        }
+      ],
+      "first_gate": null,
+      "last_gate": null
+    }
+  }
+}

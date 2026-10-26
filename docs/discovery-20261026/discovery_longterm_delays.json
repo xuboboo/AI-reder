@@ -1,0 +1,549 @@
+{
+  "tencent": {
+    "daily_new_events": {
+      "2026-09-29": 1,
+      "2026-10-09": 6,
+      "2026-10-12": 1,
+      "2026-10-13": 9,
+      "2026-10-16": 1,
+      "2026-10-19": 1,
+      "2026-10-20": 1,
+      "2026-10-21": 4,
+      "2026-10-22": 2,
+      "2026-10-23": 6
+    },
+    "enqueue_to_sent_seconds": {
+      "n": 32,
+      "p50": 7.61,
+      "p95": 12.29,
+      "max": 134022.5
+    },
+    "event_to_enqueue_seconds": {
+      "n": 32,
+      "p50": 0.01,
+      "p95": 0.03,
+      "max": 0.06
+    },
+    "event_to_sent_over_1h": 1,
+    "enqueue_to_sent_over_1h": 1,
+    "worst_delivery": [
+      {
+        "name": "率土之滨",
+        "seen": "2026-10-16T02:26:52.719413+08:00",
+        "event": "2026-10-16T02:26:52.790691+08:00",
+        "enqueued": "2026-10-16T02:26:52.817696+08:00",
+        "sent": "2026-10-17T15:40:35.319898+08:00",
+        "candidate_to_event_hours": 0.0,
+        "event_to_enqueue_seconds": 0.03,
+        "enqueue_to_sent_seconds": 134022.5
+      },
+      {
+        "name": "疯狂大肠的复仇",
+        "seen": "2026-10-13T23:02:56.506900+08:00",
+        "event": "2026-10-13T23:02:56.526367+08:00",
+        "enqueued": "2026-10-13T23:02:56.530365+08:00",
+        "sent": "2026-10-13T23:03:08.824432+08:00",
+        "candidate_to_event_hours": 0.0,
+        "event_to_enqueue_seconds": 0.0,
+        "enqueue_to_sent_seconds": 12.29
+      },
+      {
+        "name": "神奇配对消除",
+        "seen": "2026-10-13T23:04:07.084202+08:00",
+        "event": "2026-10-13T23:04:07.110131+08:00",
+        "enqueued": "2026-10-13T23:04:07.122319+08:00",
+        "sent": "2026-10-13T23:04:19.367266+08:00",
+        "candidate_to_event_hours": 0.0,
+        "event_to_enqueue_seconds": 0.01,
+        "enqueue_to_sent_seconds": 12.24
+      }
+    ],
+    "worst_candidate": [
+      {
+        "name": "原始传奇",
+        "seen": "2026-09-29T00:07:35.959984+08:00",
+        "event": "2026-09-29T11:02:16.325755+08:00",
+        "enqueued": "2026-09-29T11:02:16.350280+08:00",
+        "sent": "2026-09-29T11:02:25.043905+08:00",
+        "candidate_to_event_hours": 10.91,
+        "event_to_enqueue_seconds": 0.02,
+        "enqueue_to_sent_seconds": 8.69
+      },
+      {
+        "name": "Coolmuster iCloud Backup Recovery",
+        "seen": "2026-10-09T15:26:39.623746+08:00",
+        "event": "2026-10-09T23:15:08.008916+08:00",
+        "enqueued": "2026-10-09T23:15:08.011918+08:00",
+        "sent": "2026-10-09T23:15:15.625213+08:00",
+        "candidate_to_event_hours": 7.81,
+        "event_to_enqueue_seconds": 0.0,
+        "enqueue_to_sent_seconds": 7.61
+      },
+      {
+        "name": "Coolmuster Data Erasure",
+        "seen": "2026-10-09T15:26:42.697942+08:00",
+        "event": "2026-10-09T23:15:08.142304+08:00",
+        "enqueued": "2026-10-09T23:15:08.145333+08:00",
+        "sent": "2026-10-09T23:15:17.284643+08:00",
+        "candidate_to_event_hours": 7.81,
+        "event_to_enqueue_seconds": 0.0,
+        "enqueue_to_sent_seconds": 9.14
+      }
+    ],
+    "last_7d": {
+      "events": 13,
+      "candidate_to_event_minutes": {
+        "n": 13,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "event_to_sent_seconds": {
+        "n": 13,
+        "p50": 3.68,
+        "p95": 10.74,
+        "max": 10.74
+      },
+      "runs": 89,
+      "statuses": {
+        "succeeded": 79,
+        "failed": 7,
+        "partial": 2,
+        "running": 1
+      },
+      "full_walks": 79,
+      "complete_gap_hours": {
+        "n": 78,
+        "p50": 2.0,
+        "p95": 2.49,
+        "max": 6.01
+      }
+    },
+    "last_3d": {
+      "events": 0,
+      "candidate_to_event_minutes": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "event_to_sent_seconds": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "runs": 42,
+      "statuses": {
+        "succeeded": 35,
+        "failed": 6,
+        "running": 1
+      },
+      "full_walks": 35,
+      "complete_gap_hours": {
+        "n": 34,
+        "p50": 2.0,
+        "p95": 2.49,
+        "max": 3.04
+      }
+    },
+    "last_1d": {
+      "events": 0,
+      "candidate_to_event_minutes": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "event_to_sent_seconds": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "runs": 17,
+      "statuses": {
+        "succeeded": 11,
+        "failed": 5,
+        "running": 1
+      },
+      "full_walks": 11,
+      "complete_gap_hours": {
+        "n": 10,
+        "p50": 2.0,
+        "p95": 3.04,
+        "max": 3.04
+      }
+    }
+  },
+  "qihoo360": {
+    "daily_new_events": {
+      "2026-09-29": 500,
+      "2026-10-01": 15,
+      "2026-10-11": 500,
+      "2026-10-13": 500,
+      "2026-10-14": 500,
+      "2026-10-15": 500,
+      "2026-10-17": 373,
+      "2026-10-18": 500,
+      "2026-10-19": 370
+    },
+    "enqueue_to_sent_seconds": {
+      "n": 3758,
+      "p50": 11.08,
+      "p95": 154828.6,
+      "max": 155460.59
+    },
+    "event_to_enqueue_seconds": {
+      "n": 3758,
+      "p50": 0.0,
+      "p95": 0.01,
+      "max": 2.2
+    },
+    "event_to_sent_over_1h": 873,
+    "enqueue_to_sent_over_1h": 873,
+    "worst_delivery": [
+      {
+        "name": "HP LaserJet Pro P1100 打印机系列全功能软件解决方案",
+        "seen": "2026-10-11T23:11:16.889880+08:00",
+        "event": "2026-10-15T20:23:19.025084+08:00",
+        "enqueued": "2026-10-15T20:23:19.038189+08:00",
+        "sent": "2026-10-17T15:34:19.630883+08:00",
+        "candidate_to_event_hours": 93.2,
+        "event_to_enqueue_seconds": 0.01,
+        "enqueue_to_sent_seconds": 155460.59
+      },
+      {
+        "name": "京瓷 Kyocera ECOSYS P2135d Universal Driver 4.2",
+        "seen": "2026-10-11T23:11:19.066026+08:00",
+        "event": "2026-10-15T20:23:24.992781+08:00",
+        "enqueued": "2026-10-15T20:23:25.009095+08:00",
+        "sent": "2026-10-17T15:34:20.234467+08:00",
+        "candidate_to_event_hours": 93.2,
+        "event_to_enqueue_seconds": 0.02,
+        "enqueue_to_sent_seconds": 155455.23
+      },
+      {
+        "name": "京瓷 Kyocera ECOSYS M1520h KXPS Driver 3.1.23.06",
+        "seen": "2026-10-11T23:11:20.990135+08:00",
+        "event": "2026-10-15T20:23:27.021390+08:00",
+        "enqueued": "2026-10-15T20:23:27.035898+08:00",
+        "sent": "2026-10-17T15:34:20.809224+08:00",
+        "candidate_to_event_hours": 93.2,
+        "event_to_enqueue_seconds": 0.01,
+        "enqueue_to_sent_seconds": 155453.77
+      }
+    ],
+    "worst_candidate": [
+      {
+        "name": "嘉嘉收租易",
+        "seen": "2026-10-11T23:31:15.841840+08:00",
+        "event": "2026-10-17T04:53:12.602565+08:00",
+        "enqueued": "2026-10-17T04:53:12.616149+08:00",
+        "sent": "2026-10-17T15:42:18.789533+08:00",
+        "candidate_to_event_hours": 125.37,
+        "event_to_enqueue_seconds": 0.01,
+        "enqueue_to_sent_seconds": 38946.17
+      },
+      {
+        "name": "当先前台POS系统",
+        "seen": "2026-10-11T23:31:19.753705+08:00",
+        "event": "2026-10-17T04:53:22.734279+08:00",
+        "enqueued": "2026-10-17T04:53:22.737282+08:00",
+        "sent": "2026-10-17T15:42:19.884265+08:00",
+        "candidate_to_event_hours": 125.37,
+        "event_to_enqueue_seconds": 0.0,
+        "enqueue_to_sent_seconds": 38937.15
+      },
+      {
+        "name": "格创网络网页封装EXE设置工具 PC版",
+        "seen": "2026-10-11T23:31:23.909335+08:00",
+        "event": "2026-10-17T04:53:30.779573+08:00",
+        "enqueued": "2026-10-17T04:53:30.782599+08:00",
+        "sent": "2026-10-17T15:42:20.985845+08:00",
+        "candidate_to_event_hours": 125.37,
+        "event_to_enqueue_seconds": 0.0,
+        "enqueue_to_sent_seconds": 38930.2
+      }
+    ],
+    "last_7d": {
+      "events": 0,
+      "candidate_to_event_minutes": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "event_to_sent_seconds": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "runs": 91,
+      "statuses": {
+        "succeeded": 82,
+        "failed": 8,
+        "running": 1
+      },
+      "full_walks": 82,
+      "complete_gap_hours": {
+        "n": 81,
+        "p50": 2.0,
+        "p95": 2.06,
+        "max": 3.38
+      }
+    },
+    "last_3d": {
+      "events": 0,
+      "candidate_to_event_minutes": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "event_to_sent_seconds": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "runs": 42,
+      "statuses": {
+        "succeeded": 35,
+        "failed": 6,
+        "running": 1
+      },
+      "full_walks": 35,
+      "complete_gap_hours": {
+        "n": 34,
+        "p50": 2.0,
+        "p95": 2.48,
+        "max": 3.05
+      }
+    },
+    "last_1d": {
+      "events": 0,
+      "candidate_to_event_minutes": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "event_to_sent_seconds": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "runs": 17,
+      "statuses": {
+        "succeeded": 11,
+        "failed": 5,
+        "running": 1
+      },
+      "full_walks": 11,
+      "complete_gap_hours": {
+        "n": 10,
+        "p50": 2.0,
+        "p95": 3.05,
+        "max": 3.05
+      }
+    }
+  },
+  "lenovo": {
+    "daily_new_events": {
+      "2026-09-27": 6,
+      "2026-09-28": 6,
+      "2026-09-29": 7,
+      "2026-09-30": 12,
+      "2026-10-01": 7,
+      "2026-10-02": 7,
+      "2026-10-03": 3,
+      "2026-10-04": 6,
+      "2026-10-05": 6,
+      "2026-10-06": 3,
+      "2026-10-07": 4,
+      "2026-10-08": 4,
+      "2026-10-09": 13,
+      "2026-10-10": 12,
+      "2026-10-11": 7,
+      "2026-10-12": 6,
+      "2026-10-13": 10,
+      "2026-10-14": 6,
+      "2026-10-15": 11,
+      "2026-10-16": 13,
+      "2026-10-17": 15,
+      "2026-10-18": 3,
+      "2026-10-19": 4,
+      "2026-10-20": 86,
+      "2026-10-21": 2,
+      "2026-10-22": 8,
+      "2026-10-23": 5,
+      "2026-10-24": 11,
+      "2026-10-26": 3
+    },
+    "enqueue_to_sent_seconds": {
+      "n": 286,
+      "p50": 7.26,
+      "p95": 31957.54,
+      "max": 111868.56
+    },
+    "event_to_enqueue_seconds": {
+      "n": 286,
+      "p50": 0.01,
+      "p95": 0.03,
+      "max": 0.05
+    },
+    "event_to_sent_over_1h": 31,
+    "enqueue_to_sent_over_1h": 31,
+    "worst_delivery": [
+      {
+        "name": "屏幕操作录制工具",
+        "seen": "2026-10-16T08:36:13.463422+08:00",
+        "event": "2026-10-16T08:36:13.490868+08:00",
+        "enqueued": "2026-10-16T08:36:13.501689+08:00",
+        "sent": "2026-10-17T15:40:42.065886+08:00",
+        "candidate_to_event_hours": 0.0,
+        "event_to_enqueue_seconds": 0.01,
+        "enqueue_to_sent_seconds": 111868.56
+      },
+      {
+        "name": "papagei变声器",
+        "seen": "2026-10-16T08:37:09.877654+08:00",
+        "event": "2026-10-16T08:37:09.901511+08:00",
+        "enqueued": "2026-10-16T08:37:09.911825+08:00",
+        "sent": "2026-10-17T15:40:42.629525+08:00",
+        "candidate_to_event_hours": 0.0,
+        "event_to_enqueue_seconds": 0.01,
+        "enqueue_to_sent_seconds": 111812.72
+      },
+      {
+        "name": "易得优计算机音乐打铃播放系统",
+        "seen": "2026-10-16T08:37:10.884174+08:00",
+        "event": "2026-10-16T08:37:10.907514+08:00",
+        "enqueued": "2026-10-16T08:37:10.920737+08:00",
+        "sent": "2026-10-17T15:40:43.204964+08:00",
+        "candidate_to_event_hours": 0.0,
+        "event_to_enqueue_seconds": 0.01,
+        "enqueue_to_sent_seconds": 111812.28
+      }
+    ],
+    "worst_candidate": [
+      {
+        "name": "MiniMax Hub",
+        "seen": "2026-10-01T08:56:56.515286+08:00",
+        "event": "2026-10-01T08:56:56.547523+08:00",
+        "enqueued": "2026-10-01T08:56:56.556856+08:00",
+        "sent": "2026-10-01T08:57:00.731943+08:00",
+        "candidate_to_event_hours": 0.0,
+        "event_to_enqueue_seconds": 0.01,
+        "enqueue_to_sent_seconds": 4.18
+      },
+      {
+        "name": "傲桔加密大师",
+        "seen": "2026-10-01T08:52:45.629981+08:00",
+        "event": "2026-10-01T08:52:45.656985+08:00",
+        "enqueued": "2026-10-01T08:52:45.665638+08:00",
+        "sent": "2026-10-01T08:52:54.298776+08:00",
+        "candidate_to_event_hours": 0.0,
+        "event_to_enqueue_seconds": 0.01,
+        "enqueue_to_sent_seconds": 8.63
+      },
+      {
+        "name": "云码宗谱",
+        "seen": "2026-10-01T09:04:29.752422+08:00",
+        "event": "2026-10-01T09:04:29.804806+08:00",
+        "enqueued": "2026-10-01T09:04:29.825099+08:00",
+        "sent": "2026-10-01T09:04:32.703268+08:00",
+        "candidate_to_event_hours": 0.0,
+        "event_to_enqueue_seconds": 0.02,
+        "enqueue_to_sent_seconds": 2.88
+      }
+    ],
+    "last_7d": {
+      "events": 115,
+      "candidate_to_event_minutes": {
+        "n": 115,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.01
+      },
+      "event_to_sent_seconds": {
+        "n": 115,
+        "p50": 7.58,
+        "p95": 12.96,
+        "max": 32379.42
+      },
+      "runs": 174,
+      "statuses": {
+        "succeeded": 166,
+        "failed": 7,
+        "running": 1
+      },
+      "full_walks": 166,
+      "complete_gap_hours": {
+        "n": 165,
+        "p50": 1.0,
+        "p95": 1.01,
+        "max": 1.49
+      }
+    },
+    "last_3d": {
+      "events": 14,
+      "candidate_to_event_minutes": {
+        "n": 14,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "event_to_sent_seconds": {
+        "n": 14,
+        "p50": 8.03,
+        "p95": 32379.42,
+        "max": 32379.42
+      },
+      "runs": 77,
+      "statuses": {
+        "succeeded": 71,
+        "failed": 5,
+        "running": 1
+      },
+      "full_walks": 71,
+      "complete_gap_hours": {
+        "n": 70,
+        "p50": 1.0,
+        "p95": 1.01,
+        "max": 1.49
+      }
+    },
+    "last_1d": {
+      "events": 3,
+      "candidate_to_event_minutes": {
+        "n": 3,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "event_to_sent_seconds": {
+        "n": 3,
+        "p50": 31957.55,
+        "p95": 32379.42,
+        "max": 32379.42
+      },
+      "runs": 28,
+      "statuses": {
+        "succeeded": 23,
+        "failed": 4,
+        "running": 1
+      },
+      "full_walks": 23,
+      "complete_gap_hours": {
+        "n": 22,
+        "p50": 1.0,
+        "p95": 1.01,
+        "max": 1.49
+      }
+    }
+  }
+}

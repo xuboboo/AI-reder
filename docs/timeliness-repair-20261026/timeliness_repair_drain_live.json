@@ -1,0 +1,40 @@
+{
+  "as_of": "2026-10-26 15:26:40.360576+00:00",
+  "old_process_runs": [
+    {
+      "source": "lenovo",
+      "status": "failed",
+      "message": "scheduler graceful shutdown",
+      "finished_at": "2026-10-26 15:19:59.282618+00:00"
+    },
+    {
+      "source": "tencent",
+      "status": "failed",
+      "message": "scheduler graceful shutdown",
+      "finished_at": "2026-10-26 15:19:59.282618+00:00"
+    },
+    {
+      "source": "qihoo360",
+      "status": "failed",
+      "message": "scheduler graceful shutdown",
+      "finished_at": "2026-10-26 15:19:59.282618+00:00"
+    }
+  ],
+  "new_source_leases": [
+    {
+      "source": "qihoo360",
+      "owner_alive": true,
+      "lease_expires_at": "2026-10-26 17:50:10.321159+00:00"
+    },
+    {
+      "source": "tencent",
+      "owner_alive": true,
+      "lease_expires_at": "2026-10-26 17:50:10.324166+00:00"
+    },
+    {
+      "source": "lenovo",
+      "owner_alive": true,
+      "lease_expires_at": "2026-10-26 17:50:10.323169+00:00"
+    }
+  ]
+}
