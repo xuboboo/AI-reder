@@ -304,6 +304,37 @@ async function loadMe() {
   $$('.owner-only').forEach(el => el.hidden = user.role !== 'owner');
 }
 
+let themeMode = 'light';
+
+/** 应用主题：'light' | 'system' | 'dark'；'system' 按 prefers-color-scheme 解析。 */
+function applyThemeMode(mode) {
+  const effective = mode === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : mode;
+  document.documentElement.dataset.theme = effective;
+  $$('#theme-seg [data-theme-option]').forEach(button => button.classList.toggle('active', button.dataset.themeOption === mode));
+  // ECharts 画布颜色不随 CSS 变量走，切换主题后用新调色板重绘当前数据
+  if (state.page === 'overview' && window._lastTrendData) renderTrend(window._lastTrendData);
+}
+
+const NAV_GROUP_KEY = 'nav-open-group';
+
+function setNavGroup(groupId, open, persist = true) {
+  const toggle = $(`.nav-group-toggle[data-group="${groupId}"]`);
+  const sub = $(`#nav-sub-${groupId}`);
+  if (!toggle || !sub) return;
+  toggle.setAttribute('aria-expanded', String(open));
+  sub.classList.toggle('open', open);
+  if (persist) { try { localStorage.setItem(NAV_GROUP_KEY, open ? groupId : ''); } catch { /* 隐私模式忽略 */ } }
+}
+
+/** 页面切换后同步导航分组：当前页所在组自动展开并收起其他组（与参考实现的手风琴语义一致）。 */
+function syncNavGroups(page) {
+  const activeToggle = $(`.nav-group-toggle[data-group]`) ? Array.from($$('.nav-group-toggle')).find(t => $(`#nav-sub-${t.dataset.group}`)?.querySelector(`.nav-item[data-page="${page}"]`)) : null;
+  if (activeToggle) {
+    $$('.nav-group-toggle').forEach(t => setNavGroup(t.dataset.group, t === activeToggle, false));
+    try { localStorage.setItem(NAV_GROUP_KEY, activeToggle.dataset.group); } catch { /* 忽略 */ }
+  }
+}
+
 function setPage(page, updateHash = true) {
   if (!$(`[data-page-panel="${page}"]`)) page = 'overview';
   if (page === 'monitoring' && !['owner','admin'].includes(state.me?.user?.role)) page = 'overview';
@@ -313,6 +344,7 @@ function setPage(page, updateHash = true) {
   state.page = page;
   $$('.page').forEach(panel => panel.classList.toggle('is-active', panel.dataset.pagePanel === page));
   $$('.nav-item').forEach(item => item.classList.toggle('is-active', item.dataset.page === page));
+  syncNavGroups(page);
   document.body.classList.remove('sidebar-open');
   if (updateHash) history.replaceState(null, '', `#${page}`);
   loadPage(page).catch(error => toast('加载失败', error.message, 'error'));
@@ -378,27 +410,32 @@ function trendLegendShown() {
 function renderTrend(data) {
   const el = $('#trend-chart');
   if (!data || !data.length) { el.innerHTML = '<div class="empty-state">暂无趋势数据</div>'; return; }
+  window._lastTrendData = data;
   const dates = data.map(d => String(d.date || '').slice(5).replace('-', '/'));
   const newVals = data.map(d => Number(d.new) || 0);
   const updVals = data.map(d => Number(d.updates) || 0);
-  const AXIS_TEXT = '#64748B';
+  // 调色板随主题切换：浅色 = Apple 蓝 + 琥珀；深色 = sky-400 + amber-400
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const C_NEW = dark ? '#38bdf8' : '#0071e3';
+  const C_UPD = dark ? '#fbbf24' : '#f59e0b';
+  const AXIS_TEXT = dark ? '#8d9cb5' : '#6e6e78';
 
   if (trendChart) { trendChart.dispose(); trendChart = null; }
   trendChart = echarts.init(el);
   const legendShown = trendLegendShown();
   trendChart.setOption({
-    color: ['#6366F1', '#06B6D4'],
+    color: [C_NEW, C_UPD],
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
-      backgroundColor: '#ffffff',
-      borderColor: '#E5E7EB',
+      backgroundColor: dark ? '#0e1628' : '#ffffff',
+      borderColor: dark ? '#27375c' : '#e5e5ea',
       borderWidth: 1,
       borderRadius: 8,
       padding: [10, 14],
       shadowBlur: 12,
-      shadowColor: 'rgba(15, 23, 42, 0.12)',
-      textStyle: { fontSize: 13, color: '#0F172A' },
+      shadowColor: dark ? 'rgba(0, 0, 0, 0.4)' : 'rgba(15, 23, 42, 0.12)',
+      textStyle: { fontSize: 13, color: dark ? '#e7edf8' : '#1d1d2b' },
     },
     legend: {
       top: 0, right: 0,
@@ -425,7 +462,7 @@ function renderTrend(data) {
       type: 'value',
       min: 0,
       minInterval: 1,
-      splitLine: { show: true, lineStyle: { color: '#EEF2F6', width: 1 } },
+      splitLine: { show: true, lineStyle: { color: dark ? 'rgba(148,163,184,.1)' : 'rgba(0,0,0,.055)', width: 1 } },
       axisLine: { show: false },
       axisTick: { show: false },
       axisLabel: { fontSize: 12.5, color: AXIS_TEXT },
@@ -440,7 +477,7 @@ function renderTrend(data) {
         label: {
           show: true, position: 'top',
           fontSize: 12, fontWeight: 600,
-          color: '#6366F1',
+          color: C_NEW,
           formatter: ({ value }) => value ? value : '',
         },
       },
@@ -453,7 +490,7 @@ function renderTrend(data) {
         label: {
           show: true, position: 'top',
           fontSize: 12, fontWeight: 600,
-          color: '#06B6D4',
+          color: C_UPD,
           formatter: ({ value }) => value ? value : '',
         },
       },
@@ -471,7 +508,8 @@ function renderTrend(data) {
 
 function renderDonut(rows) {
   const total = rows.reduce((sum,row)=>sum+row.count,0);
-  const colors = ['#5b5ce2','#1bb7c9','#ee8a24','#18a66a','#dc4c64'];
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const colors = dark ? ['#38bdf8','#fbbf24','#34d399','#a78bfa','#f87171'] : ['#0071e3','#f59e0b','#10b981','#8b5cf6','#ef4444'];
   let offset = 0;
   const segments = rows.slice(0,5).map((row,index) => { const start = total ? offset/total*100 : 0; offset += row.count; const end = total ? offset/total*100 : 0; return `${colors[index]} ${start}% ${end}%`; });
   $('#source-donut').style.background = `conic-gradient(${segments.join(',') || 'var(--line) 0 100%'})`;
@@ -1487,7 +1525,31 @@ function wireEvents(){
   // Reset both sidebar states when crossing the mobile breakpoint, so stale
   // classes from the other layout never fight the current CSS.
   sidebarMobileMq.addEventListener('change', () => document.body.classList.remove('sidebar-open', 'sidebar-collapsed'));
-  $('#theme-toggle').addEventListener('click',()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;localStorage.setItem('radar-theme',next);});
+  $('#nav-collapse').addEventListener('click', () => {
+    if (sidebarMobileMq.matches) document.body.classList.remove('sidebar-open');
+    else document.body.classList.toggle('sidebar-collapsed');
+  });
+  // 主题三态：浅色 / 跟随系统 / 深色（macOS 分段控件）
+  const systemDark = matchMedia('(prefers-color-scheme: dark)');
+  systemDark.addEventListener('change', () => { if (themeMode === 'system') applyThemeMode('system'); });
+  $$('#theme-seg [data-theme-option]').forEach(button => button.addEventListener('click', () => {
+    themeMode = button.dataset.themeOption;
+    localStorage.setItem('radar-theme', themeMode);
+    applyThemeMode(themeMode);
+  }));
+  // 导航分组手风琴：同一时间最多展开一个分组，开合持久化
+  $$('.nav-group-toggle').forEach(toggle => toggle.addEventListener('click', () => {
+    const id = toggle.dataset.group;
+    const open = toggle.getAttribute('aria-expanded') !== 'true';
+    $$('.nav-group-toggle').forEach(other => { if (other !== toggle) setNavGroup(other.dataset.group, false, false); });
+    setNavGroup(id, open);
+  }));
+  // 顶栏时钟：每秒更新，仅重绘文本节点
+  const clock = $('#topbar-clock');
+  if (clock) {
+    const tickClock = () => { clock.textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false }); };
+    tickClock(); setInterval(tickClock, 1000);
+  }
   $('#user-menu-button').addEventListener('click',()=>$('#user-menu').hidden=!$('#user-menu').hidden);
   document.addEventListener('click',event=>{if(!event.target.closest('.user-menu-wrap'))$('#user-menu').hidden=true;if(!event.target.closest('.global-search'))$('#search-results').hidden=true;});
   document.addEventListener('error',event=>{if(event.target.matches?.('.software-icon img'))event.target.remove();},true);
@@ -1589,7 +1651,11 @@ async function refreshCatalogSources(){
 }
 
 async function init(){
-  document.documentElement.dataset.theme=localStorage.getItem('radar-theme')||'light';
+  themeMode = localStorage.getItem('radar-theme') || 'light';
+  if (!['light', 'system', 'dark'].includes(themeMode)) themeMode = 'light';
+  applyThemeMode(themeMode);
+  const savedGroup = localStorage.getItem(NAV_GROUP_KEY);
+  if (savedGroup) setNavGroup(savedGroup, true, false);
   wireEvents();
   window.addEventListener('hashchange', () => {
     const page = (location.hash || '#overview').slice(1) || 'overview';

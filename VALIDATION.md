@@ -104,3 +104,8 @@ git diff --check
 ## 开放 API 20 轮重新审计
 
 本轮全量 886 passed / 0 failed / 0 skipped，404.61 秒；最终旧队列投递守卫补丁后另有通知定向 21 项通过。20 轮真实隔离调用与生产 33 次受控调用通过，报告见 `docs/2026-10-26_开放API-20轮审计-report.md`。此前结果不作为本轮审计依据。
+
+
+## 管理界面重设计（2026-10-26）
+
+前端全面重构为 macOS 设计语言：浅色（默认）/深色双主题、Apple 蓝 accent、白卡片分层阴影、渐变胶囊导航选中态、主题三态分段控件（浅色/跟随系统/深色，持久化 `radar-theme`）、侧边栏导航分组手风琴（自动展开当前页所在组）、顶栏实时时钟与毛玻璃效果。`styles.css` 全量重写；`index.html` 重构侧边栏/顶栏/页脚；`app.js` 增量改造（`applyThemeMode`/`setNavGroup`/`syncNavGroups`、ECharts 趋势图与环形图调色板随主题切换重绘）；新增 `app/static/theme-init.js` 首帧主题解析外链脚本（CSP `script-src 'self'` 禁止内联脚本）。回归：`node --check` app.js / login.js / theme-init.js 通过；Playwright 16 个页面 × 明暗主题截图与交互链路（导航切换、分组手风琴、详情抽屉、渠道/监控库弹窗、全局搜索、侧边栏折叠与移动端抽屉、主题切换与持久化、分页、刷新 toast）全部通过，控制台 0 错误；全量后端测试套件通过（退出码 0，无失败）。
