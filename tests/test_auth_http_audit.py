@@ -18,7 +18,7 @@ from uuid import uuid4
 import httpx
 import pytest
 import secrets
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -28,11 +28,14 @@ from app.models import (
     ApiKey,
     AuditLog,
     Base,
+    ChannelType,
     CrawlRun,
     LoginAttempt,
+    NotificationChannel,
     SoftwareLibraryItem,
     User,
     UserRole,
+    WatchRule,
     Workspace,
 )
 
@@ -800,3 +803,276 @@ async def test_workspace_deactivation_revokes_existing_http_credentials(auth_cli
         await session.commit()
     response = await auth_client.get(f"{PREFIX}/auth/me", headers=headers)
     assert response.status_code in {401, 403}, f"Inactive workspace still accessible using {credential}: {response.text}"
+
+@pytest.mark.parametrize("resource", ["team", "audit-logs"])
+@pytest.mark.parametrize("email,password", [(ADMIN_EMAIL, PASSWORD), (VIEWER_EMAIL, VIEWER_PASSWORD)])
+async def test_only_owner_can_delete_team_or_audits(auth_client, email, password, resource):
+    csrf, _ = await authenticated_login(auth_client, email, password)
+    response = await auth_client.delete(f"{PREFIX}/{resource}/{uuid4()}", headers={"X-CSRF-Token": csrf})
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize("resource", ["team", "audit-logs"])
+async def test_deletion_requires_csrf(auth_client, resource):
+    await authenticated_login(auth_client)
+    response = await auth_client.delete(f"{PREFIX}/{resource}/{uuid4()}")
+    assert response.status_code == 403
+
+
+async def test_member_deletion_revokes_access_and_preserves_history(auth_client, auth_harness):
+    async with auth_harness.client() as member_client:
+        _, token = await authenticated_login(member_client, VIEWER_EMAIL, VIEWER_PASSWORD)
+    key_id, raw_key = await seed_key(auth_harness, creator_id=auth_harness.viewer_id)
+    other_key_id, _ = await seed_key(auth_harness, creator_id=auth_harness.owner_id)
+    async with auth_harness.maker() as session:
+        own_channel = NotificationChannel(workspace_id=auth_harness.workspace_id, name="member channel", channel_type=ChannelType.WEBHOOK, config_encrypted="fixture", is_enabled=True, created_by_api_key_id=key_id)
+        other_channel = NotificationChannel(workspace_id=auth_harness.workspace_id, name="owner channel", channel_type=ChannelType.WEBHOOK, config_encrypted="fixture", is_enabled=True, created_by_api_key_id=other_key_id)
+        own_rule = WatchRule(workspace_id=auth_harness.workspace_id, name="member rule", is_enabled=True, created_by_api_key_id=key_id)
+        other_rule = WatchRule(workspace_id=auth_harness.workspace_id, name="owner rule", is_enabled=True, created_by_api_key_id=other_key_id)
+        session.add_all([own_channel, other_channel, own_rule, other_rule])
+        await session.commit()
+        own_channel_id, other_channel_id, own_rule_id, other_rule_id = own_channel.id, other_channel.id, own_rule.id, other_rule.id
+    csrf, _ = await authenticated_login(auth_client)
+    response = await auth_client.delete(f"{PREFIX}/team/{auth_harness.viewer_id}", headers={"X-CSRF-Token": csrf})
+    assert response.status_code == 204, response.text
+    async with auth_harness.maker() as session:
+        assert await session.get(User, auth_harness.viewer_id) is None
+        key = await session.get(ApiKey, key_id)
+        assert key.is_active is False
+        assert key.created_by_user_id is None
+        assert key.key_hash != security.hash_api_key(raw_key)
+        assert not (await session.get(NotificationChannel, own_channel_id)).is_enabled
+        assert not (await session.get(WatchRule, own_rule_id)).is_enabled
+        assert (await session.get(NotificationChannel, other_channel_id)).is_enabled
+        assert (await session.get(WatchRule, other_rule_id)).is_enabled
+        assert (await session.get(ApiKey, other_key_id)).is_active
+        history = (await session.scalars(select(AuditLog).where(AuditLog.action == "auth.login"))).all()
+        assert any(log.user_id is None for log in history)
+        audit = await session.scalar(select(AuditLog).where(AuditLog.action == "team.user_deleted"))
+        assert audit.resource_id == auth_harness.viewer_id
+        assert audit.metadata_json["invalidated_api_keys"] == 1
+    # Re-enabling the orphaned record must never restore the deleted member's
+    # old secret, even though orphaned full keys otherwise act as an owner.
+    enabled = await auth_client.post(f"{PREFIX}/api-keys/{key_id}/enable", headers={"X-CSRF-Token": csrf})
+    assert enabled.status_code == 200, enabled.text
+    async with auth_harness.client() as old_client:
+        for headers in ({"Authorization": f"Bearer {token}"}, {"X-API-Key": raw_key}):
+            result = await old_client.get(f"{PREFIX}/team", headers=headers)
+            assert result.status_code == 401
+
+
+async def test_member_deletion_protects_self_and_workspace(auth_client, auth_harness):
+    csrf, _ = await authenticated_login(auth_client)
+    for target, expected in [(auth_harness.owner_id, 400), (auth_harness.other_id, 404), (str(uuid4()), 404)]:
+        response = await auth_client.delete(f"{PREFIX}/team/{target}", headers={"X-CSRF-Token": csrf})
+        assert response.status_code == expected
+    async with auth_harness.maker() as session:
+        assert await session.get(User, auth_harness.owner_id) is not None
+        assert await session.get(User, auth_harness.other_id) is not None
+
+
+async def test_audit_deletion_scoped_and_recorded(auth_client, auth_harness):
+    async with auth_harness.maker() as session:
+        own = AuditLog(workspace_id=auth_harness.workspace_id, action="fixture.own")
+        other = AuditLog(workspace_id=auth_harness.other_workspace_id, action="fixture.other")
+        session.add_all([own, other])
+        await session.commit()
+        own_id, other_id = own.id, other.id
+    csrf, _ = await authenticated_login(auth_client)
+    for target, expected in [(other_id, 404), (own_id, 204), (own_id, 404)]:
+        response = await auth_client.delete(f"{PREFIX}/audit-logs/{target}", headers={"X-CSRF-Token": csrf})
+        assert response.status_code == expected, response.text
+    async with auth_harness.maker() as session:
+        assert await session.get(AuditLog, own_id) is None
+        assert await session.get(AuditLog, other_id) is not None
+        audit = await session.scalar(select(AuditLog).where(AuditLog.action == "audit_log.deleted"))
+        assert audit.resource_id == own_id
+        assert audit.metadata_json == {"deleted_action": "fixture.own"}
+
+
+@pytest.mark.parametrize("creator", ["owner", "orphan"])
+async def test_admin_cannot_manage_keys_that_authenticate_as_owner(auth_client, auth_harness, creator):
+    creator_id = auth_harness.owner_id if creator == "owner" else None
+    key_id, raw = await seed_key(auth_harness, creator_id=creator_id, active=False)
+    csrf, _ = await authenticated_login(auth_client, ADMIN_EMAIL, PASSWORD)
+    headers = {"X-CSRF-Token": csrf}
+    # A known revoked secret must not be reactivated as the owner's identity;
+    # rotation must not reveal a new secret and scope/expiry edits must not
+    # turn a previously shared credential into an owner credential.
+    for method, suffix, data in [
+        ("POST", "/enable", None),
+        ("POST", "/rotate", None),
+        ("PATCH", "", {"scope": "full"}),
+        ("PATCH", "", {"expires_in_days": 30}),
+    ]:
+        response = await auth_client.request(method, f"{PREFIX}/api-keys/{key_id}{suffix}", headers=headers, json=data)
+        assert response.status_code == 403, response.text
+    async with auth_harness.maker() as session:
+        key = await session.get(ApiKey, key_id)
+        assert not key.is_active
+        assert key.key_hash == security.hash_api_key(raw)
+
+
+async def test_admin_can_manage_own_key(auth_client, auth_harness):
+    key_id, _ = await seed_key(auth_harness, creator_id=auth_harness.admin_id)
+    csrf, _ = await authenticated_login(auth_client, ADMIN_EMAIL, PASSWORD)
+    headers = {"X-CSRF-Token": csrf}
+    assert (await auth_client.patch(f"{PREFIX}/api-keys/{key_id}", headers=headers, json={"name": "renamed"})).status_code == 200
+    rotated = await auth_client.post(f"{PREFIX}/api-keys/{key_id}/rotate", headers=headers)
+    assert rotated.status_code == 200, rotated.text
+    async with auth_harness.client() as key_client:
+        result = await key_client.get(f"{PREFIX}/auth/me", headers={"X-API-Key": rotated.json()["key"]})
+        assert result.status_code == 200 and result.json()["user"]["role"] == "admin"
+
+
+async def test_key_management_capabilities_match_server_guards(auth_client, auth_harness):
+    owner_key, _ = await seed_key(auth_harness, creator_id=auth_harness.owner_id, active=False)
+    orphan_key, _ = await seed_key(auth_harness, creator_id=None, active=False)
+    admin_key, _ = await seed_key(auth_harness, creator_id=auth_harness.admin_id, active=False)
+    expired_key, _ = await seed_key(auth_harness, creator_id=auth_harness.admin_id, active=False,
+                                    expires_at=datetime.now(timezone.utc)-timedelta(days=1))
+    inactive_key, _ = await seed_key(auth_harness, creator_id=auth_harness.viewer_id, active=False)
+    async with auth_harness.maker() as session:
+        (await session.get(User, auth_harness.viewer_id)).is_active = False
+        await session.commit()
+    await authenticated_login(auth_client, ADMIN_EMAIL, PASSWORD)
+    for endpoint in ("/api-keys", "/api-keys/usage"):
+        response = await auth_client.get(PREFIX + endpoint)
+        assert response.status_code == 200, response.text
+        keys = {key["id"]: key for key in response.json()}
+        assert not keys[owner_key]["can_manage"] and not keys[owner_key]["can_enable"]
+        assert not keys[orphan_key]["can_manage"] and not keys[orphan_key]["can_enable"]
+        assert keys[admin_key]["can_manage"] and keys[admin_key]["can_enable"]
+        assert keys[expired_key]["can_manage"] and not keys[expired_key]["can_enable"]
+        assert keys[inactive_key]["can_manage"] and not keys[inactive_key]["can_enable"]
+    await authenticated_login(auth_client, OWNER_EMAIL, PASSWORD)
+    owner_view = {key["id"]: key for key in (await auth_client.get(f"{PREFIX}/api-keys")).json()}
+    assert owner_view[owner_key]["can_manage"] and owner_view[owner_key]["can_enable"]
+    assert owner_view[orphan_key]["can_manage"] and owner_view[orphan_key]["can_enable"]
+    assert not owner_view[inactive_key]["can_enable"]
+
+
+async def test_open_api_and_subscription_reject_inactive_or_moved_key_creator(auth_client, auth_harness):
+    from app.services.api_access import subscription_delivery_allowed
+
+    @auth_harness.application.get("/test-open-identity")
+    async def open_identity(key: ApiKey = Depends(security.get_open_api_key)):
+        return {"id": key.id}
+
+    key_id, raw = await seed_key(auth_harness, creator_id=auth_harness.viewer_id)
+    async with auth_harness.maker() as session:
+        key = await session.get(ApiKey, key_id)
+        key.scopes = ["catalog:webhook"]
+        creator = await session.get(User, auth_harness.viewer_id)
+        creator.is_active = False
+        await session.commit()
+        assert not await subscription_delivery_allowed(session, key_id, auth_harness.workspace_id, auth_harness.settings.model_copy(update={"open_api_subscriptions_enabled": True}))
+    assert (await auth_client.get("/test-open-identity", headers={"X-API-Key": raw})).status_code == 401
+    async with auth_harness.maker() as session:
+        creator = await session.get(User, auth_harness.viewer_id)
+        creator.is_active = True
+        await session.commit()
+    assert (await auth_client.get("/test-open-identity", headers={"X-API-Key": raw})).status_code == 200
+    async with auth_harness.maker() as session:
+        creator = await session.get(User, auth_harness.viewer_id)
+        creator.workspace_id = auth_harness.other_workspace_id
+        await session.commit()
+        assert not await subscription_delivery_allowed(session, key_id, auth_harness.workspace_id, auth_harness.settings.model_copy(update={"open_api_subscriptions_enabled": True}))
+    assert (await auth_client.get("/test-open-identity", headers={"X-API-Key": raw})).status_code == 401
+
+
+async def test_audit_pagination_and_workspace_cleanup(auth_client, auth_harness):
+    now = datetime.now(timezone.utc)
+    async with auth_harness.maker() as session:
+        session.add_all([
+            AuditLog(workspace_id=auth_harness.workspace_id, action=f"old.{i}", created_at=now-timedelta(days=60, seconds=i))
+            for i in range(105)
+        ])
+        session.add(AuditLog(workspace_id=auth_harness.workspace_id, action="recent", created_at=now))
+        session.add(AuditLog(workspace_id=auth_harness.other_workspace_id, action="other.old", created_at=now-timedelta(days=60)))
+        await session.commit()
+    csrf, _ = await authenticated_login(auth_client)
+    headers = {"X-CSRF-Token": csrf}
+    first = await auth_client.get(f"{PREFIX}/audit-logs?limit=100&offset=0")
+    second = await auth_client.get(f"{PREFIX}/audit-logs?limit=100&offset=100")
+    assert first.status_code == second.status_code == 200
+    assert len(first.json()) == 100 and len(second.json()) >= 6
+    assert not ({row["id"] for row in first.json()} & {row["id"] for row in second.json()})
+    assert all(row["action"] != "other.old" for row in first.json() + second.json())
+    preview = await auth_client.post(f"{PREFIX}/audit-logs/cleanup", headers=headers, json={"older_than_days": 30})
+    assert preview.status_code == 200 and preview.json()["matched"] == 105
+    cutoff = preview.json()["cutoff"]
+    missing_preview = await auth_client.post(f"{PREFIX}/audit-logs/cleanup", headers=headers, json={"older_than_days": 30, "dry_run": False})
+    assert missing_preview.status_code == 422
+    done = await auth_client.post(f"{PREFIX}/audit-logs/cleanup", headers=headers, json={"older_than_days": 30, "dry_run": False, "cutoff": cutoff})
+    assert done.status_code == 200 and done.json()["deleted"] == 105
+    async with auth_harness.maker() as session:
+        actions = (await session.scalars(select(AuditLog.action))).all()
+        assert "recent" in actions and "other.old" in actions
+        assert "old.0" not in actions
+        audit = await session.scalar(select(AuditLog).where(AuditLog.action == "audit_logs.cleaned"))
+        assert audit.metadata_json["deleted"] == 105
+        assert audit.workspace_id == auth_harness.workspace_id
+
+
+@pytest.mark.parametrize("email,password", [(ADMIN_EMAIL, PASSWORD), (VIEWER_EMAIL, VIEWER_PASSWORD)])
+async def test_audit_cleanup_requires_owner(auth_client, email, password):
+    csrf, _ = await authenticated_login(auth_client, email, password)
+    response = await auth_client.post(f"{PREFIX}/audit-logs/cleanup", headers={"X-CSRF-Token": csrf}, json={})
+    assert response.status_code == 403
+
+
+async def test_audit_cleanup_requires_csrf_and_valid_cutoff(auth_client):
+    csrf, _ = await authenticated_login(auth_client)
+    response = await auth_client.post(f"{PREFIX}/audit-logs/cleanup", json={})
+    assert response.status_code == 403
+    response = await auth_client.post(f"{PREFIX}/audit-logs/cleanup", headers={"X-CSRF-Token": csrf}, json={"older_than_days": 30, "cutoff": datetime.now(timezone.utc).isoformat()})
+    assert response.status_code == 422
+
+
+async def test_audit_cleanup_all_preserves_records_after_preview(auth_client, auth_harness):
+    csrf, _ = await authenticated_login(auth_client)
+    headers = {"X-CSRF-Token": csrf}
+    preview = (await auth_client.post(f"{PREFIX}/audit-logs/cleanup", headers=headers, json={})).json()
+    assert preview["matched"] >= 1
+    cutoff = datetime.fromisoformat(preview["cutoff"])
+    async with auth_harness.maker() as session:
+        session.add(AuditLog(workspace_id=auth_harness.workspace_id, action="after_preview", created_at=cutoff + timedelta(seconds=1)))
+        await session.commit()
+    response = await auth_client.post(f"{PREFIX}/audit-logs/cleanup", headers=headers,
+                                      json={"dry_run": False, "cutoff": preview["cutoff"]})
+    assert response.status_code == 200 and response.json()["deleted"] == preview["matched"]
+    async with auth_harness.maker() as session:
+        actions = (await session.scalars(select(AuditLog.action).where(AuditLog.workspace_id == auth_harness.workspace_id))).all()
+        assert sorted(actions) == ["after_preview", "audit_logs.cleaned"]
+
+
+async def test_audit_cleanup_batches_share_one_record_and_fixed_cutoff(auth_client, auth_harness, monkeypatch):
+    monkeypatch.setattr(auth_harness.api, "AUDIT_CLEANUP_BATCH", 2)
+    now = datetime.now(timezone.utc)
+    async with auth_harness.maker() as session:
+        session.add_all(AuditLog(workspace_id=auth_harness.workspace_id, action=f"batch.{i}",
+                                 created_at=now-timedelta(days=60, seconds=i)) for i in range(5))
+        session.add(AuditLog(workspace_id=auth_harness.other_workspace_id, action="other.batch",
+                             created_at=now-timedelta(days=60)))
+        await session.commit()
+    csrf, _ = await authenticated_login(auth_client)
+    headers = {"X-CSRF-Token": csrf}
+    preview = (await auth_client.post(f"{PREFIX}/audit-logs/cleanup", headers=headers,
+                                      json={"older_than_days": 30})).json()
+    assert preview["matched"] == 5 and preview["batch_size"] == 2
+    body = {"older_than_days": 30, "dry_run": False, "cutoff": preview["cutoff"]}
+    first = (await auth_client.post(f"{PREFIX}/audit-logs/cleanup", headers=headers, json=body)).json()
+    assert first["deleted"] == 2 and first["remaining"] == 3 and first["operation_id"]
+    body["operation_id"] = first["operation_id"]
+    mismatched = await auth_client.post(f"{PREFIX}/audit-logs/cleanup", headers=headers,
+                                        json={**body, "older_than_days": 7})
+    assert mismatched.status_code == 409
+    second = (await auth_client.post(f"{PREFIX}/audit-logs/cleanup", headers=headers, json=body)).json()
+    third = (await auth_client.post(f"{PREFIX}/audit-logs/cleanup", headers=headers, json=body)).json()
+    assert (second["deleted"], second["remaining"], third["deleted"], third["remaining"]) == (2, 1, 1, 0)
+    assert first["operation_id"] == second["operation_id"] == third["operation_id"]
+    async with auth_harness.maker() as session:
+        operations = (await session.scalars(select(AuditLog).where(AuditLog.action == "audit_logs.cleaned"))).all()
+        assert len(operations) == 1 and operations[0].metadata_json["deleted"] == 5
+        assert await session.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.action == "other.batch")) == 1

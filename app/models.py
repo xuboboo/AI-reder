@@ -762,6 +762,15 @@ class NotificationOutbox(Base):
     notification_channel: Mapped[NotificationChannel | None] = relationship()
 
 
+class NotificationHiddenRecord(Base):
+    """Workspace-local presentation state for shared or private outbox rows."""
+    __tablename__ = "notification_hidden_records"
+
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    notification_id: Mapped[str] = mapped_column(ForeignKey("notification_outbox.id", ondelete="CASCADE"), primary_key=True)
+    hidden_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class SoftwareLibraryItem(Base):
     __tablename__ = "software_library_items"
     __table_args__ = (
@@ -814,6 +823,7 @@ class ImportBatch(Base):
     storage_path: Mapped[str] = mapped_column(Text)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     status: Mapped[ImportStatus] = mapped_column(Enum(ImportStatus), default=ImportStatus.QUEUED, index=True)
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     total_rows: Mapped[int] = mapped_column(Integer, default=0)
     valid_rows: Mapped[int] = mapped_column(Integer, default=0)
     imported_rows: Mapped[int] = mapped_column(Integer, default=0)
@@ -844,6 +854,7 @@ class TaskRecord(Base):
     payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     result_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     status: Mapped[TaskStatus] = mapped_column(Enum(TaskStatus), default=TaskStatus.QUEUED, index=True)
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     priority: Mapped[int] = mapped_column(Integer, default=50, index=True)
     attempt_count: Mapped[int] = mapped_column(Integer, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=8)
@@ -959,6 +970,7 @@ class UpdateReviewCase(Base):
     library_item_id: Mapped[str] = mapped_column(ForeignKey("software_library_items.id", ondelete="CASCADE"), index=True)
     check_id: Mapped[str] = mapped_column(ForeignKey("monitoring_checks.id", ondelete="CASCADE"), index=True)
     status: Mapped[ReviewStatus] = mapped_column(Enum(ReviewStatus), default=ReviewStatus.PENDING, index=True)
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     severity: Mapped[ReviewSeverity] = mapped_column(Enum(ReviewSeverity), default=ReviewSeverity.MEDIUM, index=True)
     risk_score: Mapped[float] = mapped_column(Float, default=0.0, index=True)
     current_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
@@ -996,6 +1008,7 @@ class ArtifactVerification(Base):
     size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     content_type: Mapped[str | None] = mapped_column(String(200), nullable=True)
     status: Mapped[ArtifactStatus] = mapped_column(Enum(ArtifactStatus), default=ArtifactStatus.QUEUED, index=True)
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     signature_status: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     signer_subject: Mapped[str | None] = mapped_column(String(500), nullable=True, index=True)
     certificate_thumbprint: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -1058,6 +1071,7 @@ class EmailReportLog(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
     status: Mapped[str] = mapped_column(String(32), default="sent", index=True)
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     new_count: Mapped[int] = mapped_column(Integer, default=0)

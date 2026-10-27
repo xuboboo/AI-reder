@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import case, func, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
@@ -16,7 +16,7 @@ from app.models import ApiKey, ApiRequestLog, User, UserRole, Workspace
 from app.schemas import ApiKeyCreated, ApiKeyOut
 from app.security import get_current_user, hash_api_key, require_csrf
 from app.services.api_log_cleanup import LOG_CLEANUP_BATCH, prune_api_logs, workspace_log_scope
-from app.services.api_access import can_view_anonymous_logs
+from app.services.api_access import can_view_anonymous_logs, key_management_permissions, lock_key_operator, require_key_management_access
 from app.services.audit import write_audit
 from app.timeutil import ensure_utc, utcnow
 
@@ -71,6 +71,22 @@ class LogExportQuery(BaseModel):
     offset: int = Field(default=0, ge=0)
 
 
+class ManualLogCleanup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    api_key_id: str | None = None
+    status_class: Literal["2xx", "3xx", "4xx", "5xx"] | None = None
+    path: str | None = Field(default=None, max_length=200)
+    since: datetime | None = None
+    until: datetime | None = None
+    status_code: int | None = Field(default=None, ge=100, le=599)
+    min_duration_ms: int | None = Field(default=None, ge=0)
+    request_id: str | None = Field(default=None, max_length=128)
+    log_id: str | None = Field(default=None, max_length=36)
+    dry_run: bool = True
+    snapshot_at: datetime | None = None
+    max_rows: int = Field(default=LOG_CLEANUP_BATCH, ge=1, le=LOG_CLEANUP_BATCH)
+
+
 async def owned_key(session, key_id, user):
     row = await session.scalar(select(ApiKey).where(
         ApiKey.id == key_id, ApiKey.workspace_id == user.workspace_id).with_for_update())
@@ -83,7 +99,9 @@ async def owned_key(session, key_id, user):
 async def edit_key(key_id: str, data: KeyUpdate, request: Request,
                    user: User = Depends(require_csrf), session: AsyncSession = Depends(get_session)):
     require_admin(user)
+    user = await lock_key_operator(session, user)
     row = await owned_key(session, key_id, user)
+    await require_key_management_access(session, row, user)
     for field in data.model_fields_set:
         value = getattr(data, field)
         if field == "scope":
@@ -104,14 +122,17 @@ async def edit_key(key_id: str, data: KeyUpdate, request: Request,
                       resource_type="api_key", resource_id=row.id,
                       metadata={"fields": sorted(data.model_fields_set)})
     await session.commit()
-    return row
+    manage, enable = (await key_management_permissions(session, [row], user))[row.id]
+    return ApiKeyOut.model_validate(row).model_copy(update={"can_manage": manage, "can_enable": enable})
 
 
 @router.post("/api-keys/{key_id}/rotate", response_model=ApiKeyCreated)
 async def rotate_key(key_id: str, request: Request, response: Response, user: User = Depends(require_csrf),
                      session: AsyncSession = Depends(get_session)):
     require_admin(user)
+    user = await lock_key_operator(session, user)
     row = await owned_key(session, key_id, user)
+    await require_key_management_access(session, row, user)
     if not row.is_active or (row.expires_at is not None and ensure_utc(row.expires_at) <= utcnow()):
         raise HTTPException(409, "请先恢复 Key 的有效状态再轮换")
     raw = "psr_" + secrets.token_urlsafe(36)
@@ -195,6 +216,53 @@ async def cleanup_logs(data: LogCleanup, request: Request, user: User = Depends(
     remaining = int(await session.scalar(select(func.count()).select_from(ApiRequestLog).where(*conditions)) or 0)
     return {"dry_run": data.dry_run, "cutoff": cutoff, "matched": matched,
             "deleted": deleted, "remaining": remaining, "batch_size": LOG_CLEANUP_BATCH}
+
+
+@router.post("/api-governance/logs/manual-cleanup")
+async def manual_cleanup_logs(data: ManualLogCleanup, request: Request,
+                              user: User = Depends(require_csrf),
+                              session: AsyncSession = Depends(get_session),
+                              settings: Settings = Depends(get_settings)):
+    """Clear one or a bounded batch of matching visible records, regardless of age."""
+    from app.services.api_log_filters import log_conditions
+
+    require_admin(user)
+    now = utcnow()
+    if not data.dry_run and data.snapshot_at is None:
+        raise HTTPException(422, "请先预览并使用预览时间执行清理")
+    snapshot_at = ensure_utc(data.snapshot_at) if data.snapshot_at else now
+    if snapshot_at > now:
+        raise HTTPException(422, "预览时间不能位于未来")
+    can_view_anonymous = await can_view_anonymous_logs(session, user, settings)
+    conditions = log_conditions(
+        workspace_id=user.workspace_id, can_view_anonymous=can_view_anonymous,
+        **data.model_dump(include={"api_key_id", "status_class", "path", "since", "until",
+                                   "status_code", "min_duration_ms", "request_id"}),
+    )
+    conditions.append(ApiRequestLog.created_at <= snapshot_at)
+    if data.log_id:
+        conditions.append(ApiRequestLog.id == data.log_id)
+    matched = int(await session.scalar(select(func.count()).select_from(ApiRequestLog).where(*conditions)) or 0)
+    includes_anonymous = can_view_anonymous and bool(await session.scalar(
+        select(func.count()).select_from(ApiRequestLog).where(*conditions, ApiRequestLog.api_key_id.is_(None))))
+    deleted = 0
+    if not data.dry_run:
+        ids = (select(ApiRequestLog.id).where(*conditions)
+               .order_by(ApiRequestLog.created_at, ApiRequestLog.id).limit(min(data.max_rows, LOG_CLEANUP_BATCH)))
+        result = await session.execute(delete(ApiRequestLog).where(ApiRequestLog.id.in_(ids)))
+        deleted = int(result.rowcount or 0)
+        workspace = await session.get(Workspace, user.workspace_id)
+        workspace.api_log_last_cleanup_at = now
+        await write_audit(session, action="api_logs.manual_cleaned", user=user, request=request,
+                          resource_type="workspace", resource_id=user.workspace_id,
+                          metadata={"snapshot_at": snapshot_at.isoformat(), "deleted": deleted,
+                                    "single": bool(data.log_id),
+                                    "includes_anonymous": includes_anonymous})
+        await session.commit()
+    remaining = int(await session.scalar(select(func.count()).select_from(ApiRequestLog).where(*conditions)) or 0)
+    return {"dry_run": data.dry_run, "snapshot_at": snapshot_at, "matched": matched,
+            "deleted": deleted, "remaining": remaining, "batch_size": LOG_CLEANUP_BATCH,
+            "includes_anonymous": includes_anonymous}
 
 
 @router.get("/api-governance/log-export")

@@ -14,8 +14,10 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, delete, desc, false, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.config import Settings, get_settings
@@ -36,6 +38,7 @@ from app.models import (
     MonitoringCheck,
     MonitorEvent,
     NotificationChannel,
+    NotificationHiddenRecord,
     NotificationOutbox,
     NotificationStatus,
     SoftwareEntity,
@@ -113,7 +116,8 @@ from app.security import (
 )
 from app.services import targeted_watch
 from app.services.audit import write_audit
-from app.services.api_access import can_view_anonymous_logs
+from app.services.history_visibility import hide_workspace_history, restore_workspace_history
+from app.services.api_access import can_manage_shared_runtime, can_view_anonymous_logs, key_management_permissions, lock_key_operator, require_key_management_access
 from app.services.collector_runner import _lease_owner_alive, make_lease_owner, run_collector
 from app.services.email_report import run_report_and_record
 from app.services.normalization import like_escape
@@ -1154,18 +1158,102 @@ async def list_notifications(
     status_filter: NotificationStatus | None = Query(default=None, alias="status"),
     channel: str | None = None,
     limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    include_hidden: bool = False,
+    hidden_only: bool = False,
+    settings: Settings = Depends(get_settings),
 ) -> list[NotificationOutbox]:
     statement = (
         select(NotificationOutbox)
         .where(_notification_scope(user))
-        .order_by(desc(NotificationOutbox.created_at))
+        .order_by(desc(NotificationOutbox.created_at), desc(NotificationOutbox.id))
+        .offset(offset)
         .limit(limit)
     )
+    hidden = select(NotificationHiddenRecord.notification_id).where(
+        NotificationHiddenRecord.workspace_id == user.workspace_id,
+    )
+    if hidden_only:
+        statement = statement.where(NotificationOutbox.id.in_(hidden),
+                                    NotificationOutbox.status.in_([NotificationStatus.SENT, NotificationStatus.DEAD]))
+    elif not include_hidden:
+        # Requeued work must be visible while active, even when another
+        # workspace has hidden the shared historical delivery.
+        statement = statement.where(or_(
+            NotificationOutbox.status.not_in([NotificationStatus.SENT, NotificationStatus.DEAD]),
+            NotificationOutbox.id.not_in(hidden),
+        ))
     if status_filter:
         statement = statement.where(NotificationOutbox.status == status_filter)
     if channel:
         statement = statement.where(NotificationOutbox.channel == channel)
-    return list((await session.scalars(statement)).all())
+    rows = list((await session.scalars(statement)).all())
+    can_manage_shared = await can_manage_shared_runtime(session, user, settings)
+    for row in rows:
+        row.can_retry = user.role in {UserRole.OWNER, UserRole.ADMIN} and (
+            row.workspace_id == user.workspace_id or can_manage_shared)
+    if (include_hidden or hidden_only) and rows:
+        hidden_ids = set((await session.scalars(hidden.where(NotificationHiddenRecord.notification_id.in_([r.id for r in rows])))).all())
+        for row in rows:
+            row.is_hidden = row.id in hidden_ids
+    return rows
+
+
+@router.post("/notifications/{notification_id}/hide", status_code=204)
+async def hide_notification(
+    notification_id: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    row = await session.scalar(select(NotificationOutbox).where(
+        NotificationOutbox.id == notification_id, _notification_scope(user),
+    ).with_for_update())
+    if row is None:
+        raise HTTPException(status_code=404, detail="通知不存在")
+    if row.status not in {NotificationStatus.SENT, NotificationStatus.DEAD}:
+        raise HTTPException(status_code=409, detail="只能隐藏已发送或已失败的通知")
+    if await session.get(NotificationHiddenRecord, (user.workspace_id, notification_id)):
+        raise HTTPException(status_code=404, detail="通知不存在")
+    # Obtain a write lock and recheck the terminal state, including on SQLite
+    # where SELECT FOR UPDATE alone is ignored.
+    claimed = await session.execute(update(NotificationOutbox).where(
+        NotificationOutbox.id == notification_id,
+        _notification_scope(user),
+        NotificationOutbox.status.in_([NotificationStatus.SENT, NotificationStatus.DEAD]),
+    ).values(status=NotificationOutbox.status).execution_options(synchronize_session=False))
+    if not claimed.rowcount:
+        raise HTTPException(409, "通知状态已变化，请刷新后重试")
+    session.add(NotificationHiddenRecord(workspace_id=user.workspace_id, notification_id=notification_id))
+    try:
+        await write_audit(session, action="notification.hidden", user=user, request=request,
+                          resource_type="notification", resource_id=notification_id,
+                          metadata={"status": row.status.value})
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(409, "通知已隐藏，请刷新列表") from None
+    return Response(status_code=204)
+
+
+@router.post("/notifications/{notification_id}/restore", status_code=204)
+async def restore_notification(notification_id: str, request: Request,
+                               user: User = Depends(require_csrf),
+                               session: AsyncSession = Depends(get_session)) -> Response:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(403, "需要管理员权限")
+    result = await session.execute(delete(NotificationHiddenRecord).where(
+        NotificationHiddenRecord.workspace_id == user.workspace_id,
+        NotificationHiddenRecord.notification_id == notification_id,
+    ))
+    if not result.rowcount:
+        raise HTTPException(404, "已隐藏的通知不存在")
+    await write_audit(session, action="notification.restored", user=user, request=request,
+                      resource_type="notification", resource_id=notification_id)
+    await session.commit()
+    return Response(status_code=204)
 
 
 # Background crawl tasks are held by the loop while running; the set only keeps
@@ -1255,15 +1343,29 @@ async def retry_notification(
     request: Request,
     user: User = Depends(require_csrf),
     session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, str]:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
     row = await session.get(NotificationOutbox, notification_id)
     if row is None or (row.workspace_id not in {None, user.workspace_id}):
         raise HTTPException(status_code=404, detail="通知不存在")
-    row.status = NotificationStatus.PENDING
-    row.next_attempt_at = utcnow()
-    row.last_error = None
+    if row.workspace_id is None and not await can_manage_shared_runtime(session, user, settings):
+        raise HTTPException(status_code=403, detail="仅部署工作区所有者可重试共享通知")
+    result = await session.execute(update(NotificationOutbox).where(
+        NotificationOutbox.id == notification_id,
+        _notification_scope(user),
+        NotificationOutbox.status.in_([NotificationStatus.DEAD, NotificationStatus.RETRY]),
+    ).values(status=NotificationStatus.PENDING, next_attempt_at=utcnow(), last_error=None)
+        .execution_options(synchronize_session=False))
+    if not result.rowcount:
+        raise HTTPException(status_code=409, detail="只有失败或等待重试的通知可以重试")
+    # Reset only the caller's choice. Active records remain visible in every
+    # workspace; other workspaces' preferences resume after delivery finishes.
+    await session.execute(delete(NotificationHiddenRecord).where(
+        NotificationHiddenRecord.notification_id == notification_id,
+        NotificationHiddenRecord.workspace_id == user.workspace_id,
+    ))
     await write_audit(session, action="notification.retry", user=user, request=request, resource_type="notification", resource_id=row.id)
     await session.commit()
     return {"status": "queued"}
@@ -1700,19 +1802,47 @@ async def send_email_report_now(
 @router.get("/email-report/logs", response_model=list[EmailReportLogOut])
 async def list_email_report_logs(
     limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    include_hidden: bool = False,
+    hidden_only: bool = False,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> list[EmailReportLog]:
+    statement = select(EmailReportLog).where(EmailReportLog.workspace_id == user.workspace_id)
+    if hidden_only:
+        statement = statement.where(EmailReportLog.hidden_at.is_not(None))
+    elif not include_hidden:
+        statement = statement.where(EmailReportLog.hidden_at.is_(None))
     return list(
         (
             await session.scalars(
-                select(EmailReportLog)
-                .where(EmailReportLog.workspace_id == user.workspace_id)
-                .order_by(desc(EmailReportLog.created_at))
+                statement
+                .order_by(desc(EmailReportLog.created_at), desc(EmailReportLog.id))
+                .offset(offset)
                 .limit(limit)
             )
         ).all()
     )
+
+
+@router.post("/email-report/logs/{log_id}/hide", status_code=204)
+async def hide_email_report_log(log_id: str, request: Request,
+                                user: User = Depends(require_csrf),
+                                session: AsyncSession = Depends(get_session)) -> Response:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(403, "需要管理员权限")
+    return await hide_workspace_history(session, EmailReportLog, log_id, user, request,
+        action="email_report.log_hidden", resource_type="email_report_log")
+
+
+@router.post("/email-report/logs/{log_id}/restore", status_code=204)
+async def restore_email_report_log(log_id: str, request: Request,
+                                   user: User = Depends(require_csrf),
+                                   session: AsyncSession = Depends(get_session)) -> Response:
+    if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
+        raise HTTPException(403, "需要管理员权限")
+    return await restore_workspace_history(session, EmailReportLog, log_id, user, request,
+        action="email_report.log_restored", resource_type="email_report_log")
 
 
 @router.get("/team", response_model=list[UserOut])
@@ -1728,6 +1858,10 @@ async def create_team_user(
     session: AsyncSession = Depends(get_session),
 ) -> User:
     if user.role != UserRole.OWNER:
+        raise HTTPException(status_code=403, detail="仅工作区所有者可添加成员")
+    await session.scalar(select(Workspace.id).where(Workspace.id == user.workspace_id).with_for_update())
+    actor = await session.scalar(select(User).where(User.id == user.id, User.workspace_id == user.workspace_id))
+    if actor is None or not actor.is_active or actor.role != UserRole.OWNER:
         raise HTTPException(status_code=403, detail="仅工作区所有者可添加成员")
     email = data.email.lower().strip()
     existing = await session.scalar(select(User).where(User.email == email))
@@ -1758,29 +1892,128 @@ async def update_team_user(
 ) -> User:
     if user.role != UserRole.OWNER:
         raise HTTPException(status_code=403, detail="仅工作区所有者可管理成员")
-    row = await session.get(User, target_user_id)
-    if row is None or row.workspace_id != user.workspace_id:
+    # Serialize membership changes and recheck authorization after waiting for
+    # the workspace lock: another owner may have just removed or demoted us.
+    await session.scalar(select(Workspace.id).where(Workspace.id == user.workspace_id).with_for_update())
+    actor = await session.scalar(select(User).where(User.id == user.id, User.workspace_id == user.workspace_id))
+    if actor is None or not actor.is_active or actor.role != UserRole.OWNER:
+        raise HTTPException(status_code=403, detail="仅工作区所有者可管理成员")
+    row = await session.scalar(select(User).where(
+        User.id == target_user_id, User.workspace_id == user.workspace_id,
+    ).with_for_update())
+    if row is None:
         raise HTTPException(status_code=404, detail="成员不存在")
     changes = data.model_dump(exclude_unset=True)
+    if any(value is None for value in changes.values()):
+        raise HTTPException(status_code=422, detail="成员字段不能为 null")
     password = changes.pop("password", None)
+    if row.id == user.id and (changes.get("is_active") is False or
+                              ("role" in changes and changes["role"] != UserRole.OWNER)):
+        raise HTTPException(status_code=400, detail="不能停用或降级当前登录的所有者")
+    if "display_name" in changes:
+        changes["display_name"] = changes["display_name"].strip()
+        if not changes["display_name"]:
+            raise HTTPException(status_code=422, detail="姓名不能为空")
+    invalidate_session = bool(password or ("role" in changes and changes["role"] != row.role)
+                              or ("is_active" in changes and changes["is_active"] != row.is_active))
+    roles = {UserRole.VIEWER: 0, UserRole.ADMIN: 1, UserRole.OWNER: 2}
+    promoted = "role" in changes and roles[changes["role"]] > roles[row.role]
+    deactivated = changes.get("is_active") is False and row.is_active
+    invalidated_keys = 0
+    if promoted or deactivated:
+        keys = list((await session.scalars(select(ApiKey).where(
+            ApiKey.created_by_user_id == row.id,
+        ).with_for_update())).all())
+        affected = []
+        for key in keys:
+            # A full-access key inherits its creator's role. Never let a
+            # previously shared secret silently gain the new privileges.
+            full_key = not key.scopes or "full" in key.scopes
+            if deactivated or (promoted and full_key):
+                key.is_active = False
+                affected.append(key.id)
+            if promoted and full_key:
+                key.key_hash = hash_api_key("psr_" + secrets.token_urlsafe(48))
+                invalidated_keys += 1
+        if affected:
+            await session.execute(update(WatchRule).where(WatchRule.created_by_api_key_id.in_(affected)).values(is_enabled=False))
+            await session.execute(update(NotificationChannel).where(NotificationChannel.created_by_api_key_id.in_(affected)).values(is_enabled=False))
     for key, value in changes.items():
         setattr(row, key, value)
     if password:
         row.password_hash = hash_password(password)
+    if invalidate_session:
         row.token_version = (row.token_version or 0) + 1
-    if row.id == user.id and row.is_active is False:
-        raise HTTPException(status_code=400, detail="不能停用当前登录账号")
-    await write_audit(session, action="team.user_updated", user=user, request=request, resource_type="user", resource_id=row.id)
+    await write_audit(session, action="team.user_updated", user=user, request=request, resource_type="user", resource_id=row.id,
+                      metadata={"fields": sorted(changes.keys()) + (["password"] if password else []),
+                                "invalidated_full_keys": invalidated_keys})
     await session.commit()
     await session.refresh(row)
     return row
 
 
+@router.delete("/team/{target_user_id}", status_code=204)
+async def delete_team_user(
+    target_user_id: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    if user.role != UserRole.OWNER:
+        raise HTTPException(status_code=403, detail="仅工作区所有者可删除成员")
+    # Serialize owner membership mutations on a common workspace row. Two
+    # owners must not be able to concurrently delete each other after both
+    # passed authentication in separate sessions.
+    await session.scalar(select(Workspace.id).where(Workspace.id == user.workspace_id).with_for_update())
+    actor = await session.scalar(select(User).where(
+        User.id == user.id, User.workspace_id == user.workspace_id,
+        User.role == UserRole.OWNER, User.is_active.is_(True),
+    ))
+    if actor is None:
+        raise HTTPException(status_code=403, detail="仅工作区所有者可删除成员")
+    row = await session.scalar(select(User).where(
+        User.id == target_user_id, User.workspace_id == user.workspace_id,
+    ).with_for_update())
+    if row is None:
+        raise HTTPException(status_code=404, detail="成员不存在")
+    if row.id == user.id:
+        raise HTTPException(status_code=400, detail="不能删除当前登录账号")
+    # Deleting a user clears the creator FK. An orphaned full-access key can
+    # authenticate as a workspace owner, and a revoked key can be re-enabled.
+    # Permanently invalidate the old secrets as well as revoking the records;
+    # a later enable/rotate cannot resurrect credentials held by this member.
+    owned_keys = list((await session.scalars(select(ApiKey).where(
+        ApiKey.created_by_user_id == row.id,
+    ).with_for_update())).all())
+    key_ids = [key.id for key in owned_keys]
+    for key in owned_keys:
+        key.is_active = False
+        key.key_hash = hash_api_key("psr_" + secrets.token_urlsafe(48))
+    if key_ids:
+        # Mirror key revocation: no subscription can continue or revive from
+        # a later key enable, including an orphaned channel without a rule.
+        await session.execute(update(WatchRule).where(
+            WatchRule.created_by_api_key_id.in_(key_ids),
+        ).values(is_enabled=False))
+        await session.execute(update(NotificationChannel).where(
+            NotificationChannel.created_by_api_key_id.in_(key_ids),
+        ).values(is_enabled=False))
+    await write_audit(session, action="team.user_deleted", user=user, request=request,
+                      resource_type="user", resource_id=row.id,
+                      metadata={"email": row.email, "role": row.role.value,
+                                "invalidated_api_keys": len(key_ids)})
+    await session.delete(row)
+    await session.commit()
+    return Response(status_code=204)
+
+
 @router.get("/api-keys", response_model=list[ApiKeyOut])
-async def list_api_keys(user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> list[ApiKey]:
+async def list_api_keys(user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> list[ApiKeyOut]:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
-    return list((await session.scalars(select(ApiKey).where(ApiKey.workspace_id == user.workspace_id).order_by(desc(ApiKey.created_at)))).all())
+    keys = list((await session.scalars(select(ApiKey).where(ApiKey.workspace_id == user.workspace_id).order_by(desc(ApiKey.created_at)))).all())
+    permissions = await key_management_permissions(session, keys, user)
+    return [ApiKeyOut.model_validate(key).model_copy(update={"can_manage": permissions[key.id][0], "can_enable": permissions[key.id][1]}) for key in keys]
 
 
 @router.get("/api-keys/usage", response_model=list[ApiKeyUsageOut])
@@ -1803,6 +2036,7 @@ async def api_keys_usage(
     )
     if not keys:
         return []
+    permissions = await key_management_permissions(session, keys, user)
     key_ids = [key.id for key in keys]
     now = utcnow()
     current_window = now.replace(minute=0, second=0, microsecond=0)
@@ -1845,6 +2079,8 @@ async def api_keys_usage(
             last_used_at=key.last_used_at,
             expires_at=key.expires_at,
             created_at=key.created_at,
+            can_manage=permissions[key.id][0],
+            can_enable=permissions[key.id][1],
             requests_this_hour=window_counts.get(key.id, 0),
             rate_limit_override=key.rate_limit_per_hour,
             requests_24h=logs_24h.get(key.id, 0),
@@ -1877,48 +2113,19 @@ async def list_api_request_logs(
     deployment bootstrap workspace's owner."""
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
+    from app.services.api_log_filters import log_conditions
     can_view_anonymous = await can_view_anonymous_logs(session, user, settings)
-    if api_key_id == "anonymous" and not can_view_anonymous:
-        raise HTTPException(status_code=403, detail="匿名日志仅限部署工作区所有者查看")
-    conditions = []
-    if since is not None and until is not None and ensure_utc(since) >= ensure_utc(until):
-        raise HTTPException(status_code=422, detail="开始时间必须早于结束时间")
-    if since is not None:
-        conditions.append(ApiRequestLog.created_at >= ensure_utc(since))
-    if until is not None:
-        conditions.append(ApiRequestLog.created_at < ensure_utc(until))
-    if status_code is not None:
-        conditions.append(ApiRequestLog.status_code == status_code)
-    if min_duration_ms is not None:
-        conditions.append(ApiRequestLog.duration_ms >= min_duration_ms)
-    if request_id:
-        conditions.append(ApiRequestLog.request_id == request_id)
-    if api_key_id == "anonymous":
-        conditions.append(ApiRequestLog.api_key_id.is_(None))
-    elif api_key_id:
-        conditions.append(ApiRequestLog.api_key_id == api_key_id)
-    if status_class:
-        if status_class == "2xx":
-            conditions.append(ApiRequestLog.status_code.between(200, 299))
-        elif status_class == "3xx":
-            conditions.append(ApiRequestLog.status_code.between(300, 399))
-        elif status_class == "4xx":
-            conditions.append(ApiRequestLog.status_code.between(400, 499))
-        else:
-            conditions.append(ApiRequestLog.status_code >= 500)
-    if path:
-        # 参数化 LIKE：like_escape 处理通配符，值走绑定参数，与列表页同款。
-        conditions.append(ApiRequestLog.path.ilike(f"%{like_escape(path.strip())}%", escape="\\"))
-    workspace_scope = ApiKey.workspace_id == user.workspace_id
-    if can_view_anonymous:
-        workspace_scope = or_(workspace_scope, ApiRequestLog.api_key_id.is_(None))
+    conditions = log_conditions(workspace_id=user.workspace_id, can_view_anonymous=can_view_anonymous,
+                                api_key_id=api_key_id, status_class=status_class, path=path,
+                                since=since, until=until, status_code=status_code,
+                                min_duration_ms=min_duration_ms, request_id=request_id)
     total = int(
         (
             await session.scalar(
                 select(func.count())
                 .select_from(ApiRequestLog)
                 .outerjoin(ApiKey, ApiRequestLog.api_key_id == ApiKey.id)
-                .where(*conditions, workspace_scope)
+                .where(*conditions)
             )
         )
         or 0
@@ -1927,7 +2134,7 @@ async def list_api_request_logs(
         await session.execute(
             select(ApiRequestLog, ApiKey.name, ApiKey.prefix)
             .outerjoin(ApiKey, ApiRequestLog.api_key_id == ApiKey.id)
-            .where(*conditions, workspace_scope)
+            .where(*conditions)
             .order_by(desc(ApiRequestLog.created_at), desc(ApiRequestLog.id))
             .limit(limit)
             .offset(offset)
@@ -2067,6 +2274,7 @@ async def create_api_key(
 ) -> ApiKeyCreated:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
+    user = await lock_key_operator(session, user)
     raw = "psr_" + secrets.token_urlsafe(36)
     response.headers["Cache-Control"] = "no-store"
     expires_at = utcnow() + timedelta(days=data.expires_in_days) if data.expires_in_days else None
@@ -2099,9 +2307,15 @@ async def enable_api_key(
     `python -m app.cli api-key enable <key_id>`)."""
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
-    row = await session.get(ApiKey, key_id)
+    user = await lock_key_operator(session, user)
+    row = await session.scalar(select(ApiKey).where(ApiKey.id == key_id).with_for_update())
     if row is None or row.workspace_id != user.workspace_id:
         raise HTTPException(status_code=404, detail="API Key 不存在")
+    await require_key_management_access(session, row, user)
+    if row.created_by_user_id:
+        creator = await session.get(User, row.created_by_user_id)
+        if creator is None or not creator.is_active or creator.workspace_id != row.workspace_id:
+            raise HTTPException(status_code=409, detail="Key 创建者已停用或不属于本工作区")
     if row.expires_at is not None and ensure_utc(row.expires_at) <= utcnow():
         raise HTTPException(status_code=409, detail="Key 已过期，请先编辑有效期或创建新 Key")
     row.is_active = True
@@ -2162,6 +2376,7 @@ async def list_audit_logs(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
     limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
 ) -> list[AuditLog]:
     if user.role not in {UserRole.OWNER, UserRole.ADMIN}:
         raise HTTPException(status_code=403, detail="需要管理员权限")
@@ -2170,11 +2385,102 @@ async def list_audit_logs(
             await session.scalars(
                 select(AuditLog)
                 .where(AuditLog.workspace_id == user.workspace_id)
-                .order_by(desc(AuditLog.created_at))
+                .order_by(desc(AuditLog.created_at), desc(AuditLog.id))
                 .limit(limit)
+                .offset(offset)
             )
         ).all()
     )
+
+
+class AuditLogCleanup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    older_than_days: int = Field(default=0, ge=0, le=3650)
+    dry_run: bool = True
+    cutoff: datetime | None = None
+    operation_id: str | None = Field(default=None, max_length=36)
+
+
+AUDIT_CLEANUP_BATCH = 5000
+
+
+@router.post("/audit-logs/cleanup")
+async def cleanup_audit_logs(
+    data: AuditLogCleanup,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    if user.role != UserRole.OWNER:
+        raise HTTPException(status_code=403, detail="仅工作区所有者可清理审计日志")
+    latest_cutoff = utcnow() - timedelta(days=data.older_than_days)
+    cutoff = ensure_utc(data.cutoff) if data.cutoff else latest_cutoff
+    if cutoff > latest_cutoff:
+        raise HTTPException(status_code=422, detail="清理截止时间不能晚于选择的时间范围")
+    conditions = (AuditLog.workspace_id == user.workspace_id, AuditLog.created_at <= cutoff)
+    matched = int(await session.scalar(select(func.count()).select_from(AuditLog).where(*conditions)) or 0)
+    if data.dry_run:
+        return {"dry_run": True, "cutoff": cutoff, "matched": matched, "deleted": 0,
+                "remaining": matched, "batch_size": AUDIT_CLEANUP_BATCH}
+    if data.cutoff is None:
+        raise HTTPException(status_code=422, detail="请先预览并提供截止时间")
+    operation = None
+    if data.operation_id:
+        operation = await session.scalar(select(AuditLog).where(
+            AuditLog.id == data.operation_id, AuditLog.workspace_id == user.workspace_id,
+            AuditLog.user_id == user.id, AuditLog.action == "audit_logs.cleaned",
+        ).with_for_update())
+        if operation is None:
+            raise HTTPException(status_code=404, detail="清理操作不存在")
+        meta = operation.metadata_json or {}
+        if meta.get("cutoff") != cutoff.isoformat() or meta.get("older_than_days") != data.older_than_days:
+            raise HTTPException(status_code=409, detail="清理范围与原操作不一致")
+    ids = list((await session.scalars(select(AuditLog.id).where(*conditions)
+        .order_by(AuditLog.created_at, AuditLog.id).limit(AUDIT_CLEANUP_BATCH)
+        .with_for_update(skip_locked=True))).all())
+    deleted = 0
+    if ids:
+        result = await session.execute(delete(AuditLog).where(
+            AuditLog.workspace_id == user.workspace_id, AuditLog.id.in_(ids), *conditions))
+        deleted = max(0, int(result.rowcount or 0))
+    if operation is None and deleted:
+        operation = await write_audit(session, action="audit_logs.cleaned", user=user, request=request,
+                                      resource_type="workspace", resource_id=user.workspace_id,
+                                      metadata={"cutoff": cutoff.isoformat(), "deleted": deleted,
+                                                "older_than_days": data.older_than_days})
+        # Preserve the operation record across later batches even if clocks
+        # share the same timestamp granularity.
+        operation.created_at = max(utcnow(), cutoff + timedelta(microseconds=1))
+    elif operation is not None:
+        operation.metadata_json = {**operation.metadata_json,
+                                   "deleted": int(operation.metadata_json.get("deleted", 0)) + deleted}
+    operation_id = operation.id if operation else None
+    await session.commit()
+    remaining = int(await session.scalar(select(func.count()).select_from(AuditLog).where(*conditions)) or 0)
+    return {"dry_run": False, "cutoff": cutoff, "matched": matched, "deleted": deleted,
+            "remaining": remaining, "batch_size": AUDIT_CLEANUP_BATCH, "operation_id": operation_id}
+
+
+@router.delete("/audit-logs/{audit_log_id}", status_code=204)
+async def delete_audit_log(
+    audit_log_id: str,
+    request: Request,
+    user: User = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    if user.role != UserRole.OWNER:
+        raise HTTPException(status_code=403, detail="仅工作区所有者可删除审计日志")
+    row = await session.scalar(select(AuditLog).where(
+        AuditLog.id == audit_log_id, AuditLog.workspace_id == user.workspace_id,
+    ).with_for_update())
+    if row is None:
+        raise HTTPException(status_code=404, detail="审计日志不存在")
+    await write_audit(session, action="audit_log.deleted", user=user, request=request,
+                      resource_type="audit_log", resource_id=row.id,
+                      metadata={"deleted_action": row.action})
+    await session.delete(row)
+    await session.commit()
+    return Response(status_code=204)
 
 
 @router.get("/system/runtime-health")

@@ -236,6 +236,10 @@ async def _load_active_api_key(raw_key: str, session: AsyncSession) -> ApiKey:
     if expires_at is not None and expires_at <= utcnow():
         raise _unauthorized("无效 API Key")
     await _require_active_workspace(session, row.workspace_id)
+    if row.created_by_user_id:
+        creator = await session.get(User, row.created_by_user_id)
+        if creator is None or not creator.is_active or creator.workspace_id != row.workspace_id:
+            raise _unauthorized("无效 API Key")
     return row
 
 

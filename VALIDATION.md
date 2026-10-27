@@ -152,3 +152,7 @@ CreateWorkflow 编排的上线的全面审计完成：4 道确定性门禁（JS�
 ## Mimosa 钩子发现处置（2026-10-27）
 
 提交 78e79a6 时 Mimosa 扫描报两类 high，逐项核实：①tmp/audit_20261026_env/ 下 mako codegen 的「代码注入」为本地审计环境副本内第三方库实现，tmp/ 已 gitignore、从未入库，不构成发布风险；②tests/test_auth_http_audit.py 的三个测试口令与 app_secret_key 为字面量且在库——按项目「测试口令/签名键运行时 secrets 生成」约定改为 secrets.token_urlsafe（PASSWORD/VIEWER_PASSWORD/NEW_PASSWORD 加 Aa/Bb 前缀保证复杂度，app_secret_key=token_urlsafe(48)），该测试文件独立跑与全量回归均 exit 0。本轮另完成终审工作流遗留的 5 项低优先级修复（theme-color 动态跟随、隐私模式主题切换保护、theme-init 独立缓存指纹、热度状态语义徽章、README 导入入口更正），浏览器实测上线检查 6/6 已通过、theme-color light/dark 正确、热度徽章语义正确，0 页面错误。
+
+2026-10-27 管理功能增量：迁移 head `20261027_0023`，24 revisions，40 tables；新增历史记录隐藏及恢复所需结构。上文测试和验收数字保留为当时记录。
+
+2026-10-27 管理功能回归：全量运行 988 passed、1 failed（测试总数文档未同步）、13 条弃用警告；修正文档后完整文档测试组 11 passed。989 个测试分别取得通过结果，未重跑整套。

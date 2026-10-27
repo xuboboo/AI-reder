@@ -245,6 +245,8 @@ class NotificationOut(ORMModel):
     last_error: str | None
     response_code: int | None
     payload_json: dict[str, Any]
+    is_hidden: bool = False
+    can_retry: bool = False
 
 
 class DashboardStats(BaseModel):
@@ -281,6 +283,7 @@ class NotificationChannelOut(ORMModel):
     name: str
     channel_type: ChannelType
     is_enabled: bool
+    created_by_api_key_id: str | None = None
     last_test_at: datetime | None
     last_test_status: str | None
     last_error: str | None
@@ -379,6 +382,7 @@ class EmailReportLogOut(ORMModel):
     storage_path: str | None
     error: str | None
     created_at: datetime
+    hidden_at: datetime | None = None
 
 
 class TeamUserCreate(BaseModel):
@@ -436,6 +440,8 @@ class ApiKeyOut(ORMModel):
     last_used_at: datetime | None
     expires_at: datetime | None
     created_at: datetime
+    can_manage: bool = False
+    can_enable: bool = False
 
     @field_validator("scopes", mode="before")
     @classmethod

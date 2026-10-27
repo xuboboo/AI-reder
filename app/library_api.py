@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.algorithms.versions import normalize_version
@@ -37,6 +37,8 @@ from app.models import (
 )
 from app.security import get_current_user, require_csrf, require_role, require_role_csrf
 from app.services.audit import write_audit
+from app.services.api_access import can_manage_shared_runtime
+from app.services.history_visibility import hide_workspace_history, restore_workspace_history
 from app.services.normalization import normalize_name, like_escape
 from app.routing import monitor_subject, search_subject
 from app.tasks import create_task
@@ -138,6 +140,7 @@ def import_dict(batch: ImportBatch) -> dict[str, Any]:
     return {
         "id": batch.id,
         "filename": batch.filename,
+        "hidden_at": batch.hidden_at,
         "status": batch.status.value,
         "total_rows": batch.total_rows,
         "valid_rows": batch.valid_rows,
@@ -584,9 +587,53 @@ async def create_import(
 
 
 @router.get("/library/imports")
-async def list_imports(limit: int = Query(default=50, ge=1, le=500), user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> list[dict[str, Any]]:
-    rows = list((await session.scalars(select(ImportBatch).where(ImportBatch.workspace_id == user.workspace_id).order_by(ImportBatch.created_at.desc()).limit(limit))).all())
-    return [import_dict(row) for row in rows]
+async def list_imports(limit: int = Query(default=50, ge=1, le=500), offset: int = Query(0, ge=0), include_hidden: bool = False, hidden_only: bool = False, user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> list[dict[str, Any]]:
+    statement = select(ImportBatch).where(ImportBatch.workspace_id == user.workspace_id)
+    active_task = select(TaskRecord.id).where(
+        TaskRecord.workspace_id == ImportBatch.workspace_id,
+        TaskRecord.dedupe_key == ("import:" + ImportBatch.id),
+        TaskRecord.status.in_([TaskStatus.QUEUED, TaskStatus.DISPATCHED, TaskStatus.RUNNING, TaskStatus.RETRY]),
+    ).exists()
+    if hidden_only:
+        statement = statement.where(ImportBatch.hidden_at.is_not(None),
+                                    ImportBatch.status.not_in([ImportStatus.QUEUED, ImportStatus.PROCESSING]), ~active_task)
+    elif not include_hidden:
+        statement = statement.where(or_(ImportBatch.hidden_at.is_(None),
+                                        ImportBatch.status.in_([ImportStatus.QUEUED, ImportStatus.PROCESSING]), active_task))
+    rows = list((await session.scalars(statement.order_by(ImportBatch.created_at.desc(), ImportBatch.id.desc()).offset(offset).limit(limit))).all())
+    keys = [f"import:{row.id}" for row in rows]
+    active_keys = set((await session.scalars(select(TaskRecord.dedupe_key).where(
+        TaskRecord.workspace_id == user.workspace_id, TaskRecord.dedupe_key.in_(keys),
+        TaskRecord.status.in_([TaskStatus.QUEUED, TaskStatus.DISPATCHED, TaskStatus.RUNNING, TaskStatus.RETRY]),
+    ))).all()) if keys else set()
+    return [{**import_dict(row), "active_task": f"import:{row.id}" in active_keys} for row in rows]
+
+
+@router.post("/library/imports/{batch_id}/hide", status_code=204)
+async def hide_import_batch(batch_id: str, request: Request,
+                            user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)),
+                            session: AsyncSession = Depends(get_session)) -> Response:
+    active_statuses = [TaskStatus.QUEUED, TaskStatus.DISPATCHED, TaskStatus.RUNNING, TaskStatus.RETRY]
+    task = await session.scalar(select(TaskRecord).where(
+        TaskRecord.workspace_id == user.workspace_id, TaskRecord.dedupe_key == f"import:{batch_id}",
+    ).with_for_update())
+    if task and task.status in active_statuses:
+        raise HTTPException(409, "关联导入任务仍在执行或等待重试")
+    active_task = select(TaskRecord.id).where(
+        TaskRecord.workspace_id == user.workspace_id, TaskRecord.dedupe_key == f"import:{batch_id}",
+        TaskRecord.status.in_(active_statuses),
+    ).exists()
+    return await hide_workspace_history(session, ImportBatch, batch_id, user, request,
+        allowed_statuses=[ImportStatus.SUCCEEDED, ImportStatus.PARTIAL, ImportStatus.FAILED],
+        action="library.import_hidden", resource_type="import_batch", extra_conditions=[~active_task])
+
+
+@router.post("/library/imports/{batch_id}/restore", status_code=204)
+async def restore_import_batch(batch_id: str, request: Request,
+                               user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)),
+                               session: AsyncSession = Depends(get_session)) -> Response:
+    return await restore_workspace_history(session, ImportBatch, batch_id, user, request,
+        action="library.import_restored", resource_type="import_batch")
 
 
 @router.post("/search/resolve", status_code=status.HTTP_202_ACCEPTED)
@@ -642,11 +689,21 @@ async def get_search(request_id: str, user: User = Depends(get_current_user), se
 async def list_tasks(
     task_type: str = "",
     task_status: str = Query(default="", alias="status"),
+    include_hidden: bool = False,
+    hidden_only: bool = False,
     limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
 ) -> list[dict[str, Any]]:
-    statement = select(TaskRecord).where(or_(TaskRecord.workspace_id == user.workspace_id, TaskRecord.workspace_id.is_(None)))
+    statement = select(TaskRecord).where(
+        or_(TaskRecord.workspace_id == user.workspace_id, TaskRecord.workspace_id.is_(None)),
+    )
+    if hidden_only:
+        statement = statement.where(TaskRecord.hidden_at.is_not(None))
+    elif not include_hidden:
+        statement = statement.where(TaskRecord.hidden_at.is_(None))
     if task_type:
         statement = statement.where(TaskRecord.task_type == task_type)
     if task_status:
@@ -654,10 +711,14 @@ async def list_tasks(
             statement = statement.where(TaskRecord.status == TaskStatus(task_status))
         except ValueError as exc:
             raise HTTPException(400, "无效任务状态") from exc
-    rows = list((await session.scalars(statement.order_by(TaskRecord.created_at.desc()).limit(limit))).all())
+    rows = list((await session.scalars(statement.order_by(TaskRecord.created_at.desc(), TaskRecord.id.desc()).offset(offset).limit(limit))).all())
+    can_manage_shared = await can_manage_shared_runtime(session, user, settings)
     return [
         {
             "id": row.id,
+            "workspace_id": row.workspace_id,
+            "can_operate": user.role in {UserRole.OWNER, UserRole.ADMIN} and (row.workspace_id == user.workspace_id or can_manage_shared),
+            "hidden_at": row.hidden_at,
             "task_type": row.task_type,
             "subject": row.subject,
             "status": row.status.value,
@@ -678,35 +739,114 @@ async def list_tasks(
     ]
 
 
+@router.get("/tasks/summary")
+async def task_summary(user: User = Depends(get_current_user),
+                       session: AsyncSession = Depends(get_session)) -> dict[str, int]:
+    active = await session.scalar(select(func.count()).select_from(TaskRecord).where(
+        or_(TaskRecord.workspace_id == user.workspace_id, TaskRecord.workspace_id.is_(None)),
+        TaskRecord.status.in_([TaskStatus.QUEUED, TaskStatus.DISPATCHED, TaskStatus.RUNNING, TaskStatus.RETRY]),
+    ))
+    return {"active": int(active or 0)}
+
+
+@router.post("/tasks/{task_id}/hide", status_code=204)
+async def hide_finished_task(
+    task_id: str,
+    request: Request,
+    user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    # Keep the row, deduplication key and dependent records intact; existing
+    # retention later removes completed history. Shared tasks cannot be hidden
+    # for other workspaces by an individual workspace.
+    task = await session.scalar(select(TaskRecord).where(
+        TaskRecord.id == task_id, TaskRecord.workspace_id == user.workspace_id,
+    ).with_for_update())
+    if task is None:
+        raise HTTPException(404, "任务不存在")
+    if task.hidden_at is not None:
+        raise HTTPException(404, "任务不存在")
+    if task.status not in {TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELED}:
+        raise HTTPException(409, "只能隐藏已结束的任务")
+    previous_status, task_type = task.status.value, task.task_type
+    # The condition also protects SQLite, where FOR UPDATE has no effect.
+    result = await session.execute(update(TaskRecord).where(
+        TaskRecord.id == task_id,
+        TaskRecord.workspace_id == user.workspace_id,
+        TaskRecord.hidden_at.is_(None),
+        TaskRecord.status.in_([TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELED]),
+    ).values(hidden_at=utcnow()).execution_options(synchronize_session=False))
+    if not result.rowcount:
+        raise HTTPException(409, "任务状态已变化，请刷新后重试")
+    await write_audit(session, action="task.hidden", user=user, request=request,
+                      resource_type="task", resource_id=task_id,
+                      metadata={"status": previous_status, "task_type": task_type})
+    await session.commit()
+    return Response(status_code=204)
+
+
+@router.post("/tasks/{task_id}/restore", status_code=204)
+async def restore_hidden_task(
+    task_id: str,
+    request: Request,
+    user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    result = await session.execute(update(TaskRecord).where(
+        TaskRecord.id == task_id, TaskRecord.workspace_id == user.workspace_id,
+        TaskRecord.hidden_at.is_not(None),
+    ).values(hidden_at=None).execution_options(synchronize_session=False))
+    if not result.rowcount:
+        raise HTTPException(404, "已隐藏的任务不存在")
+    await write_audit(session, action="task.restored", user=user, request=request,
+                      resource_type="task", resource_id=task_id)
+    await session.commit()
+    return Response(status_code=204)
+
+
 @router.post("/tasks/{task_id}/retry")
-async def retry_task(task_id: str, request: Request, user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)), session: AsyncSession = Depends(get_session)) -> dict[str, str]:
+async def retry_task(task_id: str, request: Request, user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)), session: AsyncSession = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
     task = await session.get(TaskRecord, task_id)
     if task is None or task.workspace_id not in {None, user.workspace_id}:
         raise HTTPException(404, "任务不存在")
-    task.status = TaskStatus.RETRY
-    task.not_before = utcnow()
-    task.last_error = None
-    task.dispatched_at = None
-    task.started_at = None
-    task.finished_at = None
-    task.lease_owner = None
-    task.lease_expires_at = None
+    if task.workspace_id is None and not await can_manage_shared_runtime(session, user, settings):
+        raise HTTPException(403, "仅部署工作区所有者可重试共享任务")
+    if task.task_type == "artifact.verify":
+        raise HTTPException(409, "制品验证请在质量与复核页面重试")
+    result = await session.execute(update(TaskRecord).where(
+        TaskRecord.id == task_id,
+        TaskRecord.hidden_at.is_(None),
+        TaskRecord.status.in_([TaskStatus.FAILED, TaskStatus.RETRY]),
+    ).values(status=TaskStatus.RETRY, not_before=utcnow(), last_error=None,
+             dispatched_at=None, started_at=None, finished_at=None,
+             lease_owner=None, lease_expires_at=None).execution_options(synchronize_session=False))
+    if not result.rowcount:
+        raise HTTPException(409, "只有失败或等待重试的任务可以重试")
+    if task.task_type == "library.import" and (task.payload_json or {}).get("import_batch_id"):
+        await session.execute(update(ImportBatch).where(
+            ImportBatch.id == task.payload_json["import_batch_id"],
+            ImportBatch.workspace_id == task.workspace_id,
+        ).values(hidden_at=None).execution_options(synchronize_session=False))
     await write_audit(session, action="task.retried", user=user, request=request, resource_type="task", resource_id=task.id)
     await session.commit()
     return {"status": "retry"}
 
 
 @router.post("/tasks/{task_id}/cancel")
-async def cancel_task(task_id: str, request: Request, user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)), session: AsyncSession = Depends(get_session)) -> dict[str, str]:
+async def cancel_task(task_id: str, request: Request, user: User = Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN)), session: AsyncSession = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
     task = await session.get(TaskRecord, task_id)
     if task is None or task.workspace_id not in {None, user.workspace_id}:
         raise HTTPException(404, "任务不存在")
-    if task.status == TaskStatus.RUNNING:
-        raise HTTPException(409, "运行中的任务不能直接取消")
-    task.status = TaskStatus.CANCELED
-    task.lease_owner = None
-    task.lease_expires_at = None
-    task.finished_at = utcnow()
+    if task.workspace_id is None and not await can_manage_shared_runtime(session, user, settings):
+        raise HTTPException(403, "仅部署工作区所有者可取消共享任务")
+    result = await session.execute(update(TaskRecord).where(
+        TaskRecord.id == task_id,
+        TaskRecord.hidden_at.is_(None),
+        TaskRecord.status.in_([TaskStatus.QUEUED, TaskStatus.DISPATCHED, TaskStatus.RETRY]),
+    ).values(status=TaskStatus.CANCELED, lease_owner=None, lease_expires_at=None,
+             finished_at=utcnow()).execution_options(synchronize_session=False))
+    if not result.rowcount:
+        raise HTTPException(409, "只有排队、已分发或等待重试的任务可以取消")
     await write_audit(session, action="task.canceled", user=user, request=request, resource_type="task", resource_id=task.id)
     await session.commit()
     return {"status": "canceled"}

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import re
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.algorithms.versions import normalize_version, version_is_newer
@@ -18,6 +19,8 @@ from app.models import (
     MonitorEvent,
     ReviewStatus,
     SoftwareLibraryItem,
+    TaskRecord,
+    TaskStatus,
     UpdateReviewCase,
     User,
     UserRole,
@@ -25,6 +28,7 @@ from app.models import (
 from app.security import get_current_user, require_csrf
 from app.services.artifacts import public_artifact_metadata
 from app.services.audit import write_audit
+from app.services.history_visibility import hide_workspace_history, restore_workspace_history
 from app.services.monitor_notifications import enqueue_monitor_event_notifications
 from app.tasks import create_task
 
@@ -58,6 +62,7 @@ def _review_dict(row: UpdateReviewCase, item: SoftwareLibraryItem | None = None)
         "library_item_id": row.library_item_id,
         "check_id": row.check_id,
         "status": row.status.value,
+        "hidden_at": row.hidden_at,
         "severity": row.severity.value,
         "risk_score": row.risk_score,
         "current_version": row.current_version,
@@ -90,6 +95,7 @@ def _artifact_dict(row: ArtifactVerification, item: SoftwareLibraryItem | None =
         "size_bytes": row.size_bytes,
         "content_type": row.content_type,
         "status": row.status.value,
+        "hidden_at": row.hidden_at,
         "signature_status": row.signature_status,
         "signer_subject": row.signer_subject,
         "certificate_thumbprint": row.certificate_thumbprint,
@@ -118,19 +124,43 @@ async def quality_summary(user: User = Depends(get_current_user), session: Async
 async def list_reviews(
     status: ReviewStatus | None = None,
     severity: str | None = None,
+    include_hidden: bool = False,
+    hidden_only: bool = False,
     limit: int = Query(200, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> list[dict[str, Any]]:
     statement = select(UpdateReviewCase).where(UpdateReviewCase.workspace_id == user.workspace_id)
+    if hidden_only:
+        statement = statement.where(UpdateReviewCase.hidden_at.is_not(None))
+    elif not include_hidden:
+        statement = statement.where(UpdateReviewCase.hidden_at.is_(None))
     if status is not None:
         statement = statement.where(UpdateReviewCase.status == status)
     if severity:
         statement = statement.where(UpdateReviewCase.severity == severity)
-    rows = list((await session.scalars(statement.order_by(UpdateReviewCase.created_at.desc()).limit(limit))).all())
+    rows = list((await session.scalars(statement.order_by(UpdateReviewCase.created_at.desc(), UpdateReviewCase.id.desc()).offset(offset).limit(limit))).all())
     item_ids = {row.library_item_id for row in rows}
     items = {row.id: row for row in (await session.scalars(select(SoftwareLibraryItem).where(SoftwareLibraryItem.id.in_(item_ids)))).all()} if item_ids else {}
     return [_review_dict(row, items.get(row.library_item_id)) for row in rows]
+
+
+@router.post("/reviews/{review_id}/hide", status_code=204)
+async def hide_review(review_id: str, request: Request, user: User = Depends(require_csrf),
+                      session: AsyncSession = Depends(get_session)) -> Response:
+    _require_quality_admin(user)
+    return await hide_workspace_history(session, UpdateReviewCase, review_id, user, request,
+        allowed_statuses=[ReviewStatus.APPROVED, ReviewStatus.REJECTED, ReviewStatus.IGNORED, ReviewStatus.EXPIRED],
+        action="quality.review_hidden", resource_type="update_review")
+
+
+@router.post("/reviews/{review_id}/restore", status_code=204)
+async def restore_review(review_id: str, request: Request, user: User = Depends(require_csrf),
+                         session: AsyncSession = Depends(get_session)) -> Response:
+    _require_quality_admin(user)
+    return await restore_workspace_history(session, UpdateReviewCase, review_id, user, request,
+        action="quality.review_restored", resource_type="update_review")
 
 
 @router.get("/reviews/{review_id}")
@@ -246,17 +276,67 @@ async def ignore_review(
 @router.get("/artifacts")
 async def list_artifacts(
     status: ArtifactStatus | None = None,
+    include_hidden: bool = False,
+    hidden_only: bool = False,
     limit: int = Query(200, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> list[dict[str, Any]]:
     statement = select(ArtifactVerification).where(ArtifactVerification.workspace_id == user.workspace_id)
+    active_task = select(TaskRecord.id).where(
+        TaskRecord.id == ArtifactVerification.task_id,
+        TaskRecord.status.in_([TaskStatus.QUEUED, TaskStatus.DISPATCHED, TaskStatus.RUNNING, TaskStatus.RETRY]),
+    ).exists()
+    if hidden_only:
+        statement = statement.where(ArtifactVerification.hidden_at.is_not(None),
+                                    ArtifactVerification.status.not_in([ArtifactStatus.QUEUED, ArtifactStatus.DOWNLOADING]), ~active_task)
+    elif not include_hidden:
+        statement = statement.where(or_(ArtifactVerification.hidden_at.is_(None),
+            ArtifactVerification.status.in_([ArtifactStatus.QUEUED, ArtifactStatus.DOWNLOADING]), active_task))
     if status is not None:
         statement = statement.where(ArtifactVerification.status == status)
-    rows = list((await session.scalars(statement.order_by(ArtifactVerification.created_at.desc()).limit(limit))).all())
+    rows = list((await session.scalars(statement.order_by(ArtifactVerification.created_at.desc(), ArtifactVerification.id.desc()).offset(offset).limit(limit))).all())
     ids = {row.library_item_id for row in rows if row.library_item_id}
     items = {row.id: row for row in (await session.scalars(select(SoftwareLibraryItem).where(SoftwareLibraryItem.id.in_(ids)))).all()} if ids else {}
-    return [_artifact_dict(row, items.get(row.library_item_id or "")) for row in rows]
+    task_ids = [row.task_id for row in rows if row.task_id]
+    active_ids = set((await session.scalars(select(TaskRecord.id).where(
+        TaskRecord.id.in_(task_ids),
+        TaskRecord.status.in_([TaskStatus.QUEUED, TaskStatus.DISPATCHED, TaskStatus.RUNNING, TaskStatus.RETRY]),
+    ))).all()) if task_ids else set()
+    return [{**_artifact_dict(row, items.get(row.library_item_id or "")), "active_task": row.task_id in active_ids} for row in rows]
+
+
+@router.post("/artifacts/{artifact_id}/hide", status_code=204)
+async def hide_artifact(artifact_id: str, request: Request, user: User = Depends(require_csrf),
+                        session: AsyncSession = Depends(get_session)) -> Response:
+    _require_quality_admin(user)
+    artifact = await session.scalar(select(ArtifactVerification).where(
+        ArtifactVerification.id == artifact_id, ArtifactVerification.workspace_id == user.workspace_id,
+    ))
+    if artifact is None:
+        raise HTTPException(404, "制品记录不存在")
+    old_task_id = artifact.task_id
+    active_statuses = [TaskStatus.QUEUED, TaskStatus.DISPATCHED, TaskStatus.RUNNING, TaskStatus.RETRY]
+    if old_task_id:
+        task = await session.scalar(select(TaskRecord).where(TaskRecord.id == old_task_id).with_for_update())
+        if task and task.status in active_statuses:
+            raise HTTPException(409, "关联验证任务仍在执行或等待重试")
+    active_task = select(TaskRecord.id).where(
+        TaskRecord.id == ArtifactVerification.task_id, TaskRecord.status.in_(active_statuses),
+    ).exists()
+    return await hide_workspace_history(session, ArtifactVerification, artifact_id, user, request,
+        allowed_statuses=[ArtifactStatus.VERIFIED, ArtifactStatus.FAILED, ArtifactStatus.SKIPPED],
+        action="quality.artifact_hidden", resource_type="artifact",
+        extra_conditions=[ArtifactVerification.task_id == old_task_id, ~active_task])
+
+
+@router.post("/artifacts/{artifact_id}/restore", status_code=204)
+async def restore_artifact(artifact_id: str, request: Request, user: User = Depends(require_csrf),
+                           session: AsyncSession = Depends(get_session)) -> Response:
+    _require_quality_admin(user)
+    return await restore_workspace_history(session, ArtifactVerification, artifact_id, user, request,
+        action="quality.artifact_restored", resource_type="artifact")
 
 
 @router.post("/artifacts")
@@ -282,6 +362,11 @@ async def create_artifact(
             raise HTTPException(404, "复核记录不存在")
     existing = await session.scalar(select(ArtifactVerification).where(ArtifactVerification.workspace_id == user.workspace_id, ArtifactVerification.url == data.url, ArtifactVerification.expected_sha256 == expected))
     if existing and existing.status in {ArtifactStatus.QUEUED, ArtifactStatus.DOWNLOADING, ArtifactStatus.VERIFIED}:
+        if existing.hidden_at is not None:
+            existing.hidden_at = None
+            await write_audit(session, action="quality.artifact_restored", user=user, request=request,
+                              resource_type="artifact", resource_id=existing.id)
+            await session.commit()
         return {"artifact": _artifact_dict(existing, item), "existing": True}
     artifact = ArtifactVerification(
         workspace_id=user.workspace_id,
@@ -312,12 +397,27 @@ async def retry_artifact(
     artifact = await session.get(ArtifactVerification, artifact_id)
     if artifact is None or artifact.workspace_id != user.workspace_id:
         raise HTTPException(404, "制品记录不存在")
-    artifact.status = ArtifactStatus.QUEUED
-    artifact.error = None
-    artifact.started_at = None
-    artifact.finished_at = None
-    task, _ = await create_task(session, task_type="artifact.verify", subject="radar.task.artifact.windows", dedupe_key=f"artifact-retry:{artifact.id}:{int(utcnow().timestamp())}", payload={"artifact_id": artifact.id}, workspace_id=user.workspace_id, priority=95)
+    if artifact.task_id:
+        previous_task = await session.scalar(select(TaskRecord).where(
+            TaskRecord.id == artifact.task_id,
+        ).with_for_update())
+        if previous_task and previous_task.status in {
+            TaskStatus.QUEUED, TaskStatus.DISPATCHED, TaskStatus.RUNNING, TaskStatus.RETRY,
+        }:
+            raise HTTPException(409, "关联任务仍在执行或等待重试，请稍后再试")
+    claimed = await session.execute(update(ArtifactVerification).where(
+        ArtifactVerification.id == artifact_id,
+        ArtifactVerification.workspace_id == user.workspace_id,
+        ArtifactVerification.task_id == artifact.task_id,
+        or_(ArtifactVerification.status == ArtifactStatus.FAILED,
+            and_(ArtifactVerification.status.in_([ArtifactStatus.VERIFIED, ArtifactStatus.SKIPPED]),
+                 ArtifactVerification.signature_status == "unsupported_platform")),
+    ).values(status=ArtifactStatus.QUEUED, hidden_at=None, error=None, started_at=None, finished_at=None)
+        .execution_options(synchronize_session=False))
+    if not claimed.rowcount:
+        raise HTTPException(409, "只有失败或需要 Windows 复验的已完成记录可以重试")
+    task, _ = await create_task(session, task_type="artifact.verify", subject="radar.task.artifact.windows", dedupe_key=f"artifact-retry:{artifact.id}:{uuid.uuid4().hex}", payload={"artifact_id": artifact.id}, workspace_id=user.workspace_id, priority=95)
     artifact.task_id = task.id
     await write_audit(session, action="quality.artifact_retried", user=user, request=request, resource_type="artifact", resource_id=artifact.id)
     await session.commit()
-    return {"status": artifact.status.value, "task_id": task.id}
+    return {"status": ArtifactStatus.QUEUED.value, "task_id": task.id}

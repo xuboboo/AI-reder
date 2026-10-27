@@ -9,6 +9,7 @@ const STATUS_NAMES = {pending: '待发送', sending: '发送中', retry: '等待
 const state = {
   page: 'overview', me: null, csrf: '', stats: null, config: null,
   events: [], listings: [], sources: [], runs: [], notifications: [], channels: [], rules: [], team: [], apiKeys: [], audits: [],
+  historyOffsets: {notifications:0,email:0,imports:0,review:0,artifact:0},
   library: [], libraryStats: null, libraryOffset: 0, libraryLimit: 50, imports: [], tasks: [], activeSearch: null,
   apiKeyUsage: [], apiLogs: null, apiLogsOffset: 0, apiLogsLimit: 50,
   twEntries: [], twUnmatched: [], twPage: null, twUpdates: null, twOffset: 0, twUpdatesOffset: 0, twLoadSequence: 0,
@@ -163,9 +164,34 @@ async function handleDelegatedAction(event) {
   event.stopPropagation();
   try {
     if (action === 'test-channel') return void testChannel(id, btn);
+    if (action === 'edit-channel') return void openChannelModal(state.channels.find(channel => channel.id === id));
+    if (action === 'edit-team-user') return void openUserModal(state.team.find(member => member.id === id));
+    if (action === 'delete-team-user') return void deleteTeamUser(id);
+    if (action === 'delete-audit-log') return void deleteAuditLog(id);
     if (action === 'delete-channel') return void deleteChannel(id);
     if (action === 'edit-rule') return void openRuleModal(state.rules.find(r => r.id === id));
     if (action === 'delete-rule') return void deleteRule(id);
+    if (action === 'history-page') {
+      const key = btn.dataset.history; state.historyOffsets[key] = Math.max(0, state.historyOffsets[key] + Number(btn.dataset.step));
+      if (key==='notifications') return void loadNotificationsPage();
+      if (key==='email') return void loadEmailReport();
+      if (key==='imports') return void loadImports();
+      return void loadQuality();
+    }
+    if (['history-notification','history-import','history-email','history-review','history-artifact'].includes(action)) {
+      const resource = { 'history-notification':'notifications', 'history-import':'library/imports', 'history-email':'email-report/logs', 'history-review':'quality/reviews', 'history-artifact':'quality/artifacts' }[action];
+      const restore = btn.dataset.hidden === 'true';
+      if (!restore) {
+        const ok = await confirmDialog({title:'隐藏记录',message:'记录将从当前列表隐藏；业务数据、统计、去重信息和相关文件会保留。可在“查看已隐藏”中恢复。',confirmText:'隐藏',danger:true});
+        if (!ok) return;
+      }
+      await api(`/${resource}/${encodeURIComponent(id)}/${restore?'restore':'hide'}`,{method:'POST'});
+      toast(restore?'记录已恢复':'记录已隐藏','','success');
+      if (action==='history-import') return void loadImports();
+      if (action==='history-email') return void loadEmailReport();
+      if (action==='history-review'||action==='history-artifact') return void loadQuality();
+      return void loadNotificationsPage();
+    }
     if (action === 'retry-notification') {
       await api(`/notifications/${id}/retry`, { method: 'POST' });
       toast('已重新入队', '', 'success');
@@ -180,6 +206,18 @@ async function handleDelegatedAction(event) {
     if (action === 'library-check') return void checkLibraryItem(id, btn);
     if (action === 'library-edit') return void openLibraryModal(state.library.find(x => x.id === id));
     if (action === 'library-delete') return void deleteLibraryItem(id);
+    if (action === 'delete-task') {
+      const ok = await confirmDialog({title:'隐藏任务记录',message:'将这条已结束的任务从列表中隐藏；关联记录和去重信息保留，历史记录按系统保留策略清理。',confirmText:'隐藏记录',danger:true});
+      if (!ok) return;
+      await api(`/tasks/${encodeURIComponent(id)}/hide`, {method:'POST'});
+      toast('任务记录已隐藏', '', 'success');
+      return void loadTasks();
+    }
+    if (action === 'restore-task') {
+      await api(`/tasks/${encodeURIComponent(id)}/restore`, {method:'POST'});
+      toast('任务记录已恢复', '', 'success');
+      return void loadTasks();
+    }
     if (action === 'retry-task') {
       await api(`/tasks/${id}/retry`, { method: 'POST' });
       toast('任务已重新排队', '', 'success');
@@ -366,7 +404,7 @@ async function loadPage(page) {
   if (page === 'events') return loadEvents();
   if (page === 'catalog') return loadCatalog();
   if (page === 'library') return loadLibrary();
-  if (page === 'search') return Promise.resolve();
+  if (page === 'search') return loadVersionSearch();
   if (page === 'imports') return loadImports();
   if (page === 'tasks') return loadTasks();
   if (page === 'quality') return loadQuality();
@@ -805,14 +843,21 @@ async function crawlAll(button) {
   setLoading(button,true); try { const enabled = Object.entries((state.config || await api('/system/config')).sources).filter(([,v])=>v.enabled).map(([k])=>k); const results=[]; for(const source of enabled) results.push(await api(`/crawl/${source}`,{method:'POST'})); toast('采集任务已全部提交', results.map(r=>`${SOURCE_NAMES[r.source]} ${r.status==='running'?'后台采集中':(r.status==='skipped'?(r.message||'未执行（来源正忙）'):(STATUS_NAMES[r.status]||r.status))}`).join(' · '),'success'); await loadPage(state.page); } catch(e){toast('采集失败',e.message,'error');} finally{setLoading(button,false);}
 }
 
+function historyPager(key, hasNext, limit=50) {
+  const offset=state.historyOffsets[key];
+  return `<button class="button subtle" data-action="history-page" data-history="${key}" data-step="-${limit}" ${offset===0?'disabled':''}>上一页</button><span>第 ${Math.floor(offset/limit)+1} 页</span><button class="button subtle" data-action="history-page" data-history="${key}" data-step="${limit}" ${!hasNext?'disabled':''}>下一页</button>`;
+}
 async function loadNotificationsPage() {
-  const [notifications,channels,rules] = await Promise.all([api('/notifications?limit=300'),api('/channels'),api('/watch-rules')]);
-  Object.assign(state,{notifications,channels,rules}); renderNotificationMetrics(); renderChannels(); renderRules(); renderNotificationQueue();
+  const [notificationPage,notificationMetrics,channels,rules] = await Promise.all([api(`/notifications?limit=51&offset=${state.historyOffsets.notifications}&hidden_only=${$('#notifications-hidden').checked}`),api('/notifications?limit=300&include_hidden=true'),api('/channels'),api('/watch-rules')]);
+  if (!notificationPage.length && state.historyOffsets.notifications) { state.historyOffsets.notifications=Math.max(0,state.historyOffsets.notifications-50); return loadNotificationsPage(); }
+  const notifications=notificationPage.slice(0,50);
+  Object.assign(state,{notifications,notificationMetrics,channels,rules}); renderNotificationMetrics(); renderChannels(); renderRules(); renderNotificationQueue(); $('#notifications-history-pages').innerHTML=historyPager('notifications',notificationPage.length>50);
   loadEmailReport();
 }
 async function loadEmailReport() {
-  const [cfg,logs] = await Promise.all([api('/email-report/settings'),api('/email-report/logs?limit=20')]);
-  Object.assign(state,{emailReport:cfg,emailReportLogs:logs}); renderEmailReport();
+  const [cfg,page] = await Promise.all([api('/email-report/settings'),api(`/email-report/logs?limit=51&offset=${state.historyOffsets.email}&hidden_only=${$('#email-report-hidden').checked}`)]);
+  if (!page.length && state.historyOffsets.email) {state.historyOffsets.email=Math.max(0,state.historyOffsets.email-50); return loadEmailReport();}
+  const logs=page.slice(0,50); Object.assign(state,{emailReport:cfg,emailReportLogs:logs}); renderEmailReport(); $('#email-history-pages').innerHTML=historyPager('email',page.length>50);
 }
 function renderEmailReport() {
   const cfg = state.emailReport; if (!cfg) return;
@@ -837,7 +882,7 @@ function renderEmailReport() {
   else if (cfg.last_report_status === 'sending') lines.push('最近状态：<strong>生成中…</strong>');
   else if (cfg.last_report_status === 'sent') lines.push(`最近状态：<strong style="color:var(--green)">成功</strong>${cfg.last_report_path ? ` · 留档 ${escapeHtml(cfg.last_report_path)}` : ''}`);
   $('#email-report-status').innerHTML = lines.join('<br>');
-  $('#email-report-logs').innerHTML = (state.emailReportLogs||[]).length ? state.emailReportLogs.map(log=>`<tr><td>${formatDate(log.created_at)}</td><td>${statusBadge(log.status)}</td><td title="${escapeHtml(`${log.window_start} ~ ${log.window_end}`)}">${formatDate(log.window_start,false)} ~ ${formatDate(log.window_end,false)}</td><td>${log.new_count}</td><td>${log.version_count}</td><td>${log.major_count}</td><td>${log.disappeared_count}</td><td>${escapeHtml((log.recipients||[]).join(', ')||'—')}</td><td><span class="error-text" title="${escapeHtml(log.error||'')}">${escapeHtml(log.error||(log.storage_path?'已留档':'—'))}</span></td></tr>`).join('') : '<tr><td class="empty-state" colspan="9">暂无发送记录</td></tr>';
+  $('#email-report-logs').innerHTML = (state.emailReportLogs||[]).length ? state.emailReportLogs.map(log=>`<tr><td>${formatDate(log.created_at)}</td><td>${statusBadge(log.status)}</td><td title="${escapeHtml(`${log.window_start} ~ ${log.window_end}`)}">${formatDate(log.window_start,false)} ~ ${formatDate(log.window_end,false)}</td><td>${log.new_count}</td><td>${log.version_count}</td><td>${log.major_count}</td><td>${log.disappeared_count}</td><td>${escapeHtml((log.recipients||[]).join(', ')||'—')}</td><td><span class="error-text" title="${escapeHtml(log.error||'')}">${escapeHtml(log.error||(log.storage_path?'已留档':'—'))}</span></td><td><button type="button" class="row-action admin-only" data-action="history-email" data-id="${escapeHtml(log.id)}" data-hidden="${!!log.hidden_at}">${log.hidden_at?'恢复':'隐藏'}</button></td></tr>`).join('') : '<tr><td class="empty-state" colspan="10">暂无发送记录</td></tr>';
   applyRoleVisibility();
 }
 async function saveEmailReport(event){
@@ -873,14 +918,14 @@ async function sendEmailReportNow(event){
   finally { setLoading(btn,false); loadEmailReport(); }
 }
 function renderNotificationMetrics() {
-  const counts = {pending:0,sending:0,retry:0,sent:0,dead:0}; state.notifications.forEach(n=>counts[n.status]=(counts[n.status]||0)+1);
+  const counts = {pending:0,sending:0,retry:0,sent:0,dead:0}; state.notificationMetrics.forEach(n=>counts[n.status]=(counts[n.status]||0)+1);
   const delivered = counts.sent+counts.dead; const rate = delivered ? Math.round(counts.sent/delivered*1000)/10 : 100;
   $('#notification-metrics').innerHTML = [{l:'启用渠道',v:state.channels.filter(c=>c.is_enabled).length},{l:'订阅规则',v:state.rules.filter(r=>r.is_enabled).length},{l:'等待发送',v:counts.pending+counts.sending+counts.retry},{l:'发送成功率',v:`${rate}%`}].map(x=>`<div class="mini-metric"><span>${x.l}</span><strong>${x.v}</strong></div>`).join('');
 }
 function renderChannels() {
   $('#channels-grid').innerHTML = state.channels.length ? state.channels.map(channel=>{
     const hint = Object.values(channel.config_hint||{}).filter(v=>v!==false&&v!=='').join(' · ') || '配置已加密';
-    return `<article class="card channel-card"><div class="channel-card-top"><span class="channel-type-icon ${channel.channel_type}">${channel.channel_type==='feishu'?'飞':channel.channel_type==='telegram'?'TG':channel.channel_type==='ntfy'?'N':'⌁'}</span>${statusBadge(channel.is_enabled?'active':'inactive')}</div><h3>${escapeHtml(channel.name)}</h3><p>${escapeHtml(CHANNEL_NAMES[channel.channel_type])}<br>${escapeHtml(hint)}</p><div class="channel-meta"><small>${channel.last_test_at ? `测试 ${relativeTime(channel.last_test_at)} · ${channel.last_test_status}` : '尚未测试'}</small><div class="channel-actions admin-only"><button type="button" class="row-action" data-action="test-channel" data-id="${channel.id}" title="测试">✓</button><button type="button" class="row-action" data-action="delete-channel" data-id="${channel.id}" title="删除">×</button></div></div></article>`;
+    return `<article class="card channel-card"><div class="channel-card-top"><span class="channel-type-icon ${channel.channel_type}">${channel.channel_type==='feishu'?'飞':channel.channel_type==='telegram'?'TG':channel.channel_type==='ntfy'?'N':'⌁'}</span>${statusBadge(channel.is_enabled?'active':'inactive')}</div><h3>${escapeHtml(channel.name)}</h3><p>${escapeHtml(CHANNEL_NAMES[channel.channel_type])}<br>${escapeHtml(hint)}${channel.created_by_api_key_id ? '<br>由开放 API 订阅管理' : ''}</p><div class="channel-meta"><small>${channel.last_test_at ? `测试 ${relativeTime(channel.last_test_at)} · ${channel.last_test_status}` : '尚未测试'}</small><div class="channel-actions admin-only"><button type="button" class="row-action" data-action="test-channel" data-id="${channel.id}" title="测试">✓</button>${channel.created_by_api_key_id ? '' : `<button type="button" class="row-action" data-action="edit-channel" data-id="${channel.id}" title="编辑或启停">编辑</button><button type="button" class="row-action" data-action="delete-channel" data-id="${channel.id}" title="删除">×</button>`}</div></div></article>`;
   }).join('') : `<div class="channel-empty"><div><strong>还没有通知渠道</strong><span>添加飞书、Telegram、ntfy 或 Webhook 后，匹配事件即可自动推送。</span></div></div>`;
   applyRoleVisibility();
 }
@@ -889,7 +934,7 @@ function renderRules() {
   applyRoleVisibility();
 }
 function renderNotificationQueue() {
-  $('#notifications-table').innerHTML = state.notifications.length ? state.notifications.map(row=>`<tr><td>${statusBadge(row.status)}</td><td>${escapeHtml(CHANNEL_NAMES[row.channel]||row.channel)}</td><td><div class="software-cell"><span class="software-icon">${escapeHtml(initials(row.payload_json?.name||row.payload_json?.source_name))}</span><div><strong>${escapeHtml(row.payload_json?.name||row.payload_json?.source_name||'测试消息')}</strong><small>${escapeHtml(row.payload_json?.source_name||'')}</small></div></div></td><td>${eventBadge(row.payload_json?.event_type||'store_metadata_changed')}</td><td>${row.attempt_count}</td><td>${formatDate(row.created_at)}</td><td><span class="error-text" title="${escapeHtml(row.last_error||'')}">${escapeHtml(row.last_error||'—')}</span></td><td>${['dead','retry'].includes(row.status)?`<button type="button" class="row-action admin-only" data-action="retry-notification" data-id="${row.id}">↻</button>`:''}</td></tr>`).join('') : '<tr><td class="empty-state" colspan="8">暂无通知任务</td></tr>';
+  $('#notifications-table').innerHTML = state.notifications.length ? state.notifications.map(row=>`<tr><td>${statusBadge(row.status)}</td><td>${escapeHtml(CHANNEL_NAMES[row.channel]||row.channel)}</td><td><div class="software-cell"><span class="software-icon">${escapeHtml(initials(row.payload_json?.name||row.payload_json?.source_name))}</span><div><strong>${escapeHtml(row.payload_json?.name||row.payload_json?.source_name||'测试消息')}</strong><small>${escapeHtml(row.payload_json?.source_name||'')}</small></div></div></td><td>${eventBadge(row.payload_json?.event_type||'store_metadata_changed')}</td><td>${row.attempt_count}</td><td>${formatDate(row.created_at)}</td><td><span class="error-text" title="${escapeHtml(row.last_error||'')}">${escapeHtml(row.last_error||'—')}</span></td><td>${row.can_retry && !row.is_hidden && ['dead','retry'].includes(row.status)?`<button type="button" class="row-action admin-only" data-action="retry-notification" data-id="${row.id}">↻</button>`:''}${row.is_hidden || ['sent','dead'].includes(row.status)?`<button type="button" class="row-action admin-only" data-action="history-notification" data-id="${escapeHtml(row.id)}" data-hidden="${!!row.is_hidden}">${row.is_hidden?'恢复':'隐藏'}</button>`:''}</td></tr>`).join('') : '<tr><td class="empty-state" colspan="8">暂无通知任务</td></tr>';
   applyRoleVisibility();
 }
 
@@ -899,7 +944,25 @@ function channelFieldMarkup(type) {
   if (type==='ntfy') return '<label>服务器地址<input name="server_url" type="url" value="https://ntfy.sh"></label><label>Topic<input name="topic" required></label><label>访问 Token（可选）<input name="token" type="password"></label><label>优先级<select name="priority"><option value="3">默认</option><option value="4">高</option><option value="5">紧急</option></select></label>';
   return '<label>Webhook URL<input name="url" type="url" required></label><label>Bearer Token（可选）<input name="bearer_token" type="password"></label><label>HMAC 签名密钥（推荐）<input name="signing_secret" type="password" autocomplete="new-password"></label><small>请求包含 X-Radar-Timestamp、X-Radar-Delivery 与 X-Radar-Signature，接收端应校验 5 分钟时钟窗口并去重。</small>';
 }
-function openChannelModal() { $('#channel-form').reset(); $('#channel-type').value='feishu'; $('#channel-fields').innerHTML=channelFieldMarkup('feishu'); $('#channel-modal').showModal(); }
+function updateChannelFields() {
+  const form = $('#channel-form');
+  const replace = !form.dataset.id || $('#channel-replace').checked;
+  $('#channel-fields').hidden = !replace;
+  $('#channel-fields').innerHTML = replace ? channelFieldMarkup($('#channel-type').value) : '';
+}
+function openChannelModal(channel = null) {
+  // A click event from the create button is not a channel.
+  if (!channel?.id) channel = null;
+  const form = $('#channel-form'); form.reset(); form.dataset.id = channel?.id || '';
+  form.elements.name.value = channel?.name || '';
+  form.elements.is_enabled.checked = channel?.is_enabled ?? true;
+  $('#channel-type').value = channel?.channel_type || 'feishu';
+  $('#channel-type').disabled = !!channel;
+  $('#channel-replace-label').hidden = !channel;
+  $('#channel-replace').checked = false;
+  $('#channel-modal-title').textContent = channel ? '编辑通知渠道' : '新增通知渠道';
+  updateChannelFields(); $('#channel-modal').showModal();
+}
 async function testChannel(id,button){setLoading(button,true);try{const result=await api(`/channels/${id}/test`,{method:'POST'}); if(result.status==='sent')toast('测试消息已发送','','success');else throw new Error(result.error||'发送失败');await loadNotificationsPage();}catch(e){toast('测试失败',e.message,'error');}finally{setLoading(button,false);}}
 async function deleteChannel(id){const ok=await confirmDialog({title:'删除通知渠道',message:'删除后，依赖该渠道的订阅规则将无法投递；已排队的通知任务可能发送失败。',confirmText:'删除渠道',danger:true});if(!ok)return;try{await api(`/channels/${id}`,{method:'DELETE'});toast('渠道已删除','','success');loadNotificationsPage();}catch(e){toast('删除失败',e.message,'error');}}
 function openRuleModal(rule=null){
@@ -912,12 +975,84 @@ function openRuleModal(rule=null){
 }
 async function deleteRule(id){const ok=await confirmDialog({title:'删除订阅规则',message:'删除后，匹配该规则的事件将不再触发通知。',confirmText:'删除规则',danger:true});if(!ok)return;try{await api(`/watch-rules/${id}`,{method:'DELETE'});toast('规则已删除','','success');loadNotificationsPage();}catch(e){toast('删除失败',e.message,'error');}}
 
-async function loadTeam() {
-  const [team,apiKeys,audits]=await Promise.all([api('/team'),api('/api-keys'),api('/audit-logs?limit=100')]); Object.assign(state,{team,apiKeys,audits}); renderTeam(); renderApiKeys(); renderAudits();
+let auditOffset = 0;
+const AUDIT_PAGE_SIZE = 100;
+async function loadAudits() {
+  let rows = await api(`/audit-logs?limit=${AUDIT_PAGE_SIZE + 1}&offset=${auditOffset}`);
+  if (!rows.length && auditOffset) {
+    auditOffset = Math.max(0, auditOffset - AUDIT_PAGE_SIZE);
+    rows = await api(`/audit-logs?limit=${AUDIT_PAGE_SIZE + 1}&offset=${auditOffset}`);
+  }
+  state.audits = rows.slice(0, AUDIT_PAGE_SIZE);
+  $('#audit-prev').disabled = auditOffset === 0;
+  $('#audit-next').disabled = rows.length <= AUDIT_PAGE_SIZE;
+  $('#audit-page').textContent = `第 ${Math.floor(auditOffset / AUDIT_PAGE_SIZE) + 1} 页`;
+  renderAudits();
 }
-function renderTeam(){ $('#team-table').innerHTML=state.team.map(user=>`<tr><td><div class="software-cell"><span class="avatar">${escapeHtml(initials(user.display_name))}</span><div><strong>${escapeHtml(user.display_name)}</strong><small>${escapeHtml(user.email)}</small></div></div></td><td><span class="badge source">${ROLE_NAMES[user.role]}</span></td><td>${statusBadge(user.is_active?'active':'inactive')}</td><td>${relativeTime(user.last_login_at)}</td><td>${formatDate(user.created_at,false)}</td></tr>`).join('')||'<tr><td class="empty-state" colspan="5">暂无成员</td></tr>'; }
+async function loadTeam() {
+  const [team,apiKeys] = await Promise.all([api('/team'),api('/api-keys'),loadAudits()]);
+  Object.assign(state,{team,apiKeys}); renderTeam(); renderApiKeys(); applyRoleVisibility();
+}
+function renderTeam(){ $('#team-table').innerHTML=state.team.map(user=>`<tr><td><div class="software-cell"><span class="avatar">${escapeHtml(initials(user.display_name))}</span><div><strong>${escapeHtml(user.display_name)}</strong><small>${escapeHtml(user.email)}</small></div></div></td><td><span class="badge source">${ROLE_NAMES[user.role]}</span></td><td>${statusBadge(user.is_active?'active':'inactive')}</td><td>${relativeTime(user.last_login_at)}</td><td>${formatDate(user.created_at,false)}</td><td>${state.me?.user.role==='owner' ? `<button type="button" class="row-action" data-action="edit-team-user" data-id="${escapeHtml(user.id)}">编辑</button>${user.id!==state.me.user.id ? `<button type="button" class="row-action" data-action="delete-team-user" data-id="${escapeHtml(user.id)}">删除</button>` : ''}` : '—'}</td></tr>`).join('')||'<tr><td class="empty-state" colspan="6">暂无成员</td></tr>'; }
+function openUserModal(member = null) {
+  const form = $('#user-form'); form.reset(); form.dataset.id = member?.id || '';
+  const self = member?.id === state.me?.user.id;
+  form.elements.display_name.value = member?.display_name || '';
+  form.elements.email.value = member?.email || '';
+  form.elements.email.readOnly = !!member;
+  form.elements.role.value = member?.role || 'viewer'; form.elements.role.disabled = self;
+  form.elements.password.required = !member; form.elements.password.disabled = self;
+  form.elements.password.value = '';
+  form.elements.is_active.checked = member?.is_active ?? true; form.elements.is_active.disabled = self;
+  $('#user-active-label').hidden = !member;
+  $('#user-password-label').textContent = self ? '修改自己的密码请使用账户设置' : member ? '重置密码（留空则不修改）' : '初始密码';
+  $('#user-modal-title').textContent = member ? '编辑团队成员' : '添加团队成员';
+  $('#user-modal').showModal();
+}
+async function deleteTeamUser(id) {
+  const member = state.team.find(user => user.id === id);
+  if (!member) return;
+  const ok = await confirmDialog({title:'删除团队成员',message:`确定删除成员“${member.display_name}”？该账号将无法登录，其 API Key 将永久失效，关联订阅将停用，操作不可恢复。`,confirmText:'删除成员',danger:true});
+  if (!ok) return;
+  try { await api(`/team/${encodeURIComponent(id)}`,{method:'DELETE'}); await loadTeam(); toast('成员已删除','','success'); }
+  catch(e) { toast('删除失败',e.message,'error'); }
+}
+async function deleteAuditLog(id) {
+  const ok = await confirmDialog({title:'删除审计日志',message:'该条日志将被永久删除，并留下一条删除操作记录。',confirmText:'删除日志',danger:true});
+  if (!ok) return;
+  try { await api(`/audit-logs/${encodeURIComponent(id)}`,{method:'DELETE'}); await loadTeam(); toast('日志已删除','','success'); }
+  catch(e) { toast('删除失败',e.message,'error'); }
+}
+async function cleanupAuditLogs() {
+  const button = $('#audit-cleanup');
+  const days = Number($('#audit-cleanup-age').value);
+  let deleted = 0;
+  setLoading(button, true);
+  try {
+    const preview = await api('/audit-logs/cleanup',{method:'POST',body:JSON.stringify({older_than_days:days,dry_run:true})});
+    if (!preview.matched) { toast('没有符合条件的审计日志','','info'); return; }
+    const ok = await confirmDialog({title:'清理审计日志',message:`将永久删除本工作区截至 ${formatDate(preview.cutoff)} 的 ${preview.matched} 条审计日志，操作会留下一条清理记录。`,confirmText:'确认清理',danger:true});
+    if (!ok) return;
+    let remaining = preview.matched, operationId = null;
+    while (remaining > 0) {
+      const result = await api('/audit-logs/cleanup',{method:'POST',body:JSON.stringify({older_than_days:days,dry_run:false,cutoff:preview.cutoff,operation_id:operationId})});
+      deleted += result.deleted;
+      remaining = result.remaining;
+      operationId = result.operation_id;
+      button.textContent = `已清理 ${deleted} 条`;
+      if (!result.deleted && remaining) throw new Error('仍有日志正在处理，请稍后重试');
+    }
+    auditOffset = 0;
+    await loadAudits();
+    toast(`已清理 ${deleted} 条审计日志`,'','success');
+  } catch(e) {
+    toast('清理未完成',`已确认清理 ${deleted} 条；${e.message}。请刷新查看后重试。`,'error');
+    if (deleted) { auditOffset = 0; await loadAudits().catch(()=>{}); }
+  }
+  finally { setLoading(button,false); }
+}
 function renderApiKeys(){ $('#api-key-list').innerHTML=state.apiKeys.length?state.apiKeys.map(key=>{const scoped=(key.scopes||[]).includes('catalog:read')&&!(key.scopes||[]).includes('full');const badge=scoped?'<span class="badge source" title="只能调用 /api/v1/open 开放数据接口">只读目录</span>':'';return `<div class="api-key-item"><div><strong>${escapeHtml(key.name)}</strong> ${badge}<small>${escapeHtml(key.prefix)}… · ${key.last_used_at?'最近使用 '+relativeTime(key.last_used_at):'从未使用'}</small></div><button type="button" class="row-action" data-action="revoke-key" data-id="${key.id}" title="吊销">×</button></div>`;}).join(''):'<div class="empty-state">暂无 API Key</div>'; }
-function renderAudits(){ $('#audit-table').innerHTML=state.audits.length?state.audits.map(log=>`<tr><td>${formatDate(log.created_at)}</td><td><code>${escapeHtml(log.action)}</code></td><td>${escapeHtml([log.resource_type,log.resource_id].filter(Boolean).join(' · ')||'—')}</td><td>${escapeHtml(log.ip_address||'—')}</td><td>${escapeHtml(JSON.stringify(log.metadata_json||{}).slice(0,120))}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="5">暂无审计记录</td></tr>'; }
+function renderAudits(){ $('#audit-table').innerHTML=state.audits.length?state.audits.map(log=>`<tr><td>${formatDate(log.created_at)}</td><td><code>${escapeHtml(log.action)}</code></td><td>${escapeHtml([log.resource_type,log.resource_id].filter(Boolean).join(' · ')||'—')}</td><td>${escapeHtml(log.ip_address||'—')}</td><td>${escapeHtml(JSON.stringify(log.metadata_json||{}).slice(0,120))}</td><td>${state.me?.user.role==='owner' ? `<button type="button" class="row-action" data-action="delete-audit-log" data-id="${escapeHtml(log.id)}">删除</button>` : '—'}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="6">暂无审计记录</td></tr>'; }
 async function revokeApiKey(id){const ok=await confirmDialog({title:'吊销 API Key',message:'吊销后，使用该 Key 的脚本与外部系统将立即无法调用接口。',confirmText:'立即吊销',danger:true});if(!ok)return;try{await api(`/api-keys/${id}`,{method:'DELETE'});toast('API Key 已吊销','','success');loadPage(state.page);}catch(e){toast('操作失败',e.message,'error');}}
 async function enableApiKey(id){try{await api(`/api-keys/${id}/enable`,{method:'POST'});toast('API Key 已重新启用','原有明文密钥继续有效','success');loadPage(state.page);}catch(e){toast('操作失败',e.message,'error');}}
 
@@ -986,10 +1121,12 @@ function renderApiKeyUsage(rows){
     const ratePct = row.rate_limit_per_hour > 0 ? Math.min(100, Math.round(row.requests_this_hour / row.rate_limit_per_hour * 100)) : 0;
     const subPct = row.subscription_limit > 0 ? Math.min(100, Math.round(row.active_subscriptions / row.subscription_limit * 100)) : 0;
     const rateTone = ratePct >= 90 ? 'error-text' : ratePct >= 70 ? '' : '';
+    const canManage = row.can_manage === true;
     const actions = row.is_active
       ? `<button type="button" class="row-action" data-action="revoke-key" data-id="${row.id}" title="吊销">×</button>`
-      : `<button type="button" class="row-action" data-action="enable-key" data-id="${row.id}" title="重新启用">↻</button>`;
-    return `<tr><td><strong>${escapeHtml(row.name)}</strong><small class="table-sub">${escapeHtml(row.prefix)}…</small>${row.description?`<small class="table-sub">${escapeHtml(row.description)}</small>`:''}</td><td>${apiKeyScopeBadge(row.scopes)}</td><td>${status}</td><td><div class="usage-cell"><strong class="${rateTone}">${compactNumber(row.requests_this_hour)} / ${row.rate_limit_per_hour>0?compactNumber(row.rate_limit_per_hour):'不限'}</strong><div class="progress"><span style="width:${ratePct}%"></span></div></div></td><td>${compactNumber(row.requests_24h)}</td><td><div class="usage-cell"><strong>${row.active_subscriptions} / ${row.subscription_limit}</strong><div class="progress"><span style="width:${subPct}%"></span></div></div></td><td>${relativeTime(row.last_used_at)}</td><td>${row.expires_at ? formatDate(row.expires_at,false) : '永不过期'}</td><td><button type="button" class="row-action" data-action="logs-for-key" data-id="${row.id}" title="查看该 Key 的调用日志">≡</button><button type="button" class="row-action" data-action="edit-api-key" data-id="${row.id}" title="编辑名称、权限、有效期与配额">✎</button>${row.is_active&&!expired?`<button type="button" class="row-action" data-action="rotate-api-key" data-id="${row.id}" title="轮换密钥">⟳</button>`:''}${actions}</td></tr>`;
+      : row.can_enable === true ? `<button type="button" class="row-action" data-action="enable-key" data-id="${row.id}" title="重新启用">↻</button>` : '';
+    const restricted = !canManage ? '<small class="table-sub">仅所有者可编辑或启用</small>' : !row.is_active && row.can_enable !== true ? '<small class="table-sub">无法启用：请检查有效期及创建者状态</small>' : '';
+    return `<tr><td><strong>${escapeHtml(row.name)}</strong><small class="table-sub">${escapeHtml(row.prefix)}…</small>${row.description?`<small class="table-sub">${escapeHtml(row.description)}</small>`:''}${restricted}</td><td>${apiKeyScopeBadge(row.scopes)}</td><td>${status}</td><td><div class="usage-cell"><strong class="${rateTone}">${compactNumber(row.requests_this_hour)} / ${row.rate_limit_per_hour>0?compactNumber(row.rate_limit_per_hour):'不限'}</strong><div class="progress"><span style="width:${ratePct}%"></span></div></div></td><td>${compactNumber(row.requests_24h)}</td><td><div class="usage-cell"><strong>${row.active_subscriptions} / ${row.subscription_limit}</strong><div class="progress"><span style="width:${subPct}%"></span></div></div></td><td>${relativeTime(row.last_used_at)}</td><td>${row.expires_at ? formatDate(row.expires_at,false) : '永不过期'}</td><td><button type="button" class="row-action" data-action="logs-for-key" data-id="${row.id}" title="查看该 Key 的调用日志">≡</button>${canManage?`<button type="button" class="row-action" data-action="edit-api-key" data-id="${row.id}" title="编辑名称、权限、有效期与配额">✎</button>`:''}${canManage&&row.is_active&&!expired?`<button type="button" class="row-action" data-action="rotate-api-key" data-id="${row.id}" title="轮换密钥">⟳</button>`:''}${actions}</td></tr>`;
   }).join('') : '<tr><td colspan="9" class="empty-state">还没有 API Key — 点击右上角「创建 API Key」签发第一把</td></tr>';
   applyRoleVisibility();
 }
@@ -1009,8 +1146,34 @@ function renderApiLogs(page){
       ? `<strong>${escapeHtml(row.key_name)}</strong><small class="table-sub">${escapeHtml(row.key_prefix)}…</small>`
       : '<span class="badge meta" title="未携带或携带无效 Key 的请求">匿名</span>';
     const shown = row.path.length > 56 ? `${row.path.slice(0,56)}…` : row.path;
-    return `<tr><td title="${escapeHtml(row.created_at)}">${formatDate(row.created_at)}</td><td>${keyCell}</td><td><code>${escapeHtml(row.method)}</code></td><td><code title="${escapeHtml(row.path)}">${escapeHtml(shown)}</code></td><td><span class="badge ${cls}">${row.status_code}</span></td><td>${formatLatency(row.duration_ms)}</td><td>${escapeHtml(row.client_ip || '—')}<small class="table-sub" title="${escapeHtml(row.request_id||'')}">${escapeHtml(row.request_id||'—')}</small></td></tr>`;
-  }).join('') : '<tr><td colspan="7" class="empty-state">暂无匹配的调用记录</td></tr>';
+    return `<tr><td title="${escapeHtml(row.created_at)}">${formatDate(row.created_at)}</td><td>${keyCell}</td><td><code>${escapeHtml(row.method)}</code></td><td><code title="${escapeHtml(row.path)}">${escapeHtml(shown)}</code></td><td><span class="badge ${cls}">${row.status_code}</span></td><td>${formatLatency(row.duration_ms)}</td><td>${escapeHtml(row.client_ip || '—')}<small class="table-sub" title="${escapeHtml(row.request_id||'')}">${escapeHtml(row.request_id||'—')}</small></td><td><button type="button" class="row-action" data-api-log-id="${escapeHtml(row.id)}">删除</button></td></tr>`;
+  }).join('') : '<tr><td colspan="8" class="empty-state">暂无匹配的调用记录</td></tr>';
+}
+async function manualCleanupApiLogs(logId = null) {
+  const button = $('#apilogs-clear-filtered');
+  if (button.disabled) return;
+  const params = logId ? {log_id:logId} : Object.fromEntries(apiLogParams());
+  delete params.limit; delete params.offset;
+  let deleted = 0;
+  setLoading(button,true);
+  try {
+    const preview = await api('/api-governance/logs/manual-cleanup',{method:'POST',body:JSON.stringify({...params,dry_run:true})});
+    if (!preview.matched) { toast('没有可清理的日志','','info'); return; }
+    const scope = preview.includes_anonymous ? '包含可见的匿名请求。' : '';
+    const ok = await confirmDialog({title:logId?'删除调用日志':'清理筛选结果',message:`匹配 ${preview.matched} 条，将分批清理。${scope}删除后不可恢复，配额和操作审计不受影响。`,confirmText:logId?'删除日志':'清理日志',danger:true});
+    if (!ok) return;
+    let remaining = preview.matched;
+    while (remaining > 0 && deleted < preview.matched) {
+      const maxRows = Math.min(preview.batch_size, preview.matched-deleted);
+      const result = await api('/api-governance/logs/manual-cleanup',{method:'POST',body:JSON.stringify({...params,snapshot_at:preview.snapshot_at,dry_run:false,max_rows:maxRows})});
+      deleted += result.deleted; remaining = result.remaining;
+      button.textContent = `正在清理 ${deleted} / ${preview.matched}`;
+      if (!result.deleted) break;
+    }
+    toast(`已清理 ${deleted} 条日志`,remaining?`还有 ${remaining} 条匹配记录，可继续清理`: '已完成本次清理','success');
+    state.apiLogsOffset=0; await loadApiConsole();
+  } catch(e) { toast('清理未完成',`${deleted ? `已清理 ${deleted} 条；` : ''}${e.message}`,'error'); if(deleted) { state.apiLogsOffset=0; await loadApiConsole().catch(()=>{}); } }
+  finally { setLoading(button,false); }
 }
 function filterLogsForKey(id){
   // 该按钮只出现在管控页用量表格里，页面必已加载、Key 下拉必有该选项。
@@ -1096,24 +1259,94 @@ async function submitLibraryItem(event){if(isCancelDialogSubmit(event))return;ev
 async function checkLibraryItem(id,button){setLoading(button,true);try{const result=await api(`/library/items/${id}/check`,{method:'POST'});toast('检查任务已创建',result.task_id,'success');loadTasks().catch(()=>{});}catch(e){toast('创建任务失败',e.message,'error');}finally{setLoading(button,false);}}
 async function deleteLibraryItem(id){const ok=await confirmDialog({title:'删除监控软件',message:'将同时删除该条目的检查历史与相关观察记录，且不可恢复。',confirmText:'删除条目',danger:true});if(!ok)return;try{await api(`/library/items/${id}`,{method:'DELETE'});toast('已删除','','success');loadLibrary();}catch(e){toast('删除失败',e.message,'error');}}
 
-async function loadImports(){state.imports=await api('/library/imports?limit=100');renderImports();}
-function renderImports(){ $('#imports-table').innerHTML=state.imports.length?state.imports.map((row,index)=>`<tr data-import-index="${index}"><td><strong>${escapeHtml(row.filename)}</strong><small class="table-sub">${escapeHtml((row.id||'').slice(0,8))}</small></td><td>${statusBadge(row.status)}</td><td>${row.total_rows}</td><td>${row.imported_rows}</td><td>${row.updated_rows}</td><td><span>${row.skipped_rows} / ${row.error_rows}</span></td><td>${formatDate(row.created_at)}</td><td>${duration(row.started_at,row.finished_at)}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="8">暂无导入记录</td></tr>'; $$('tr[data-import-index]',$('#imports-table')).forEach(row=>{row.classList.add('clickable');row.addEventListener('click',()=>openImportDetail(state.imports[Number(row.dataset.importIndex)]));}); }
+async function loadImports(){const page=await api(`/library/imports?limit=51&offset=${state.historyOffsets.imports}&hidden_only=${$('#imports-hidden').checked}`);if(!page.length&&state.historyOffsets.imports){state.historyOffsets.imports=Math.max(0,state.historyOffsets.imports-50);return loadImports();}state.imports=page.slice(0,50);renderImports();$('#imports-history-pages').innerHTML=historyPager('imports',page.length>50);}
+function renderImports(){ $('#imports-table').innerHTML=state.imports.length?state.imports.map((row,index)=>`<tr data-import-index="${index}"><td><strong>${escapeHtml(row.filename)}</strong><small class="table-sub">${escapeHtml((row.id||'').slice(0,8))}</small></td><td>${statusBadge(row.status)}</td><td>${row.total_rows}</td><td>${row.imported_rows}</td><td>${row.updated_rows}</td><td><span>${row.skipped_rows} / ${row.error_rows}</span></td><td>${formatDate(row.created_at)}</td><td>${duration(row.started_at,row.finished_at)}</td><td>${row.hidden_at || (!row.active_task && ['succeeded','partial','failed'].includes(row.status))?`<button type="button" class="row-action admin-only" data-action="history-import" data-id="${escapeHtml(row.id)}" data-hidden="${!!row.hidden_at}">${row.hidden_at?'恢复':'隐藏'}</button>`:''}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="9">暂无导入记录</td></tr>'; $$('tr[data-import-index]',$('#imports-table')).forEach(row=>{row.classList.add('clickable');row.addEventListener('click',event=>{if(!event.target.closest('[data-action]'))openImportDetail(state.imports[Number(row.dataset.importIndex)]);});}); applyRoleVisibility(); }
 function openImportDetail(row){ $('#drawer-title').textContent=`导入 · ${row.filename}`; const errors=row.errors||[]; $('#drawer-body').innerHTML=`<div class="detail-grid"><div class="detail-stat"><span>状态</span><strong>${escapeHtml(STATUS_NAMES[row.status]||row.status)}</strong></div><div class="detail-stat"><span>总行数</span><strong>${row.total_rows}</strong></div><div class="detail-stat"><span>新增</span><strong>${row.imported_rows}</strong></div><div class="detail-stat"><span>更新</span><strong>${row.updated_rows}</strong></div><div class="detail-stat"><span>跳过</span><strong>${row.skipped_rows}</strong></div><div class="detail-stat"><span>错误</span><strong>${row.error_rows}</strong></div></div><div class="detail-section"><h3>错误预览</h3>${errors.length?`<div class="error-list">${errors.map(e=>`<div><strong>${e.row?`第 ${e.row} 行`:'文件级错误'}</strong><small>${escapeHtml(e.name||'')}</small><p>${escapeHtml(e.error||'')}</p></div>`).join('')}</div>`:'<p>没有行级错误。</p>'}</div>`; setDetailDrawer(true); }
 async function submitImport(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget,fd=new FormData(form),file=fd.get('file');if(!file?.size){toast('请选择文件','','error');return;}const params=new URLSearchParams({default_interval_minutes:fd.get('default_interval_minutes'),check_after_import:fd.get('check_after_import')==='on'});const button=form.querySelector('[type="submit"]');setLoading(button,true);try{const result=await api(`/library/imports?${params}`,{method:'POST',body:new FormData(form)});$('#import-modal').close();toast('导入任务已创建',`${result.filename} · ${result.task_id}`,'success');setPage('imports');}catch(e){toast('导入失败',e.message,'error');}finally{setLoading(button,false);}}
 
-async function loadTasks(){const params=new URLSearchParams({limit:'300'});if($('#tasks-type').value)params.set('task_type',$('#tasks-type').value);if($('#tasks-status').value)params.set('status',$('#tasks-status').value);state.tasks=await api(`/tasks?${params}`);renderTasks();const active=state.tasks.filter(t=>['queued','dispatched','running','retry'].includes(t.status)).length;const badge=$('#nav-task-badge');badge.textContent=active;badge.hidden=!active;}
-function renderTasks(){ $('#tasks-table').innerHTML=state.tasks.length?state.tasks.map(t=>`<tr><td><strong>${escapeHtml(({ 'library.import':'Excel 导入','library.check_all':'全库检查编排','monitor.check':'版本检查','software.search':'版本溯源搜索','artifact.verify':'制品静态验证'})[t.task_type]||t.task_type)}</strong><small class="table-sub">${escapeHtml((t.id||'').slice(0,8))}</small></td><td>${statusBadge(t.status)}</td><td>${t.priority}</td><td>${t.attempt_count}/${t.max_attempts}</td><td>${formatDate(t.created_at)}</td><td>${duration(t.started_at,t.finished_at)}</td><td><span class="task-message" title="${escapeHtml(t.last_error||JSON.stringify(t.result||{}))}">${escapeHtml((t.last_error||JSON.stringify(t.result||{})).slice(0,120)||'—')}</span></td><td>${['failed','retry'].includes(t.status)?`<button type="button" class="row-action admin-only" data-action="retry-task" data-id="${t.id}" title="重试">↻</button>`:''}${['queued','dispatched','retry'].includes(t.status)?`<button type="button" class="row-action admin-only" data-action="cancel-task" data-id="${t.id}" title="取消">×</button>`:''}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="8">暂无任务</td></tr>';applyRoleVisibility();}
+const TASKS_PAGE_SIZE = 50;
+let tasksOffset = 0;
+async function loadTasks(){
+  const params=new URLSearchParams({limit:String(TASKS_PAGE_SIZE+1),offset:String(tasksOffset)});
+  if($('#tasks-type').value)params.set('task_type',$('#tasks-type').value);
+  if($('#tasks-status').value)params.set('status',$('#tasks-status').value);
+  if($('#tasks-include-hidden').checked)params.set('hidden_only','true');
+  let [rows, summary]=await Promise.all([api(`/tasks?${params}`),api('/tasks/summary')]);
+  if(!rows.length && tasksOffset){tasksOffset=Math.max(0,tasksOffset-TASKS_PAGE_SIZE);params.set('offset',String(tasksOffset));rows=await api(`/tasks?${params}`);}
+  state.tasks=rows.slice(0,TASKS_PAGE_SIZE);renderTasks();
+  $('#tasks-prev').disabled=tasksOffset===0;$('#tasks-next').disabled=rows.length<=TASKS_PAGE_SIZE;
+  $('#tasks-page').textContent=`第 ${Math.floor(tasksOffset/TASKS_PAGE_SIZE)+1} 页`;
+  const active=Number(summary.active)||0;
+  const badge=$('#nav-task-badge');badge.textContent=active;badge.hidden=!active;
+}
+function renderTasks(){ $('#tasks-table').innerHTML=state.tasks.length?state.tasks.map(t=>`<tr><td><strong>${escapeHtml(({ 'library.import':'Excel 导入','library.check_all':'全库检查编排','monitor.check':'版本检查','software.search':'版本溯源搜索','artifact.verify':'制品静态验证'})[t.task_type]||t.task_type)}</strong><small class="table-sub">${escapeHtml((t.id||'').slice(0,8))}</small></td><td>${statusBadge(t.status)}${t.hidden_at?' <span class="badge source">已隐藏</span>':''}</td><td>${t.priority}</td><td>${t.attempt_count}/${t.max_attempts}</td><td>${formatDate(t.created_at)}</td><td>${duration(t.started_at,t.finished_at)}</td><td><span class="task-message" title="${escapeHtml(t.last_error||JSON.stringify(t.result||{}))}">${escapeHtml((t.last_error||JSON.stringify(t.result||{})).slice(0,120)||'—')}</span></td><td>${t.can_operate && !t.hidden_at && t.task_type!=='artifact.verify' && ['failed','retry'].includes(t.status)?`<button type="button" class="row-action admin-only" data-action="retry-task" data-id="${t.id}" title="重试">↻</button>`:''}${t.can_operate && !t.hidden_at && ['queued','dispatched','retry'].includes(t.status)?`<button type="button" class="row-action admin-only" data-action="cancel-task" data-id="${t.id}" title="取消">×</button>`:''}${t.workspace_id && t.workspace_id===state.me?.workspace?.id && t.hidden_at ? `<button type="button" class="row-action admin-only" data-action="restore-task" data-id="${escapeHtml(t.id)}">恢复</button>` : t.workspace_id && t.workspace_id===state.me?.workspace?.id && ['succeeded','failed','canceled'].includes(t.status)?`<button type="button" class="row-action admin-only" data-action="delete-task" data-id="${escapeHtml(t.id)}" title="隐藏记录">隐藏</button>`:''}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="8">暂无任务</td></tr>';applyRoleVisibility();}
 
-async function submitVersionSearch(event){event.preventDefault();const form=event.currentTarget,fd=new FormData(form);const body={query:fd.get('query'),publisher:fd.get('publisher')||null,official_url:fd.get('official_url')||null,source_type:fd.get('source_type'),source_ref:fd.get('source_ref')||null,source_config:Object.fromEntries(['version_path','css_selector','version_regex'].map(k=>[k,fd.get(k)]).filter(([,v])=>v))};const button=$('#run-version-search');setLoading(button,true);$('#search-progress').hidden=false;$('#version-search-result').innerHTML='';try{const created=await api('/search/resolve',{method:'POST',body:JSON.stringify(body)});state.activeSearch=created.id;await pollSearch(created.id,body);}catch(e){$('#search-progress').hidden=true;$('#version-search-result').innerHTML=`<div class="empty-hero error"><span>!</span><strong>搜索失败</strong><p>${escapeHtml(e.message)}</p></div>`;}finally{setLoading(button,false);}}
-async function pollSearch(id,input){for(let i=0;i<60;i++){const row=await api(`/search/requests/${id}`);if(row.status==='succeeded'){if(state.page==='search'){renderVersionSearch(row.result,input);$('#search-progress').hidden=true;}return;}if(row.status==='failed'){throw new Error(row.error||'解析任务失败');}await new Promise(r=>setTimeout(r,1200));}throw new Error('任务仍在运行，可前往任务中心继续查看');}
+let searchGeneration = 0, searchCreating = false;
+function searchStorageKey(){return `radar-search:${state.me?.workspace?.id || ''}:${state.me?.user?.id || ''}`;}
+function storeSearch(id, input){
+  state.activeSearch = {id, input};
+  try { sessionStorage.setItem(searchStorageKey(),JSON.stringify({id,input})); } catch { /* 可在本次页面内继续查看 */ }
+}
+function savedSearch(){
+  if(state.activeSearch?.id) return state.activeSearch;
+  try {
+    const saved=JSON.parse(sessionStorage.getItem(searchStorageKey())||'null');
+    if(saved && typeof saved.id==='string' && saved.input && typeof saved.input.query==='string') return saved;
+  } catch { /* 不可用或缓存损坏时不恢复 */ }
+  return null;
+}
+function showSearchError(error){
+  $('#search-progress').hidden=true;
+  $('#version-search-result').innerHTML=`<div class="empty-hero error"><span>!</span><strong>搜索未完成</strong><p>${escapeHtml(error.message)}</p></div>`;
+}
+async function loadVersionSearch(){
+  if(searchCreating) return;
+  const saved=savedSearch(); if(!saved) return;
+  state.activeSearch=saved;
+  const form=$('#version-search-form');
+  for(const key of ['query','publisher','official_url','source_type','source_ref']) if(form.elements[key]) form.elements[key].value=saved.input[key]||'';
+  for(const key of ['version_path','css_selector','version_regex']) if(form.elements[key]) form.elements[key].value=saved.input.source_config?.[key]||'';
+  const generation=++searchGeneration;
+  $('#search-progress').hidden=false;
+  try { await pollSearch(saved.id,saved.input,generation); }
+  catch(e){if(generation===searchGeneration && state.page==='search') showSearchError(e);}
+}
+async function submitVersionSearch(event){
+  event.preventDefault();const form=event.currentTarget,fd=new FormData(form);
+  const body={query:fd.get('query'),publisher:fd.get('publisher')||null,official_url:fd.get('official_url')||null,source_type:fd.get('source_type'),source_ref:fd.get('source_ref')||null,source_config:Object.fromEntries(['version_path','css_selector','version_regex'].map(k=>[k,fd.get(k)]).filter(([,v])=>v))};
+  const generation=++searchGeneration, button=$('#run-version-search'); searchCreating=true; setLoading(button,true);$('#search-progress').hidden=false;$('#version-search-result').innerHTML='';
+  try{
+    const created=await api('/search/resolve',{method:'POST',body:JSON.stringify(body)});
+    searchCreating=false;
+    if(generation!==searchGeneration)return;
+    storeSearch(created.id,body);
+    if(state.page==='search') await pollSearch(created.id,body,generation);
+  }catch(e){if(generation===searchGeneration && state.page==='search')showSearchError(e);}
+  finally{searchCreating=false;setLoading(button,false);}
+}
+async function pollSearch(id,input,generation){
+  for(let i=0;i<60;i++){
+    if(generation!==searchGeneration || state.page!=='search')return;
+    const row=await api(`/search/requests/${encodeURIComponent(id)}`);
+    if(generation!==searchGeneration || state.page!=='search')return;
+    if(row.status==='succeeded'){renderVersionSearch(row.result,input);$('#search-progress').hidden=true;return;}
+    if(['failed','canceled'].includes(row.status))throw new Error(row.error||'解析任务失败');
+    await new Promise(r=>setTimeout(r,1200));
+  }
+  throw new Error('任务仍在运行，请重新进入此页面继续查看');
+}
 async function loadQuality(){
-  const reviewStatus=$('#review-status')?.value??'pending'; const artifactStatus=$('#artifact-status')?.value??'';
-  const [summary,reviews,artifacts]=await Promise.all([
+  const reviewHidden=$('#review-hidden').checked, artifactHidden=$('#artifact-hidden').checked;
+  $('#review-status').disabled=reviewHidden; $('#artifact-status').disabled=artifactHidden;
+  const reviewStatus=reviewHidden?'':($('#review-status')?.value??'pending'); const artifactStatus=artifactHidden?'':($('#artifact-status')?.value??'');
+  const [summary,reviewPage,artifactPage]=await Promise.all([
     api('/quality/summary'),
-    api(`/quality/reviews?limit=300${reviewStatus?`&status=${encodeURIComponent(reviewStatus)}`:''}`),
-    api(`/quality/artifacts?limit=300${artifactStatus?`&status=${encodeURIComponent(artifactStatus)}`:''}`)
+    api(`/quality/reviews?limit=51&offset=${state.historyOffsets.review}&hidden_only=${reviewHidden}${reviewStatus?`&status=${encodeURIComponent(reviewStatus)}`:''}`),
+    api(`/quality/artifacts?limit=51&offset=${state.historyOffsets.artifact}&hidden_only=${artifactHidden}${artifactStatus?`&status=${encodeURIComponent(artifactStatus)}`:''}`)
   ]);
-  Object.assign(state,{qualitySummary:summary,reviews,artifacts}); renderQuality();
+  let retry=false; if(!reviewPage.length&&state.historyOffsets.review){state.historyOffsets.review=Math.max(0,state.historyOffsets.review-50);retry=true;} if(!artifactPage.length&&state.historyOffsets.artifact){state.historyOffsets.artifact=Math.max(0,state.historyOffsets.artifact-50);retry=true;} if(retry)return loadQuality();
+  const reviews=reviewPage.slice(0,50), artifacts=artifactPage.slice(0,50);
+  Object.assign(state,{qualitySummary:summary,reviews,artifacts}); renderQuality(); $('#review-history-pages').innerHTML=historyPager('review',reviewPage.length>50); $('#artifact-history-pages').innerHTML=historyPager('artifact',artifactPage.length>50);
 }
 function riskBadge(row){return `<span class="badge ${escapeHtml(row.severity)}">${escapeHtml(STATUS_NAMES[row.severity]||row.severity)} · ${Math.round(row.risk_score)}</span>`;}
 function renderQuality(){
@@ -1124,10 +1357,10 @@ function renderQuality(){
   const badge=$('#nav-review-badge'); badge.textContent=q.pending_reviews||0; badge.hidden=!Number(q.pending_reviews||0);
   $('#review-table').innerHTML=state.reviews.length?state.reviews.map(row=>{
     const reasons=(row.reasons||[]).slice(0,2).map(x=>x.message).join('；')||'未记录原因';
-    return `<tr data-review-id="${row.id}"><td>${riskBadge(row)}</td><td><strong>${escapeHtml(row.software?.name||'未知软件')}</strong><small class="table-sub">${escapeHtml(row.software?.publisher||'发布者未知')}</small></td><td><span class="version-change">${escapeHtml(row.current_version||'未建立基线')} <i>→</i> ${escapeHtml(row.proposed_version)}</span></td><td>${sourceBadge(row.selected_source_type||'unknown')}</td><td><span title="${escapeHtml((row.reasons||[]).map(x=>x.message).join('；'))}">${escapeHtml(reasons.slice(0,120))}</span></td><td>${formatDate(row.created_at)}</td><td><button class="row-action" title="查看复核详情">›</button></td></tr>`;
+    return `<tr data-review-id="${row.id}"><td>${riskBadge(row)}</td><td><strong>${escapeHtml(row.software?.name||'未知软件')}</strong><small class="table-sub">${escapeHtml(row.software?.publisher||'发布者未知')}</small></td><td><span class="version-change">${escapeHtml(row.current_version||'未建立基线')} <i>→</i> ${escapeHtml(row.proposed_version)}</span></td><td>${sourceBadge(row.selected_source_type||'unknown')}</td><td><span title="${escapeHtml((row.reasons||[]).map(x=>x.message).join('；'))}">${escapeHtml(reasons.slice(0,120))}</span></td><td>${formatDate(row.created_at)}</td><td><button class="row-action" title="查看复核详情">›</button>${row.hidden_at || row.status!=='pending'?`<button type="button" class="row-action admin-only" data-action="history-review" data-id="${escapeHtml(row.id)}" data-hidden="${!!row.hidden_at}">${row.hidden_at?'恢复':'隐藏'}</button>`:''}</td></tr>`;
   }).join(''):'<tr><td class="empty-state" colspan="7">当前没有匹配的复核记录</td></tr>';
-  $$('[data-review-id]',$('#review-table')).forEach(row=>{row.classList.add('clickable');row.addEventListener('click',()=>openReview(row.dataset.reviewId));});
-  $('#artifact-table').innerHTML=state.artifacts.length?state.artifacts.map(row=>`<tr><td><strong>${escapeHtml(row.filename||safeFilename(row.url)||'待下载')}</strong><small class="table-sub" title="${escapeHtml(row.url)}">${escapeHtml(safeHostname(row.url))}</small></td><td>${escapeHtml(row.software?.name||'未关联')}</td><td>${statusBadge(row.status)}</td><td><code title="${escapeHtml(row.sha256||'')}">${escapeHtml((row.sha256||'—').slice(0,18))}${row.sha256?'…':''}</code></td><td><strong>${escapeHtml(row.signature_status||'待检测')}</strong><small class="table-sub">${escapeHtml((row.signer_subject||'').slice(0,70))}</small></td><td>${row.publisher_match===true?'<span class="badge healthy">匹配</span>':row.publisher_match===false?'<span class="badge critical">不匹配</span>':'—'}</td><td>${formatDate(row.finished_at||row.created_at)}</td><td>${(row.status==='failed'||row.signature_status==='unsupported_platform')?`<button type="button" class="row-action admin-only" data-action="retry-artifact" data-id="${row.id}" title="${row.signature_status==='unsupported_platform'?'发送到 Windows 节点复验':'重试'}">↻</button>`:''}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="8">暂无制品验证记录</td></tr>';
+  $$('[data-review-id]',$('#review-table')).forEach(row=>{row.classList.add('clickable');row.addEventListener('click',event=>{if(!event.target.closest('[data-action]'))openReview(row.dataset.reviewId);});});
+  $('#artifact-table').innerHTML=state.artifacts.length?state.artifacts.map(row=>`<tr><td><strong>${escapeHtml(row.filename||safeFilename(row.url)||'待下载')}</strong><small class="table-sub" title="${escapeHtml(row.url)}">${escapeHtml(safeHostname(row.url))}</small></td><td>${escapeHtml(row.software?.name||'未关联')}</td><td>${statusBadge(row.status)}</td><td><code title="${escapeHtml(row.sha256||'')}">${escapeHtml((row.sha256||'—').slice(0,18))}${row.sha256?'…':''}</code></td><td><strong>${escapeHtml(row.signature_status||'待检测')}</strong><small class="table-sub">${escapeHtml((row.signer_subject||'').slice(0,70))}</small></td><td>${row.publisher_match===true?'<span class="badge healthy">匹配</span>':row.publisher_match===false?'<span class="badge critical">不匹配</span>':'—'}</td><td>${formatDate(row.finished_at||row.created_at)}</td><td>${!row.hidden_at && !row.active_task && (row.status==='failed'||(['verified','skipped'].includes(row.status)&&row.signature_status==='unsupported_platform'))?`<button type="button" class="row-action admin-only" data-action="retry-artifact" data-id="${row.id}" title="${row.signature_status==='unsupported_platform'?'发送到 Windows 节点复验':'重试'}">↻</button>`:''}${row.hidden_at || (!row.active_task && ['verified','failed','skipped'].includes(row.status))?`<button type="button" class="row-action admin-only" data-action="history-artifact" data-id="${escapeHtml(row.id)}" data-hidden="${!!row.hidden_at}">${row.hidden_at?'恢复':'隐藏'}</button>`:''}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="8">暂无制品验证记录</td></tr>';
   applyRoleVisibility();
 }
 function firstArtifactCandidate(review){
@@ -1587,10 +1820,13 @@ function wireEvents(){
   $('#events-next').addEventListener('click',()=>{eventsOffset+=EVENTS_PAGE_SIZE;loadEvents(true);});
   ['catalog-source','catalog-active','catalog-detail'].forEach(id=>$(`#${id}`).addEventListener('change',loadCatalog)); $('#catalog-refresh').addEventListener('click',loadCatalog); $('#catalog-export').addEventListener('click',exportCatalog);
   $$('[data-close-dialog]').forEach(el=>el.addEventListener('click',()=>{const d=el.closest('dialog');if(d){try{d.close('cancel');}catch{}}})); $$('[data-close-drawer]').forEach(el=>el.addEventListener('click',closeDetail));
-  $('#add-channel').addEventListener('click',openChannelModal); $('#channel-type').addEventListener('change',e=>$('#channel-fields').innerHTML=channelFieldMarkup(e.target.value));
+  $('#add-channel').addEventListener('click',()=>openChannelModal()); $('#channel-type').addEventListener('change',updateChannelFields); $('#channel-replace').addEventListener('change',updateChannelFields);
   $('#channel-form').addEventListener('submit',submitChannel); $('#add-rule').addEventListener('click',()=>openRuleModal()); $('#rule-form').addEventListener('submit',submitRule);
   $('#email-report-save').addEventListener('click',saveEmailReport); $('#email-report-test').addEventListener('click',testEmailReport); $('#email-report-send-now').addEventListener('click',sendEmailReportNow);
-  $('#add-user').addEventListener('click',()=>{$('#user-form').reset();$('#user-modal').showModal();}); $('#user-form').addEventListener('submit',submitUser);
+  $('#add-user').addEventListener('click',()=>openUserModal()); $('#user-form').addEventListener('submit',submitUser);
+  $('#audit-prev').addEventListener('click',()=>{auditOffset=Math.max(0,auditOffset-AUDIT_PAGE_SIZE);loadAudits().catch(e=>toast('加载失败',e.message,'error'));});
+  $('#audit-next').addEventListener('click',()=>{auditOffset+=AUDIT_PAGE_SIZE;loadAudits().catch(e=>toast('加载失败',e.message,'error'));});
+  $('#audit-cleanup').addEventListener('click',cleanupAuditLogs);
   $('#add-api-key').addEventListener('click',()=>{$('#api-key-form').reset();$('#api-key-modal').showModal();}); $('#api-key-form').addEventListener('submit',submitApiKey);
   $('#open-api-console-key').addEventListener('click',()=>{$('#api-key-form').reset();$('#api-key-modal').showModal();});
   $('#apiconsole-refresh').addEventListener('click',()=>loadApiConsole().catch(e=>toast('加载失败',e.message,'error'))); $('#apilogs-refresh').addEventListener('click',()=>loadApiConsole().catch(e=>toast('加载失败',e.message,'error')));
@@ -1600,6 +1836,11 @@ function wireEvents(){
   $('#api-key-edit-form').addEventListener('submit',saveApiKeyEditor);
   $('#api-log-policy-form').addEventListener('submit',saveApiLogPolicy);
   $('#api-log-cleanup').addEventListener('click',cleanupApiLogs);
+  $('#apilogs-clear-filtered').addEventListener('click',()=>manualCleanupApiLogs());
+  $('#apilogs-table').addEventListener('click',event=>{
+    const button=event.target.closest('[data-api-log-id]');
+    if(button && !button.disabled) { event.preventDefault(); void manualCleanupApiLogs(button.dataset.apiLogId); }
+  });
   $('#apilogs-export').addEventListener('click',exportApiLogs);
   $('#apilogs-path').addEventListener('input',()=>{clearTimeout(listSearchTimer);listSearchTimer=setTimeout(()=>{state.apiLogsOffset=0;loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));},300);});
   $('#apilogs-prev').addEventListener('click',()=>{state.apiLogsOffset=Math.max(0,state.apiLogsOffset-state.apiLogsLimit);loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));});
@@ -1619,10 +1860,10 @@ function wireEvents(){
   $('#library-query').addEventListener('input',()=>{clearTimeout(listSearchTimer);listSearchTimer=setTimeout(()=>{state.libraryOffset=0;loadLibrary();},300);});
   $('#check-all-library').addEventListener('click',async event=>{setLoading(event.currentTarget,true);try{const r=await api('/library/check-all',{method:'POST'});toast('全库检查已排队',`批量任务 ${r.task_id.slice(0,8)}`,'success');setPage('tasks');}catch(e){toast('操作失败',e.message,'error');}finally{setLoading(event.currentTarget,false);}});
   $('#export-library').addEventListener('click',()=>location.assign('/api/v1/library/export.csv'));
-  $('#open-import-modal').addEventListener('click',()=>{$('#import-form').reset();$('#import-modal').showModal();}); $('#import-form').addEventListener('submit',submitImport); $('#imports-refresh').addEventListener('click',loadImports);
+  $('#open-import-modal').addEventListener('click',()=>{$('#import-form').reset();$('#import-modal').showModal();}); $('#import-form').addEventListener('submit',submitImport); $('#imports-refresh').addEventListener('click',loadImports); $('#imports-hidden').addEventListener('change',()=>{state.historyOffsets.imports=0;loadImports();}); $('#notifications-hidden').addEventListener('change',()=>{state.historyOffsets.notifications=0;loadNotificationsPage();}); $('#email-report-hidden').addEventListener('change',()=>{state.historyOffsets.email=0;loadEmailReport();});
   $('#version-search-form').addEventListener('submit',submitVersionSearch);
-  ['tasks-type','tasks-status'].forEach(id=>$(`#${id}`).addEventListener('change',loadTasks)); $('#tasks-refresh').addEventListener('click',loadTasks);
-  $('#quality-refresh').addEventListener('click',loadQuality); $('#review-status').addEventListener('change',loadQuality); $('#artifact-status').addEventListener('change',loadQuality); $('#open-artifact-form').addEventListener('click',()=>openArtifactModal()); $('#artifact-form').addEventListener('submit',submitArtifact); $$('[data-close-review]').forEach(el=>el.addEventListener('click',()=>$('#review-modal').close())); $('#review-approve').addEventListener('click',()=>decideReview('approve')); $('#review-reject').addEventListener('click',()=>decideReview('reject')); $('#review-ignore').addEventListener('click',()=>decideReview('ignore'));
+  ['tasks-type','tasks-status','tasks-include-hidden'].forEach(id=>$(`#${id}`).addEventListener('change',()=>{tasksOffset=0;loadTasks();})); $('#tasks-refresh').addEventListener('click',loadTasks); $('#tasks-prev').addEventListener('click',()=>{tasksOffset=Math.max(0,tasksOffset-TASKS_PAGE_SIZE);loadTasks();}); $('#tasks-next').addEventListener('click',()=>{tasksOffset+=TASKS_PAGE_SIZE;loadTasks();});
+  $('#quality-refresh').addEventListener('click',loadQuality); $('#review-hidden').addEventListener('change',()=>{state.historyOffsets.review=0;loadQuality();}); $('#artifact-hidden').addEventListener('change',()=>{state.historyOffsets.artifact=0;loadQuality();}); $('#review-status').addEventListener('change',()=>{state.historyOffsets.review=0;loadQuality();}); $('#artifact-status').addEventListener('change',()=>{state.historyOffsets.artifact=0;loadQuality();}); $('#open-artifact-form').addEventListener('click',()=>openArtifactModal()); $('#artifact-form').addEventListener('submit',submitArtifact); $$('[data-close-review]').forEach(el=>el.addEventListener('click',()=>$('#review-modal').close())); $('#review-approve').addEventListener('click',()=>decideReview('approve')); $('#review-reject').addEventListener('click',()=>decideReview('reject')); $('#review-ignore').addEventListener('click',()=>decideReview('ignore'));
   $('#monitoring-refresh').addEventListener('click',event=>{setLoading(event.currentTarget,true);loadMonitoring().then(()=>toast('运行状态已刷新','','success')).catch(e=>toast('刷新失败',e.message,'error')).finally(()=>setLoading(event.currentTarget,false));}); $('#monitoring-window').addEventListener('change',loadMonitoring); $('#monitoring-refresh-rate').addEventListener('change',configureMonitoringTimer); $('#copy-diagnostics').addEventListener('click',()=>copyRuntimeDiagnostics().catch(e=>toast('复制失败',e.message,'error')));
   $('#heat-refresh').addEventListener('click',()=>loadHeat().catch(e=>toast('加载失败',e.message,'error')));
   $('#heat-export').addEventListener('click',()=>location.assign('/api/v1/heat/export.xlsx'));
@@ -1634,9 +1875,41 @@ function wireEvents(){
   $('#copy-health-url').addEventListener('click',()=>navigator.clipboard.writeText(`${location.origin}/api/v1/health`).then(()=>toast('健康检查地址已复制','','success')));
 }
 
-async function submitChannel(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const type=fd.get('channel_type');const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const config={};for(const [key,value] of fd.entries())if(!['name','channel_type','is_enabled'].includes(key))config[key]=value;try{await api('/channels',{method:'POST',body:JSON.stringify({name:fd.get('name'),channel_type:type,is_enabled:fd.get('is_enabled')==='on',config})});$('#channel-modal').close();toast('通知渠道已创建','建议立即发送测试消息','success');loadNotificationsPage();}catch(e){toast('创建失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
+async function submitChannel(event){
+  if(isCancelDialogSubmit(event))return; event.preventDefault();
+  const form=event.currentTarget, fd=new FormData(form), id=form.dataset.id;
+  const body={name:fd.get('name'),is_enabled:form.elements.is_enabled.checked};
+  if(!id) body.channel_type=$('#channel-type').value;
+  if(!id || $('#channel-replace').checked){
+    body.config={};
+    for(const [key,value] of fd.entries()) if(!['name','channel_type','is_enabled'].includes(key)) body.config[key]=value;
+  }
+  const submitBtn=form.querySelector('[type="submit"]'); setLoading(submitBtn,true);
+  try{await api(id?`/channels/${encodeURIComponent(id)}`:'/channels',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('#channel-modal').close();toast('通知渠道已保存','','success');await loadNotificationsPage();}catch(e){toast('保存失败',e.message,'error');}finally{setLoading(submitBtn,false);}
+}
 async function submitRule(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const id=fd.get('id');const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const split=value=>String(value||'').split(/[,，]/).map(s=>s.trim()).filter(Boolean);const body={name:fd.get('name'),is_enabled:fd.get('is_enabled')==='on',event_types:fd.getAll('event_types'),sources:fd.getAll('sources'),keywords:split(fd.get('keywords')),categories:split(fd.get('categories')),channel_ids:fd.getAll('channel_ids')};try{await api(id?`/watch-rules/${id}`:'/watch-rules',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('#rule-modal').close();toast('订阅规则已保存','','success');loadNotificationsPage();}catch(e){toast('保存失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
-async function submitUser(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const body=Object.fromEntries(new FormData(form));try{await api('/team',{method:'POST',body:JSON.stringify(body)});$('#user-modal').close();toast('成员已添加','','success');loadTeam();}catch(e){toast('添加失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
+async function submitUser(event){
+  if(isCancelDialogSubmit(event))return; event.preventDefault();
+  const form=event.currentTarget, fd=new FormData(form), id=form.dataset.id;
+  const body={display_name:fd.get('display_name')};
+  if(fd.has('role')) body.role=fd.get('role');
+  if(!id) body.email=fd.get('email');
+  if(fd.get('password')) body.password=fd.get('password');
+  if(id && !form.elements.is_active.disabled){
+    body.is_active=form.elements.is_active.checked;
+    const member=state.team.find(user=>user.id===id);
+    const effects=[];
+    if(member?.is_active && !body.is_active) effects.push('该成员将退出登录，其 API Key 和关联订阅将停用；重新启用成员不会自动启用它们。');
+    const ranks={viewer:0,admin:1,owner:2};
+    if(member && body.role && ranks[body.role]>ranks[member.role]) effects.push('提升角色会使该成员现有的完全访问 API Key 永久失效，并停用相关订阅；如需继续使用，请创建新 Key。');
+    if(effects.length){
+      const ok=await confirmDialog({title:'确认修改成员权限',message:effects.join(' '),confirmText:'确认修改',danger:true});
+      if(!ok)return;
+    }
+  }
+  const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);
+  try{await api(id?`/team/${encodeURIComponent(id)}`:'/team',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('#user-modal').close();toast('成员已保存','','success');await loadTeam();}catch(e){toast('保存失败',e.message,'error');}finally{setLoading(submitBtn,false);}
+}
 async function submitApiKey(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);const body={name:fd.get('name'),description:fd.get('description')||null,rate_limit_per_hour:fd.get('rate_limit_per_hour')?Number(fd.get('rate_limit_per_hour')):null,scope:fd.get('scope')||'catalog:read',expires_in_days:fd.get('expires_in_days')?Number(fd.get('expires_in_days')):null};try{const data=await api('/api-keys',{method:'POST',body:JSON.stringify(body)});$('#api-key-modal').close();$('#secret-value').textContent=data.key;$('#secret-modal').showModal();loadPage(state.page);}catch(e){toast('创建失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
 async function submitPassword(event){if(isCancelDialogSubmit(event))return;event.preventDefault();const form=event.currentTarget;const fd=new FormData(form);if(fd.get('new_password')!==fd.get('confirm_password')){toast('密码不一致','两次输入的新密码必须一致','error');return;}const submitBtn=form.querySelector('[type="submit"]');setLoading(submitBtn,true);try{await api('/auth/change-password',{method:'POST',body:JSON.stringify({current_password:fd.get('current_password'),new_password:fd.get('new_password')})});$('#password-modal').close();form.reset();toast('密码已更新','下次登录请使用新密码','success');}catch(e){toast('修改失败',e.message,'error');}finally{setLoading(submitBtn,false);}}
 

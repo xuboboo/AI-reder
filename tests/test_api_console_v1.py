@@ -405,6 +405,77 @@ async def seed_console_logs(harness, key_id, *, age_days=0, count=1, status=200,
 
 
 @pytest.mark.asyncio
+async def test_manual_cleanup_filters_is_bounded_scoped_and_audited(harness, monkeypatch):
+    from app import api_governance
+    from app.models import AuditLog
+    monkeypatch.setattr(api_governance, "LOG_CLEANUP_BATCH", 2)
+    raw, key_id = await harness.seed_key(scopes=["catalog:read"])
+    async with harness.maker() as session:
+        other = Workspace(name="Other", slug="manual-clean-other")
+        session.add(other)
+        await session.flush()
+        foreign_key = ApiKey(workspace_id=other.id, name="other", prefix="other", key_hash=uuid4().hex)
+        session.add(foreign_key)
+        await session.commit()
+        foreign_id = foreign_key.id
+    old = await seed_console_logs(harness, key_id, status=429, count=3)
+    keep = await seed_console_logs(harness, key_id, status=200)
+    foreign = await seed_console_logs(harness, foreign_id, status=429)
+    anonymous = await seed_console_logs(harness, None, status=429)
+    async with harness.client() as client:
+        assert (await client.get(f"{OPEN}/meta", headers={"X-API-Key": raw})).status_code == 200
+        csrf = await harness.login(client, OWNER_EMAIL, OWNER_PASSWORD)
+        headers = {"X-CSRF-Token": csrf}
+        quota_before = (await client.get(f"{PREFIX}/api-keys/usage")).json()[0]["requests_this_hour"]
+        filters = {"api_key_id": key_id, "status_code": 429}
+        list_page = (await client.get(f"{PREFIX}/api-request-logs", params=filters)).json()
+        preview = (await client.post(f"{PREFIX}/api-governance/logs/manual-cleanup", headers=headers, json=filters)).json()
+        assert list_page["total"] == preview["matched"] == 3
+        newer = await seed_console_logs(harness, key_id, status=429)
+        result = await client.post(f"{PREFIX}/api-governance/logs/manual-cleanup", headers=headers,
+                                   json={**filters, "snapshot_at": preview["snapshot_at"], "dry_run": False})
+        assert result.status_code == 200, result.text
+        assert result.json()["deleted"] == 2 and result.json()["remaining"] == 1
+        ids = {row.id for row in await _all_log_rows(harness)}
+        assert len(set(old) & ids) == 1
+        assert set(keep + foreign + anonymous + newer) <= ids
+        next_batch = await client.post(f"{PREFIX}/api-governance/logs/manual-cleanup", headers=headers,
+                                       json={**filters, "snapshot_at": preview["snapshot_at"], "dry_run": False, "max_rows": 1})
+        assert next_batch.json()["deleted"] == 1 and next_batch.json()["remaining"] == 0
+        assert newer[0] in {row.id for row in await _all_log_rows(harness)}
+        assert (await client.post(f"{PREFIX}/api-governance/logs/manual-cleanup", headers=headers,
+                                  json={"dry_run": False})).status_code == 422
+        anon_preview = (await client.post(f"{PREFIX}/api-governance/logs/manual-cleanup", headers=headers,
+                                          json={"api_key_id": "anonymous"})).json()
+        assert anon_preview["matched"] == 1 and anon_preview["includes_anonymous"]
+        anon_result = await client.post(f"{PREFIX}/api-governance/logs/manual-cleanup", headers=headers,
+                                        json={"api_key_id": "anonymous", "snapshot_at": anon_preview["snapshot_at"], "dry_run": False})
+        assert anon_result.json()["deleted"] == 1
+        single_preview = (await client.post(f"{PREFIX}/api-governance/logs/manual-cleanup", headers=headers,
+                                            json={"log_id": keep[0]})).json()
+        single = await client.post(f"{PREFIX}/api-governance/logs/manual-cleanup", headers=headers,
+                                   json={"log_id": keep[0], "snapshot_at": single_preview["snapshot_at"], "dry_run": False})
+        assert single.json()["deleted"] == 1
+        assert (await client.get(f"{PREFIX}/api-keys/usage")).json()[0]["requests_this_hour"] == quota_before
+    async with harness.maker() as session:
+        audits = (await session.scalars(select(AuditLog).where(AuditLog.action == "api_logs.manual_cleaned"))).all()
+        assert sorted(a.metadata_json["deleted"] for a in audits) == [1, 1, 1, 2]
+        assert not (await session.get(ApiRequestLog, anonymous[0]))
+        assert await session.get(ApiRequestLog, foreign[0])
+
+
+@pytest.mark.asyncio
+async def test_manual_cleanup_checks_role_csrf_and_anonymous_permission(harness):
+    async with harness.client() as client:
+        csrf = await harness.login(client, VIEWER_EMAIL, VIEWER_PASSWORD)
+        assert (await client.post(f"{PREFIX}/api-governance/logs/manual-cleanup", headers={"X-CSRF-Token": csrf}, json={})).status_code == 403
+        csrf = await harness.login(client, OWNER_EMAIL, OWNER_PASSWORD)
+        assert (await client.post(f"{PREFIX}/api-governance/logs/manual-cleanup", json={})).status_code == 403
+        harness.settings.bootstrap_workspace_slug = "another-workspace"
+        assert (await client.post(f"{PREFIX}/api-governance/logs/manual-cleanup", headers={"X-CSRF-Token": csrf}, json={"api_key_id":"anonymous"})).status_code == 403
+
+
+@pytest.mark.asyncio
 async def test_governance_policy_cleanup_is_scoped_and_preserves_quota(harness):
     from app.models import AuditLog
     raw, key_id=await harness.seed_key(scopes=["catalog:read"])
