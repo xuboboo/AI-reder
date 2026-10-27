@@ -124,3 +124,21 @@ git diff --check
 ## 全局搜索下拉修复与类覆盖盲区修正（2026-10-27）
 
 用户反馈全局搜索下拉结果渲染为破碎大块。根因两层：①设计系统重写时丢失了一批仅由 app.js 模板串生成的组件样式（`.search-result` 下拉条目、`.timeline` 容器与 `.timeline-item i` 状态点、`.runtime-pill` 状态胶囊、`.metric-card.runtime.good/warn/bad` 色调、`.metric-card small`、`.tw-match`、`.muted`、`.pt-dot`），已按新设计语言补回；②修复过程中发现并修正 `.search-result > span` 选择器误中图标 span（`flex:1` 使图标膨胀至 237px），改为 `:not(.software-icon)` 并给 `.software-icon` 补 `flex:none`。附带修正：此前审计①的 JS 类提取正则存在缺陷（`\?` 写法导致匹配数为 0，类覆盖结论对 JS 生成类不可靠），已用修正后的提取器全量复检，当前模板+JS 全部动态类均有 CSS 规则。实测：搜索下拉 8 条结果单条高 58px、图标 34×34、点击条目打开证据抽屉并收起下拉（浅色/深色截图验证）；UI/文档回归测试通过（exit 0）。
+
+
+## 工作流全面审计（五路并行 + 门禁）修复（2026-10-27）
+
+CreateWorkflow 编排的上线的全面审计完成：4 道确定性门禁（JS×3 + 静态门禁）、pytest 全量、五位审计员（代码评审/浅色/深色/交互/运维）并行、medium/high 发现独立复核。11 项发现中 2 项 medium 经独立复现确认，9 项 low 待人工确认——本轮全部修复并浏览器实测：
+
+1. `.badge.dead` 红色规则在重写中丢失（疑似下架/监控失败/来源阻断/停用/登录态失效徽标退化为灰）→ 并入红色组，已确认；
+2. `data/*.bak` 含凭据的备份不在 .gitignore（`git add -A` 有入库风险）→ 增加 `data/*.bak` 规则，check-ignore 验证命中；
+3. 总览「最近动态」行可点击无手型光标 → 绑定循环补 clickable + `.activity-item.clickable` 光标，实测 cursor=pointer；
+4. `.nav-group-toggle.has-active-child` 蓝点死功能（JS 从未添加类）→ syncNavGroups 接线，实测收起含当前页分组时蓝点 display:block；
+5. 主题切换只重绘趋势图不重绘环形图 → renderDonut 暂存 rows 并入 applyThemeMode，实测 light→dark→light 往返换色与复原；
+6. localStorage `nav-open-group` 未校验直接拼 querySelector（损坏键可中断 init 于 wireEvents 之前）→ 白名单正则 + 元素存在性双重校验；
+7. API 调用日志 request_id 180px 截断守护回归 → 恢复 `#apilogs-table .table-sub` 截断规则；
+8. 搜索页空态文案孤行 → `.empty-hero p` 加 text-wrap: balance；
+9. 来源「状态变化」表时间列日期拆行 → 该列 nowrap；
+10. 移动端 390px 顶栏右侧溢出 56px → ≤640px 隐藏全局刷新按钮、搜索可收缩、seg 按钮收窄，实测 actionsRight=380、横向溢出=0。
+
+验证：node --check ×3、CSS 括号配平、UI/文档回归 exit 0、全量后端测试 exit 0 零失败、浏览器逐项实测通过、0 页面错误。

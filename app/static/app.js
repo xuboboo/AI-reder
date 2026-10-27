@@ -312,7 +312,10 @@ function applyThemeMode(mode) {
   document.documentElement.dataset.theme = effective;
   $$('#theme-seg [data-theme-option]').forEach(button => button.classList.toggle('active', button.dataset.themeOption === mode));
   // ECharts 画布颜色不随 CSS 变量走，切换主题后用新调色板重绘当前数据
-  if (state.page === 'overview' && window._lastTrendData) renderTrend(window._lastTrendData);
+  if (state.page === 'overview') {
+    if (window._lastTrendData) renderTrend(window._lastTrendData);
+    if (window._lastDonutRows) renderDonut(window._lastDonutRows);
+  }
 }
 
 const NAV_GROUP_KEY = 'nav-open-group';
@@ -326,9 +329,14 @@ function setNavGroup(groupId, open, persist = true) {
   if (persist) { try { localStorage.setItem(NAV_GROUP_KEY, open ? groupId : ''); } catch { /* 隐私模式忽略 */ } }
 }
 
-/** 页面切换后同步导航分组：当前页所在组自动展开并收起其他组（与参考实现的手风琴语义一致）。 */
+/** 页面切换后同步导航分组：当前页所在组自动展开并收起其他组（与参考实现的手风琴语义一致）；
+ *  同时维护 has-active-child 折叠态蓝点指示器（CSS 只在分组收起时显示该点）。 */
 function syncNavGroups(page) {
-  const activeToggle = $(`.nav-group-toggle[data-group]`) ? Array.from($$('.nav-group-toggle')).find(t => $(`#nav-sub-${t.dataset.group}`)?.querySelector(`.nav-item[data-page="${page}"]`)) : null;
+  $$('.nav-group-toggle').forEach(t => {
+    const contains = !!$(`#nav-sub-${t.dataset.group}`)?.querySelector(`.nav-item[data-page="${page}"]`);
+    t.classList.toggle('has-active-child', contains);
+  });
+  const activeToggle = Array.from($$('.nav-group-toggle')).find(t => $(`#nav-sub-${t.dataset.group}`)?.querySelector(`.nav-item[data-page="${page}"]`));
   if (activeToggle) {
     $$('.nav-group-toggle').forEach(t => setNavGroup(t.dataset.group, t === activeToggle, false));
     try { localStorage.setItem(NAV_GROUP_KEY, activeToggle.dataset.group); } catch { /* 忽略 */ }
@@ -507,6 +515,7 @@ function renderTrend(data) {
 }
 
 function renderDonut(rows) {
+  window._lastDonutRows = rows;
   const total = rows.reduce((sum,row)=>sum+row.count,0);
   const dark = document.documentElement.dataset.theme === 'dark';
   const colors = dark ? ['#38bdf8','#fbbf24','#34d399','#a78bfa','#f87171'] : ['#0071e3','#f59e0b','#10b981','#8b5cf6','#ef4444'];
@@ -529,7 +538,7 @@ function renderRecentEvents(events) {
   $$('.activity-item', $('#recent-events')).forEach((el,index) => {
     const event = events[index];
     // Monitor-library events have no listing; only store events open the evidence drawer.
-    if (event && event.kind !== 'monitor') el.addEventListener('click', () => openDetail(event.listing, event));
+    if (event && event.kind !== 'monitor') { el.classList.add('clickable'); el.addEventListener('click', () => openDetail(event.listing, event)); }
   });
 }
 
@@ -1655,7 +1664,8 @@ async function init(){
   if (!['light', 'system', 'dark'].includes(themeMode)) themeMode = 'light';
   applyThemeMode(themeMode);
   const savedGroup = localStorage.getItem(NAV_GROUP_KEY);
-  if (savedGroup) setNavGroup(savedGroup, true, false);
+  // 白名单校验：该值会拼入 querySelector，损坏的键（引号/方括号等）不得让 init 中断在 wireEvents 之前
+  if (savedGroup && /^[a-z][a-z-]*$/.test(savedGroup) && $(`.nav-group-toggle[data-group="${savedGroup}"]`)) setNavGroup(savedGroup, true, false);
   wireEvents();
   window.addEventListener('hashchange', () => {
     const page = (location.hash || '#overview').slice(1) || 'overview';

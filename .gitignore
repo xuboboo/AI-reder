@@ -41,6 +41,7 @@ data/*.xlsm*
 
 # local secrets backups & agent tooling (never commit)
 .env.bak*
+data/*.bak
 .mimosa/
 .zcode/
 .zcodeignore
