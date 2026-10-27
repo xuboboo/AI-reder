@@ -1,20 +1,20 @@
-# Stop all services listed in logs\pids.json; silently skip PIDs that are already gone.
-$ErrorActionPreference = "Continue"
-Set-Location (Split-Path $PSScriptRoot -Parent)
-$pidsFile = Join-Path (Get-Location) "logs\pids.json"
-if (!(Test-Path $pidsFile)) { throw "Missing logs\pids.json, run scripts\start-windows.ps1 first" }
-$pids = Get-Content $pidsFile -Raw | ConvertFrom-Json
-foreach ($prop in $pids.PSObject.Properties) {
-  $proc = Get-Process -Id $prop.Value -ErrorAction SilentlyContinue
-  if ($proc) {
-    # Tree kill: pids.json records the powershell launcher for most services,
-    # and the python worker is its child. Stop-Process only kills the parent,
-    # orphaning every worker ("stopped" on screen while the old code keeps
-    # running) — taskkill /T walks the whole descendant tree.
-    taskkill /PID $prop.Value /T /F | Out-Null
-    Write-Host "stopped $($prop.Name) pid=$($prop.Value) (tree)"
-  } else {
-    Write-Host "skip    $($prop.Name) pid=$($prop.Value) (not running)"
+# Discover checked project interpreters instead of trusting stale PID files.
+# This supports both legacy PowerShell-root and direct Python-root launches.
+param([switch]$PlanOnly)
+$ErrorActionPreference = "Stop"
+$root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot "_service_guard.ps1")
+$services = Get-RadarServices
+foreach ($name in $services.Keys) {
+  $targets = @(Get-RadarServiceProcesses $root $services[$name])
+  foreach ($process in ($targets | Sort-Object CreationDate -Descending)) {
+    if ($PlanOnly) { Write-Output "would stop $name pid=$($process.ProcessId)"; continue }
+    $current = Get-CimInstance Win32_Process -Filter "ProcessId = $($process.ProcessId)"
+    if ($current -and $current.CreationDate -eq $process.CreationDate) {
+      taskkill /PID $process.ProcessId /T /F | Out-Null
+    }
   }
 }
-Remove-Item $pidsFile -Force
+if (-not $PlanOnly) {
+  Remove-Item -LiteralPath (Join-Path $root 'logs\pids.json') -Force -ErrorAction SilentlyContinue
+}

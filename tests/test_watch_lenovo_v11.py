@@ -131,7 +131,7 @@ def make_collector_type():
 
         async def fetch_detail_for_recheck(self, listing):
             self.calls += 1
-            return SimpleNamespace(status_code=200), SimpleNamespace(
+            return SimpleNamespace(status_code=200, content=b"", headers={}, url=listing.detail_url), SimpleNamespace(
                 version_claimed=listing.version_claimed
             )
 
@@ -139,11 +139,12 @@ def make_collector_type():
 
 
 @pytest.fixture
-def wire(db_factory, monkeypatch):
+def wire(db_factory, monkeypatch, tmp_path):
     """把 recheck_watch_source 的模块级依赖指到测试库 / fake collector。"""
 
     def _wire(collector_type, **settings_kwargs) -> Settings:
-        settings = Settings(_env_file=None, **settings_kwargs)
+        settings = Settings(_env_file=None, snapshot_dir=tmp_path / "snapshots", **settings_kwargs)
+        monkeypatch.setattr("app.services.snapshots.get_settings", lambda: settings)
         monkeypatch.setattr(collector_runner, "settings", settings)
         monkeypatch.setattr(collector_runner, "COLLECTOR_TYPES", {SOURCE: collector_type})
         monkeypatch.setattr(collector_runner, "SessionLocal", db_factory)

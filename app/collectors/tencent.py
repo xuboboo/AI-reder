@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import aclosing
+
 import asyncio
 import logging
 import re
@@ -281,8 +283,11 @@ class TencentCollector(BaseCollector):
             if parsed.scheme not in {"http", "https"} or not (hostname == "qq.com" or hostname.endswith(".qq.com")):
                 return apply_list_fallback(item)
             async with semaphore:
+                if not self.claim_known_detail(item.store_item_id):
+                    return apply_list_fallback(item)
                 try:
-                    response = await self.fetch(item.detail_url)
+                    with self.detail_request(item.store_item_id):
+                        response = await self.fetch(item.detail_url)
                     if len(response.content) > self.settings.resolver_max_response_bytes:
                         raise CollectorError("detail page exceeds size limit")
                     item = self.parse_detail_page(response.text, str(response.url), item)
@@ -542,7 +547,8 @@ class TencentCollector(BaseCollector):
         detail_budget = max(200, self.settings.tencent_sitemap_detail_budget)
         unknown_ids = sorted(sid for sid in candidates if sid not in self.known_ids)
         unknown_detail = set(unknown_ids)
-        poll_cap = max(0, detail_budget - len(unknown_detail))
+        self.known_detail_budget = max(0, detail_budget - len(unknown_detail))
+        poll_cap = max(0, self.known_detail_budget - self.known_detail_requests)
         # Known-id detail poll: the list API reports coarse versions only, so a
         # rotating slice of known listings is re-checked against its detail page
         # every run (candidates chosen by the runner via detail_verified_at).
@@ -562,8 +568,9 @@ class TencentCollector(BaseCollector):
         # Stream enrichment completions instead of waiting for the whole batch:
         # the runner upserts each item immediately, so feed events land
         # continuously during this phase.
-        tasks = [asyncio.create_task(enrich(item)) for item in candidates.values() if item.store_item_id not in early_ids]
-        enriched_stream = asyncio.as_completed(tasks)
+        enriched_stream = self.enrich_in_priority_order(enrich,
+            lambda: (item for item in candidates.values() if item.store_item_id not in early_ids),
+            limit=max(32, self.effective_concurrency(self.settings.tencent_detail_concurrency) * 2))
         # Auto hot-list: the luban default ordering (sort=0) is Tencent's own
         # recommendation order (WeChat, Tencent Video, QQ Music, ...). Persist
         # the top slice so the detail-poll priority can favor it without any
@@ -578,10 +585,10 @@ class TencentCollector(BaseCollector):
             logger.warning("tencent hot-list persistence failed", exc_info=True)
         # Sitemap-only candidates carry no list-page evidence; drop any whose
         # detail page did not yield a usable name.
-        for fut in enriched_stream:
-            item = await fut
-            if item.name:
-                yield item
+        async with aclosing(enriched_stream):
+            async for item in enriched_stream:
+                if item.name:
+                    yield item
 
     @staticmethod
     def _extract_name(anchor: Tag, container: Tag) -> str | None:

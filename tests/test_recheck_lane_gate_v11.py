@@ -79,7 +79,7 @@ def make_collector_type():
             self.calls += 1
             if self.calls == 1 and type(self).mutate is not None:
                 await type(self).mutate()
-            return SimpleNamespace(status_code=200), SimpleNamespace(
+            return SimpleNamespace(status_code=200, content=b"", headers={}, url=listing.detail_url), SimpleNamespace(
                 version_claimed=listing.version_claimed
             )
 
@@ -87,12 +87,13 @@ def make_collector_type():
 
 
 @pytest.fixture
-def wire_lane(db_factory, monkeypatch):
+def wire_lane(db_factory, monkeypatch, tmp_path):
     """把 recheck_* 的模块级依赖指到测试库 / fake collector，并包一层计数
     upsert（真实 _upsert_item 的委托），用于断言"第二个 sid 零 upsert"。"""
 
     def _wire(collector_type) -> Settings:
-        settings = Settings(_env_file=None)
+        settings = Settings(_env_file=None, snapshot_dir=tmp_path / "snapshots")
+        monkeypatch.setattr("app.services.snapshots.get_settings", lambda: settings)
         monkeypatch.setattr(collector_runner, "settings", settings)
         monkeypatch.setattr(collector_runner, "COLLECTOR_TYPES", {SOURCE: collector_type})
         monkeypatch.setattr(collector_runner, "SessionLocal", db_factory)

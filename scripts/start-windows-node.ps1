@@ -6,5 +6,5 @@ $python = (Resolve-Path .venv\Scripts\python.exe).Path
 $root = (Get-Location).Path
 
 Write-Host "启动 Windows 专用解析节点。该节点只消费 WinGet 任务。"
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$root'; & '$python' -m app.workers.windows_worker"
+Start-Process -FilePath $python -ArgumentList '-m', 'app.service_launcher', '--module', 'app.workers.windows_worker', '--log-name', 'windows_worker' -WorkingDirectory $root -WindowStyle Hidden
 Write-Host "Windows Worker 已启动。请在主服务的系统设置和任务中心查看心跳、重试与结果。"

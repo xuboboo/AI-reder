@@ -11,6 +11,8 @@ baseline export of the same pages.
 """
 from __future__ import annotations
 
+from contextlib import aclosing
+
 import asyncio
 import json
 import logging
@@ -101,7 +103,7 @@ CLAMP_CONFIRM_PAGES = 8
 # K-Lite) are real software with working detail pages. Generate detail_url for
 # every numeric sid; dead links are cleaned later by maintenance's link
 # verification, so no structural filter is needed here.
-APPID_RE = re.compile(r"(?:[0-9a-f]{32}|\d+)")
+from app.services.source_patterns import APPID_RE
 
 
 def _snapshot_is_complete(data: dict[str, Any]) -> bool:
@@ -391,6 +393,8 @@ class Qihoo360Collector(BaseCollector):
         async def enrich(item: CollectedItem) -> CollectedItem:
             if not item.detail_url or item.store_item_id not in enrich_ids:
                 return item
+            if not self.claim_known_detail(item.store_item_id):
+                return item
             is_snapshot_candidate = bool((item.raw_metadata or {}).get("full_catalog_snapshot"))
             is_unlinked_candidate = item.store_item_id in unlinked_poll_ids
             if is_snapshot_candidate:
@@ -399,7 +403,8 @@ class Qihoo360Collector(BaseCollector):
                 unlinked_stats["attempted"] += 1
             async with sem:
                 try:
-                    response = await self.fetch(item.detail_url)
+                    with self.detail_request(item.store_item_id):
+                        response = await self.fetch(item.detail_url)
                     if is_snapshot_candidate:
                         status_key = str(response.status_code)
                         detail_stats["http_status_counts"][status_key] = (
@@ -580,7 +585,8 @@ class Qihoo360Collector(BaseCollector):
         budget = max(50, self.settings.qihoo360_detail_budget)
         unknown_ids = sorted(sid for sid in collected if sid not in self.known_ids)
         unknown_detail = set(unknown_ids)
-        poll_cap = max(0, budget - len(unknown_detail))
+        self.known_detail_budget = max(0, budget - len(unknown_detail))
+        poll_cap = max(0, self.known_detail_budget - self.known_detail_requests)
         poll_detail = {sid for sid in collected if sid in self.poll_ids}
         if len(poll_detail) > poll_cap:
             # Preserve the runner's priority ranking when trimming to budget.
@@ -618,9 +624,11 @@ class Qihoo360Collector(BaseCollector):
             "parse_or_payload_failure": 0,
         }
 
-        tasks = [asyncio.create_task(enrich(item)) for item in collected.values() if item.store_item_id not in early_ids]
-        for fut in asyncio.as_completed(tasks):
-            yield await fut
+        async with aclosing(self.enrich_in_priority_order(enrich,
+            lambda: (item for item in collected.values() if item.store_item_id not in early_ids),
+            limit=max(32, self.effective_concurrency(min(3, self.settings.qihoo360_detail_concurrency)) * 2))) as enriched_stream:
+            async for item in enriched_stream:
+                yield item
         # region agent log
         _debug_write(
             self._debug_run_id,

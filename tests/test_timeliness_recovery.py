@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import asyncio
 import json
 import subprocess
+import shutil
 import pytest
 from sqlalchemy import select,func
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -97,6 +98,7 @@ async def test_watchdog_snapshot_excludes_foreign_hosts_and_exited_instances(db_
     ('missing','process_missing'),('fresh',None),('stale','heartbeat_stale'),('starting',None),
     ('db_down',None),('reused_pid','heartbeat_stale'),('stuck','delivery_progress_stalled'),('crawl_stuck','collector_pass_exceeded_lease'),
 ])
+@pytest.mark.skipif(shutil.which("powershell") is None, reason="Windows PowerShell service guard")
 def test_guard_decisions_and_foreign_process_isolation(scenario,expected):
     program=r'''
 . scripts/_service_guard.ps1

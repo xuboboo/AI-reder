@@ -4,10 +4,10 @@
 # themselves. Match only python/powershell exe names, exclude $PID.
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot "_service_guard.ps1")
 $python = Join-Path $root ".venv\Scripts\python.exe"
 
-$targets = Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" |
-  Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match "app\.workers\.maintenance" }
+$targets = @(Get-RadarServiceProcesses $root 'app.workers.maintenance')
 foreach ($p in $targets) {
   Write-Output ("killing maintenance pid=" + $p.ProcessId)
   Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
@@ -15,8 +15,8 @@ foreach ($p in $targets) {
 Start-Sleep -Seconds 2
 
 $proc = Start-Process -WindowStyle Hidden `
-  -FilePath "powershell" `
-  -ArgumentList @("-NoProfile", "-File", (Join-Path $PSScriptRoot "_run_service.ps1"), "-Python", $python, "-Module", "app.workers.maintenance") `
+  -FilePath $python `
+  -ArgumentList @('-m', 'app.service_launcher', '--module', 'app.workers.maintenance', '--log-name', 'maintenance') `
   -WorkingDirectory $root -PassThru
 $pidsFile = Join-Path $root "logs\pids.json"
 if (Test-Path $pidsFile) {

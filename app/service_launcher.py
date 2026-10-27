@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import io
 import logging
+import os
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import runpy
@@ -50,6 +51,7 @@ def main() -> int:
     args = parser.parse_args()
     if Path(args.log_name).name != args.log_name or "/" in args.log_name or "\\" in args.log_name:
         parser.error("log name must be a filename")
+    os.environ["RADAR_SERVICE_NAME"] = args.log_name
     root = Path(__file__).resolve().parents[1]
     lock = ProcessLock(root / "data" / (args.log_name + ".service.lock"))
     if not lock.acquire():

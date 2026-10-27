@@ -12,13 +12,14 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import DiscoveryEvent, EventType, StoreListing, TargetedWatchEntry, TargetedWatchMatch
 from app.timeutil import ensure_utc, utcnow
 from app.services.watchlist import (
     ListingHit,
+    ListingIndex,
     MatchResult,
     _canonicalize,
     match_names,
@@ -75,27 +76,75 @@ class TargetedImportReport:
     unmatched: list[dict[str, str]] = field(default_factory=list)
 
 
-async def _load_listing_hits(session: AsyncSession) -> list[ListingHit]:
-    rows = (
-        await session.execute(
-            select(StoreListing.source, StoreListing.store_item_id, StoreListing.id,
-                   StoreListing.name, StoreListing.is_active, StoreListing.detail_url).where(
-                StoreListing.is_active.is_(True),
-                StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
-            )
-        )
-    ).all()
-    return [
-        ListingHit(
-            source=row.source,
-            store_item_id=row.store_item_id,
-            listing_id=row.id,
-            name=row.name,
-            is_active=row.is_active,
-            has_detail_url=bool(row.detail_url),
-        )
-        for row in rows
-    ]
+async def _load_listing_hits(session: AsyncSession) -> ListingIndex:
+    from app.services.watchlist import _load_aliases
+    protected = {pair for pairs in _load_aliases().values() for pair in pairs}
+    index = ListingIndex()
+    statement = select(StoreListing.source, StoreListing.store_item_id, StoreListing.id,
+                       StoreListing.name, StoreListing.is_active, StoreListing.detail_url,
+                       StoreListing.raw_metadata["tencent_dead_detail"].as_string().label("dead_detail")).where(
+        StoreListing.is_active.is_(True), StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
+    ).execution_options(yield_per=1000)
+    rows = await session.stream(statement)
+    try:
+        async for row in rows:
+            if not row.detail_url and row.dead_detail and (row.source, row.store_item_id) not in protected:
+                continue  # Confirmed dead shells must not be auto-bound again.
+            index.add(ListingHit(source=row.source, store_item_id=row.store_item_id,
+                                 listing_id=row.id, name=row.name, is_active=row.is_active,
+                                 has_detail_url=bool(row.detail_url)))
+    finally:
+        await rows.close()
+    return index
+
+
+async def prune_unverifiable_auto_bindings(session: AsyncSession, workspace_id: str) -> int:
+    """Remove only redundant dead automatic bindings; retain catalog and audit.
+
+    No inferred replacement is created. A fresh, exact, same-source/name binding
+    must already exist on the SAME entry. Manual and operator alias bindings win.
+    """
+    from app.models import AuditLog, SourceExclusion
+    from app.services.watchlist import _load_aliases
+
+    protected = {pair for pairs in _load_aliases().values() for pair in pairs}
+    rows = (await session.execute(
+        select(TargetedWatchMatch, StoreListing)
+        .join(StoreListing, StoreListing.id == TargetedWatchMatch.listing_id)
+        .join(TargetedWatchEntry, TargetedWatchEntry.id == TargetedWatchMatch.entry_id)
+        .where(TargetedWatchEntry.workspace_id == workspace_id, TargetedWatchEntry.is_active.is_(True))
+    )).all()
+    cutoff = utcnow() - timedelta(minutes=max(1, get_settings().watch_recheck_minutes))
+    excluded = set((await session.execute(select(SourceExclusion.source, SourceExclusion.store_item_id))).all())
+    live = {}
+    for binding, row in rows:
+        if (binding.match_type == "exact" and row.is_active and row.detail_url
+                and row.detail_verified_at and ensure_utc(row.detail_verified_at) >= cutoff
+                and (row.source, row.store_item_id) not in excluded):
+            key = (binding.entry_id, row.source, row.name.casefold(), row.publisher_claimed, row.os_claimed)
+            live.setdefault(key, row.id)
+    count = 0
+    for binding, row in rows:
+        if (binding.match_type != "exact" or row.detail_url
+                or not (row.raw_metadata or {}).get("tencent_dead_detail")
+                or (row.source, row.store_item_id) in protected):
+            continue
+        replacement = live.get((binding.entry_id, row.source, row.name.casefold(), row.publisher_claimed, row.os_claimed))
+        if replacement is None:
+            continue
+        removed = await session.scalar(delete(TargetedWatchMatch).where(
+            TargetedWatchMatch.id == binding.id, TargetedWatchMatch.match_type == "exact"
+        ).returning(TargetedWatchMatch.id))
+        if removed is None:
+            continue  # A concurrent manual edit takes precedence over cleanup.
+        session.add(AuditLog(workspace_id=workspace_id, action="targeted.dead_auto_binding_pruned",
+                            resource_type="targeted_watch_match", resource_id=binding.id,
+                            metadata_json={"entry_id": binding.entry_id, "removed_listing_id": row.id,
+                                           "removed_store_item_id": row.store_item_id, "source": row.source,
+                                           "existing_live_listing_id": replacement, "match_type": binding.match_type}))
+        count += 1
+    await session.flush()
+    return count
 
 
 async def import_targeted_names(
@@ -181,7 +230,7 @@ async def import_targeted_names(
 
 
 async def recompute_unmatched(
-    session: AsyncSession, workspace_id: str
+    session: AsyncSession, workspace_id: str, *, listing_index: ListingIndex | None = None
 ) -> list[dict[str, str]]:
     """对当前名单全量重跑匹配：先把新入库软件补配到既有条目（副作用为
     追加缺失绑定），再返回此刻仍零绑定的条目（含原因）。仅供后台维护
@@ -202,7 +251,7 @@ async def recompute_unmatched(
     for entry in entries:
         names.append(entry.name)
         names.extend(entry.aliases_json or [])
-    hits = await _load_listing_hits(session)
+    hits = listing_index if listing_index is not None else await _load_listing_hits(session)
     matches, _ = await asyncio.to_thread(match_names, names, hits)
 
     by_canonical = {entry.canonical_name: entry for entry in entries}
@@ -236,7 +285,8 @@ async def recompute_unmatched(
             )
             existing_bindings.add((entry.id, h.listing_id))
             dirty = True
-    if dirty:
+    pruned = await prune_unverifiable_auto_bindings(session, workspace_id)
+    if dirty or pruned:
         await session.commit()
     return [
         {"name": entry.name, "reason": classify_unmatched(entry.name)}

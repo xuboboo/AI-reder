@@ -1,0 +1,13 @@
+# Build with a sanitized source snapshot as the named context "validation".
+# This image is for offline regression/soak testing, never production traffic.
+ARG RUNTIME_IMAGE=pc-software-radar:memory-test
+FROM ${RUNTIME_IMAGE}
+USER root
+RUN python -m pip install --no-cache-dir pytest==9.1.1 pytest-asyncio==1.4.0 Markdown==3.7 playwright==1.62.0
+COPY --from=validation --chown=radar:radar / /validation/
+# The named context includes test assets; preserve the actual deployment rules
+# inside the image so contract tests inspect the real source .dockerignore.
+COPY --chown=radar:radar .dockerignore /validation/.dockerignore
+WORKDIR /validation
+USER radar
+CMD ["python", "-m", "pytest", "-q", "-o", "addopts="]

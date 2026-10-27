@@ -1,5 +1,7 @@
 # PC Software Radar 6.0.2 验证报告
 
+2026-10-27 内存优化新增验证：Windows 全量复跑 1009 passed / 0 failed / 0 skipped（796.59 秒），执行记录为 `tmp/memory-optimization/windows-final-recheck.xml`；Linux 996 passed / 13 个平台或测试工具专用跳过 / 0 failed，执行记录为 `tmp/memory-optimization/linux-full-final.xml`；跨平台与长测门禁另见 docs/MEMORY_OPTIMIZATION_20261027.md；长时间观察位于 validation/，不计入常规回归。
+
 2026-10-27 完整业务 API：1001 passed，收尾认证与业务权限复核另有 120 passed；业务权限、隔离、角色变化、共享任务、配置隐藏、人工绑定、全清单拒绝目录 Key 的回归，以及现有业务完整测试。执行记录：`data/reports/business-api-full-tests.xml`。
 
 2026-10-27 多类型事件联合筛选：998 passed，覆盖三来源 OR 筛选、offset/cursor 分页、增量追平及旧参数兼容。完整回归记录：`data/reports/api-multi-events-full-tests.xml`。
@@ -164,3 +166,5 @@ CreateWorkflow 编排的上线的全面审计完成：4 道确定性门禁（JS�
 2026-10-27 管理功能回归：全量运行 988 passed、1 failed（测试总数文档未同步）、13 条弃用警告；修正文档后完整文档测试组 11 passed。合计 989 passed（分次验证），未重跑整套。
 
 2026-10-27 最终完整回归：991 passed / 0 failed / 0 skipped，595.42 秒，13 条既有 Alembic 配置弃用警告。证据见 docs/management-audit-20261027/final-full.log 与 final-verification.json。
+
+2026-10-27 上线链路补测：Windows 全量 1044 passed / 0 failed / 0 skipped（678.983 秒）；Linux 全量 1031 passed / 0 failed / 13 平台或工具专用 skipped（418.481 秒）；新增 35 项和独立 PostgreSQL 5 项全部通过。源码与 wheel 一致；本轮结果与未部署限制见 docs/PRELAUNCH_CHAIN_20261027.md。

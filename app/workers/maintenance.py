@@ -12,13 +12,13 @@ import httpx
 from sqlalchemy import String, cast, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.collectors.qihoo360 import APPID_RE
+from app.services.source_patterns import APPID_RE
 from app.config import get_settings
 from app.db import SessionLocal, init_db
 from app.models import ApiRequestLog, ArtifactVerification, CrawlStatus, DiscoveryEvent, EventType, CrawlRun, TencentVersionObservation, VersionChangeCandidate, CrawlStatus, ImportBatch, ImportStatus, LoginAttempt, MonitoringCheck, NotificationOutbox, ReviewStatus, SearchRequest, ServiceHeartbeat, SourceExclusion, SourceHealthEvent, SourceHealthSample, SourceState, StoreListing, TaskRecord, TaskStatus, UpdateReviewCase
 from app.models import Workspace
 from app.services.api_log_cleanup import prune_api_logs
-from app.services.collector_runner import _lease_owner_alive
+from app.services.process_identity import _lease_owner_alive
 from app.services.heartbeat import heartbeat_context
 from app.services.process_lock import ProcessLock
 from app.services.url_safety import PublicNetworkTransport
@@ -917,28 +917,23 @@ async def deactivate_duplicate_copies() -> int:
         ).label("rn"),
     ).subquery()
     async with SessionLocal() as session:
-        dup_ids = (
-            await session.execute(
-                select(partition.c.id).where(partition.c.rn > 1)
-            )
-        ).scalars().all()
-        if dup_ids:
-            # Chunked: the catalog holds ~57k listings and the duplicate set can
-            # run into five figures, well past the bind-parameter ceiling of
-            # both backends (PostgreSQL 32767, SQLite 32766 / 999 by default) —
-            # one giant IN () made the daily sweep fail outright.
-            chunk_size = 500
-            for start in range(0, len(dup_ids), chunk_size):
+        count = 0
+        rows = await session.stream_scalars(
+            select(partition.c.id).where(partition.c.rn > 1).execution_options(yield_per=500)
+        )
+        try:
+            async for ids in rows.partitions(500):
+                count += len(ids)
                 await session.execute(
-                    update(StoreListing)
-                    .where(
-                        StoreListing.id.in_(dup_ids[start : start + chunk_size]),
-                        StoreListing.is_active.is_(True),
-                    )
+                    update(StoreListing).where(StoreListing.id.in_(ids), StoreListing.is_active.is_(True))
                     .values(is_active=False)
                 )
+        finally:
+            await rows.close()
+        if count:
             await session.commit()
-        return len(dup_ids)
+        return count
+
 
 
 async def prune_snapshot_files() -> int:
@@ -995,12 +990,13 @@ def _prune_snapshot_files_sync(
 async def reconcile_targeted_watch() -> int:
     """Refresh name bindings away from dashboard requests and their event loop."""
     from app.models import TargetedWatchEntry
-    from app.services.targeted_watch import recompute_unmatched
+    from app.services.targeted_watch import recompute_unmatched, _load_listing_hits
     async with SessionLocal() as session:
         workspaces = (await session.scalars(select(TargetedWatchEntry.workspace_id)
                      .where(TargetedWatchEntry.is_active.is_(True)).distinct())).all()
+        listing_index = await _load_listing_hits(session) if workspaces else None
         for workspace_id in workspaces:
-            await recompute_unmatched(session, workspace_id)
+            await recompute_unmatched(session, workspace_id, listing_index=listing_index)
         return len(workspaces)
 
 

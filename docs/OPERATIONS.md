@@ -263,3 +263,7 @@ deploy/quality-alerts.yml
 ```
 
 数据库快照指标是跨容器任务、复核、制品、通知和来源状态的权威指标。若 `radar_db_snapshot_success` 为 0，先检查 API 到 PostgreSQL 的连接与迁移状态。
+
+## 内存与上线验收
+
+2026-10-27 的启动开销、采集峰值、名单匹配优化及跨平台验收步骤见 [内存优化记录](MEMORY_OPTIMIZATION_20261027.md)。长测完成前不视为已批准部署；服务连接池覆盖默认留空。

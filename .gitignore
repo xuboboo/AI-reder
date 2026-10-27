@@ -53,3 +53,6 @@ data/*.bak
 .mimosa/
 .zcode/
 .zcodeignore
+
+# Generated spreadsheets, database snapshots and task evidence
+/outputs/

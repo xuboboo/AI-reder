@@ -112,7 +112,7 @@ foreach ($name in $services.Keys) {
     # Stagger launches: 13 services writing to one SQLite file in the same
     # second turns every BEGIN IMMEDIATE into a 12-writer queue.
     Start-Sleep -Milliseconds (Get-Random -Minimum 800 -Maximum 2200)
-    $proc = Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $launcher, "-Python", $python, "-Module", $services[$name], "-LogName", $name -WorkingDirectory $root -PassThru -WindowStyle Hidden
+    $proc = Start-Process -FilePath $python -ArgumentList "-m", "app.service_launcher", "--module", $services[$name], "--log-name", $name -WorkingDirectory $root -PassThru -WindowStyle Hidden
   }
   $pids[$name] = $proc.Id
 }

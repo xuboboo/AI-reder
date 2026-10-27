@@ -17,6 +17,7 @@ onto unrelated entries.
 from __future__ import annotations
 
 import re
+import heapq
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -69,7 +70,7 @@ _EDITION_PATTERN = re.compile(
 )
 
 
-@dataclass
+@dataclass(slots=True)
 class ListingHit:
     source: str
     store_item_id: str
@@ -157,9 +158,30 @@ def _load_aliases() -> dict[str, list[tuple[str, str]]]:
     return aliases
 
 
+@dataclass(slots=True)
+class ListingIndex:
+    exact: dict[str, list[ListingHit]] = field(default_factory=lambda: defaultdict(list))
+    by_key: dict[tuple[str, str], ListingHit] = field(default_factory=dict)
+    by_length: dict[int, list[tuple[str, ListingHit]]] = field(default_factory=lambda: defaultdict(list))
+
+    def add(self, hit: ListingHit) -> None:
+        canonical = _canonicalize(hit.name)
+        self.exact[canonical].append(hit)
+        self.by_key[(hit.source, hit.store_item_id)] = hit
+        if canonical:
+            self.by_length[len(canonical)].append((canonical, hit))
+
+
+def build_listing_index(listings) -> ListingIndex:
+    result = ListingIndex()
+    for hit in listings:
+        result.add(hit)
+    return result
+
+
 def match_names(
     names: list[str],
-    listings: list[ListingHit],
+    listings: list[ListingHit] | ListingIndex,
     aliases: dict[str, list[tuple[str, str]]] | None = None,
 ) -> tuple[list[MatchResult], list[dict[str, str]]]:
     """Return (matches, unmatched). One MatchResult per unique curated name.
@@ -169,14 +191,8 @@ def match_names(
     """
     if aliases is None:
         aliases = _load_aliases()
-    index = _index_by_normalized(listings)
-    listing_by_key = {(h.source, h.store_item_id): h for h in listings}
-    # Length-bucketed canonical pool for the conservative fuzzy pass.
-    pool_by_len: dict[int, list[tuple[str, ListingHit]]] = defaultdict(list)
-    for hit in listings:
-        hn = _canonicalize(hit.name)
-        if hn:
-            pool_by_len[len(hn)].append((hn, hit))
+    prepared = listings if isinstance(listings, ListingIndex) else build_listing_index(listings)
+    index, listing_by_key, pool_by_len = prepared.exact, prepared.by_key, prepared.by_length
 
     matches: list[MatchResult] = []
     unmatched: list[dict[str, str]] = []
@@ -212,20 +228,16 @@ def match_names(
         if not hits and normalized and len(normalized) >= FUZZY_MIN_NAME_LEN:
             lo = len(normalized) - FUZZY_MAX_LEN_DELTA
             hi = len(normalized) + FUZZY_MAX_LEN_DELTA
-            scored = [
-                (fuzz.ratio(normalized, hn), hit)
-                for L in range(lo, hi + 1)
-                for hn, hit in pool_by_len.get(L, [])
-            ]
-            strong = sorted(scored, key=lambda s: -s[0])
-            for score, hit in strong:
-                if score >= FUZZY_THRESHOLD:
-                    if (
-                        _ARTIFACT_BLACKLIST.search(hit.name)
-                        or not variant_compatible(name, hit.name)
-                    ):
-                        continue
-                    hits.append(hit)
+            def eligible():
+                order = 0
+                for length in range(lo, hi + 1):
+                    for canonical, hit in pool_by_len.get(length, ()):
+                        order += 1
+                        score = fuzz.ratio(normalized, canonical, score_cutoff=FUZZY_THRESHOLD)
+                        if score >= FUZZY_THRESHOLD and not _ARTIFACT_BLACKLIST.search(hit.name) and variant_compatible(name, hit.name):
+                            yield score, -order, hit
+            # The negative sequence number preserves stable ties from the old sort.
+            hits = [row[2] for row in heapq.nlargest(MAX_MATCHES_PER_NAME, eligible(), key=lambda row: (row[0], row[1]))]
             if hits:
                 fuzzy_used = True
 

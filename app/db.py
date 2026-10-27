@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+import os
+import sys
 
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
@@ -11,11 +13,31 @@ from app.config import get_settings
 
 settings = get_settings()
 
+
+def service_pool_override(settings):
+    role = os.environ.get("RADAR_SERVICE_NAME")
+    if not role:
+        # Containers run modules directly, without the Windows log launcher.
+        modules = {
+            "app.scheduler": "collector_scheduler", "app.notifier": "notifier",
+            "app.main:app": "api", "app.workers.source_health_worker": "source_health",
+        }
+        for argument in sys.orig_argv:
+            if argument in modules:
+                role = modules[argument]
+                break
+            if argument.startswith("app.workers."):
+                role = argument.rsplit(".", 1)[-1]
+                break
+    return settings.db_pool_overrides.get(role or "", {})
+
+
 engine_options = {"echo": False, "pool_pre_ping": True}
 if not settings.database_url.startswith("sqlite"):
+    override = service_pool_override(settings)
     engine_options.update(
-        pool_size=settings.db_pool_size,
-        max_overflow=settings.db_max_overflow,
+        pool_size=override.get("pool_size", settings.db_pool_size),
+        max_overflow=override.get("max_overflow", settings.db_max_overflow),
         pool_recycle=settings.db_pool_recycle_seconds,
     )
 engine: AsyncEngine = create_async_engine(settings.database_url, **engine_options)

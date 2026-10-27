@@ -57,6 +57,7 @@ class _FakeCollector:
     """最小可用采集器：产出一条与库存行完全一致的快路径 item。"""
 
     source = "tencent"
+    last_item = None
 
     def __init__(self, *args, **kwargs):
         pass
@@ -68,7 +69,7 @@ class _FakeCollector:
         return False
 
     async def collect_iter(self):
-        yield CollectedItem(
+        item = CollectedItem(
             source="tencent",
             store_item_id="42",
             name="冒烟软件",
@@ -81,6 +82,8 @@ class _FakeCollector:
             evidence_status=200,
             evidence_content_type="application/json",
         )
+        type(self).last_item = item
+        yield item
 
 
 @pytest.mark.asyncio
@@ -145,5 +148,10 @@ async def test_tencent_run_collector_completes_with_confirm_client(db_factory, m
     assert run.status is CrawlStatus.SUCCEEDED
     assert run.fetched_count == 1
     assert run.error_count == 0
+    assert _FakeCollector.last_item.evidence_body is None
     async with db_factory() as session:
         assert await session.scalar(select(func.count()).select_from(StoreListing)) == 1
+        from app.models import EvidenceSnapshot
+        snapshot = await session.scalar(select(EvidenceSnapshot))
+        assert snapshot is not None
+        assert snapshot.sha256 == hashlib.sha256(b'{"list":[]}').hexdigest()

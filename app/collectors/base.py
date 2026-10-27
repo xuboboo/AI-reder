@@ -6,6 +6,8 @@ import random
 import urllib.robotparser
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
+from contextlib import aclosing, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -18,6 +20,7 @@ from app.metrics import SOURCE_HTTP_ERRORS
 from app.services.url_safety import PublicNetworkTransport
 
 logger = logging.getLogger(__name__)
+detail_request_id = ContextVar("collector_detail_request_id", default=None)
 
 
 @dataclass(slots=True)
@@ -109,6 +112,12 @@ class BaseCollector(ABC):
         self._last_request_at = 0.0
         self._throttle_lock = asyncio.Lock()
         self._robots_cache: dict[str, urllib.robotparser.RobotFileParser] = {}
+        # The full-crawl owner may service due checks before its next request.
+        # The callback borrows THIS collector, including throttle and client.
+        self.request_checkpoint = None
+        self.known_detail_requests = 0
+        self.known_detail_budget = self.settings.detail_poll_effective_cap(self.source)
+        self.priority_rechecks_ready = False
         limits = httpx.Limits(
             max_connections=max(2, int(self.traffic_policy.get("max_concurrency") or 4)),
             max_keepalive_connections=max(1, int(self.traffic_policy.get("max_concurrency") or 2)),
@@ -220,6 +229,44 @@ class BaseCollector(ABC):
     async def fetch(self, url: str) -> httpx.Response:
         return await self._request("GET", url)
 
+    def claim_known_detail(self, sid: str) -> bool:
+        """Priority and ordinary rotation share one existing detail budget.
+
+        Newly discovered IDs always bypass this cap, as before.
+        """
+        if sid not in self.known_ids:
+            return True
+        if self.known_detail_requests >= self.known_detail_budget:
+            return False
+        self.known_detail_requests += 1
+        return True
+
+    @contextmanager
+    def detail_request(self, sid: str):
+        token = detail_request_id.set((self.source, sid))
+        try:
+            yield
+        finally:
+            detail_request_id.reset(token)
+
+    async def enrich_in_priority_order(self, function, item_factory, *, limit: int):
+        """Finish new IDs before borrowing known-detail slots for rechecks.
+
+        item_factory returns a fresh iterator; only the bounded task window is
+        allocated. List walks never enable cooperative rechecks.
+        """
+        from app.services.bounded_tasks import bounded_map
+        try:
+            for new_ids in (True, False):
+                self.priority_rechecks_ready = not new_ids
+                items = (item for item in item_factory()
+                         if (item.store_item_id not in self.known_ids) == new_ids)
+                async with aclosing(bounded_map(function, items, limit=limit)) as stream:
+                    async for item in stream:
+                        yield item
+        finally:
+            self.priority_rechecks_ready = False
+
     async def fetch_post(self, url: str, json_body: object | None = None) -> httpx.Response:
         return await self._request("POST", url, json_body=json_body)
 
@@ -234,13 +281,15 @@ class BaseCollector(ABC):
             source=self.source,
             store_item_id=listing.store_item_id,
             name=listing.name or "",
-            version_claimed=listing.version_claimed,
+            version_claimed=None,  # Missing response versions are not fresh proof.
         )
         response = await self.fetch(listing.detail_url)
         parsed = self.parse_detail_page(response.text, str(response.url), probe)
         return response, parsed
 
     async def _request(self, method: str, url: str, *, json_body: object | None = None) -> httpx.Response:
+        if self.request_checkpoint is not None:
+            await self.request_checkpoint()
         if not await self._allowed_by_robots(url):
             raise SourceHTTPError(
                 f"robots.txt disallows fetching {url}",

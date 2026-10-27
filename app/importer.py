@@ -9,7 +9,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from openpyxl import Workbook, load_workbook
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -115,6 +114,7 @@ def iter_tabular_rows(path: Path) -> Iterator[dict[str, Any]]:
             total = sum(info.file_size for info in archive.infolist())
             if len(archive.infolist()) > 2000 or total > 512 * 1024 * 1024:
                 raise ValueError("Excel 文件解压后体积异常，已拒绝解析（疑似 zip bomb）")
+        from openpyxl import load_workbook
         workbook = load_workbook(path, read_only=True, data_only=True)
         sheet = workbook.active
         iterator = sheet.iter_rows(values_only=True)
@@ -161,6 +161,7 @@ def _drain_tabular_rows(path: Path, cap: int) -> tuple[list[tuple[int, dict[str,
 
 
 def build_import_template() -> bytes:
+    from openpyxl import Workbook
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "软件监控库"

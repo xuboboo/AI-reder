@@ -17,6 +17,8 @@ is captured. Download links are stored as references only, never fetched.
 """
 from __future__ import annotations
 
+from contextlib import aclosing
+
 import asyncio
 import base64
 import json
@@ -173,7 +175,7 @@ class LenovoCollector(BaseCollector):
             source=self.source,
             store_item_id=listing.store_item_id,
             name=listing.name or "",
-            version_claimed=listing.version_claimed,
+            version_claimed=None,
         )
         response = await self._api(API_DETAIL, {"softId": listing.store_item_id})
         parsed = self.parse_detail(self._payload(response), str(response.url), probe)
@@ -438,7 +440,8 @@ class LenovoCollector(BaseCollector):
         budget = max(50, self.settings.lenovo_detail_budget)
         unknown_ids = sorted(sid for sid in collected if sid not in self.known_ids)
         unknown_detail = set(unknown_ids)
-        poll_cap = max(0, budget - len(unknown_detail))
+        self.known_detail_budget = max(0, budget - len(unknown_detail))
+        poll_cap = max(0, self.known_detail_budget - self.known_detail_requests)
         poll_detail = {sid for sid in collected if sid in self.poll_ids}
         if len(poll_detail) > poll_cap:
             poll_detail = set(sorted(poll_detail, key=lambda sid: self.poll_rank.get(sid, 1 << 30))[:poll_cap])
@@ -452,8 +455,11 @@ class LenovoCollector(BaseCollector):
             if item.store_item_id not in enrich_ids:
                 return item
             async with sem:
+                if not self.claim_known_detail(item.store_item_id):
+                    return item
                 try:
-                    response = await self._api(API_DETAIL, {"softId": item.store_item_id})
+                    with self.detail_request(item.store_item_id):
+                        response = await self._api(API_DETAIL, {"softId": item.store_item_id})
                     if len(response.content) > self.settings.resolver_max_response_bytes:
                         raise CollectorError("detail payload exceeds size limit")
                     item = self.parse_detail(self._payload(response), str(response.url), item)
@@ -466,9 +472,10 @@ class LenovoCollector(BaseCollector):
                     item.raw_metadata["detail_error"] = str(exc)
             return item
 
-        tasks = [asyncio.create_task(enrich(item)) for item in collected.values()]
-        for fut in asyncio.as_completed(tasks):
-            yield await fut
+        async with aclosing(self.enrich_in_priority_order(enrich, lambda: iter(collected.values()),
+            limit=max(32, self.effective_concurrency(min(3, self.settings.lenovo_detail_concurrency)) * 2))) as enriched_stream:
+            async for item in enriched_stream:
+                yield item
 
     async def collect(self) -> list[CollectedItem]:
         return [item async for item in self.collect_iter()]

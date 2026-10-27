@@ -520,6 +520,7 @@ class Settings(BaseSettings):
     import_max_pending_per_workspace: int = 10
     metrics_enabled: bool = True
     db_pool_size: int = 20
+    db_pool_overrides: dict[str, dict[str, int]] = Field(default_factory=dict)
     db_max_overflow: int = 40
     db_pool_recycle_seconds: int = 1800
 
@@ -571,6 +572,16 @@ class Settings(BaseSettings):
             if text.startswith("["):
                 return json.loads(text)
             return [part.strip() for part in text.split(",") if part.strip()]
+        return value
+
+    @field_validator("db_pool_overrides")
+    @classmethod
+    def validate_db_pool_overrides(cls, value):
+        for role, options in value.items():
+            if not role or not options or set(options) - {"pool_size", "max_overflow"}:
+                raise ValueError("DB_POOL_OVERRIDES requires service names and pool_size/max_overflow")
+            if any(number < (1 if key == "pool_size" else 0) for key, number in options.items()):
+                raise ValueError("pool_size must be positive; max_overflow must be nonnegative")
         return value
 
     def ensure_directories(self) -> None:
