@@ -1018,7 +1018,7 @@ function filterLogsForKey(id){
   $('#apilogs-key').closest('.card').scrollIntoView({behavior:'smooth'});
 }
 
-async function loadSettings() { const canAdmin=['owner','admin'].includes(state.me?.user?.role); const [config,stats,runtime]=await Promise.all([api('/system/config'),api('/dashboard/stats'),canAdmin?api('/system/runtime-health'):Promise.resolve({instances:[],healthy_instance_count:0,stale_instance_count:0})]); Object.assign(state,{config,stats,runtime}); renderSettings(); }
+async function loadSettings() { const canAdmin=['owner','admin'].includes(state.me?.user?.role); const [config,stats,runtime,channels]=await Promise.all([api('/system/config'),api('/dashboard/stats'),canAdmin?api('/system/runtime-health'):Promise.resolve({instances:[],healthy_instance_count:0,stale_instance_count:0}),api('/channels').catch(()=>state.channels)]); Object.assign(state,{config,stats,runtime,channels}); renderSettings(); }
 function renderSettings(){
   const {user,workspace}=state.me;
   $('#workspace-settings').innerHTML=[['工作区',workspace.name],['标识',workspace.slug],['部署模式','自托管 · 免费'],['当前账号',user.email],['账号角色',ROLE_NAMES[user.role]]].map(([a,b])=>`<div><dt>${a}</dt><dd>${escapeHtml(b)}</dd></div>`).join('');
