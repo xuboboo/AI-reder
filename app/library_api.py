@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -71,6 +71,13 @@ class LibraryItemCreate(BaseModel):
     notify_on_update: bool = True
     check_now: bool = True
 
+    @field_validator("name", "version_channel")
+    @classmethod
+    def nonblank_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("名称和版本通道不能为空")
+        return value.strip()
+
 
 class LibraryItemUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=500)
@@ -87,6 +94,20 @@ class LibraryItemUpdate(BaseModel):
     priority: int | None = Field(default=None, ge=0, le=100)
     is_enabled: bool | None = None
     notify_on_update: bool | None = None
+
+    @field_validator("name", "aliases", "tags", "source_type", "source_config", "version_channel", "check_interval_minutes", "priority", "is_enabled", "notify_on_update", mode="before")
+    @classmethod
+    def required_patch_values(cls, value):
+        if value is None:
+            raise ValueError("字段不能为 null；不修改时请省略字段")
+        return value
+
+    @field_validator("name", "version_channel")
+    @classmethod
+    def nonblank_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("名称和版本通道不能为空")
+        return value.strip()
 
 
 class ImportOptions(BaseModel):

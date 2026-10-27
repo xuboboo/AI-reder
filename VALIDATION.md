@@ -155,4 +155,6 @@ CreateWorkflow 编排的上线的全面审计完成：4 道确定性门禁（JS�
 
 2026-10-27 管理功能增量：迁移 head `20261027_0023`，24 revisions，40 tables；新增历史记录隐藏及恢复所需结构。上文测试和验收数字保留为当时记录。
 
-2026-10-27 管理功能回归：全量运行 988 passed、1 failed（测试总数文档未同步）、13 条弃用警告；修正文档后完整文档测试组 11 passed。989 个测试分别取得通过结果，未重跑整套。
+2026-10-27 管理功能回归：全量运行 988 passed、1 failed（测试总数文档未同步）、13 条弃用警告；修正文档后完整文档测试组 11 passed。合计 989 passed（分次验证），未重跑整套。
+
+2026-10-27 最终完整回归：991 passed / 0 failed / 0 skipped，595.42 秒，13 条既有 Alembic 配置弃用警告。证据见 docs/management-audit-20261027/final-full.log 与 final-verification.json。

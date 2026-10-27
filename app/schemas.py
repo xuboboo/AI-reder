@@ -270,11 +270,25 @@ class NotificationChannelCreate(BaseModel):
     is_enabled: bool = True
     config: dict[str, Any]
 
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("名称不能为空")
+        return value.strip()
+
 
 class NotificationChannelUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=160)
     is_enabled: bool | None = None
     config: dict[str, Any] | None = None
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("名称不能为空")
+        return value.strip() if value is not None else None
 
 
 class NotificationChannelOut(ORMModel):
@@ -301,6 +315,13 @@ class WatchRuleCreate(BaseModel):
     categories: list[str] = Field(default_factory=list)
     channel_ids: list[str] = Field(default_factory=list)
 
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("名称不能为空")
+        return value.strip()
+
 
 class WatchRuleUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=160)
@@ -311,10 +332,25 @@ class WatchRuleUpdate(BaseModel):
     categories: list[str] | None = None
     channel_ids: list[str] | None = None
 
+    @field_validator("name", "is_enabled", "event_types", "sources", "keywords", "categories", "channel_ids", mode="before")
+    @classmethod
+    def required_patch_values(cls, value):
+        if value is None:
+            raise ValueError("字段不能为 null；不修改时请省略字段")
+        return value
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("名称不能为空")
+        return value.strip()
+
 
 class WatchRuleOut(ORMModel):
     id: str
     workspace_id: str
+    created_by_api_key_id: str | None = None
     name: str
     is_enabled: bool
     event_types: list[str]
@@ -339,6 +375,13 @@ class EmailReportSettingsUpdate(BaseModel):
     interval_hours: int | None = Field(default=None, ge=1, le=720)
     archive_days: int | None = Field(default=None, ge=0, le=3650)
     subject_prefix: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("is_enabled", "smtp_host", "smtp_port", "smtp_use_ssl", "smtp_username", "sender", "recipients", "interval_hours", "archive_days", "subject_prefix", mode="before")
+    @classmethod
+    def required_patch_values(cls, value):
+        if value is None:
+            raise ValueError("字段不能为 null；不修改时请省略字段")
+        return value
 
 
 class EmailReportSettingsOut(ORMModel):

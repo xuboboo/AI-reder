@@ -1,0 +1,22 @@
+{
+  "tests": 991,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "duration_seconds": 595.41,
+  "source_sha256": {
+    "app/api.py": "9618da362668cd3586247ef0df91f1ff11df20b19c443dacd680a6c4dd05eee1",
+    "app/library_api.py": "591cd0dff657477cfe815dd856a26f74a6a7a49dcdcf895c6eb49cf9c725941c",
+    "app/schemas.py": "cae40ea5d28fa2c670c10e81767ac1ef06469126daa28b155053a94ab0564d81",
+    "app/static/app.js": "a0eeecdbd3a3975d410ae809840fc81549cd86f65a20ef2040c9631f04cdc4e3",
+    "tests/test_team_channel_management.py": "f80a1ebd68b7e0a9cc7c457997839cc0e0832f4a8d2784b6a64f89dca1634544"
+  },
+  "log_sha256": "90026d35ff6a862e9600dc5ba870d1f28bda27bd3bbd971f308c11a8fb0117a7",
+  "runtime": {
+    "health_http_status": 200,
+    "ready_http_status": 200,
+    "fresh_heartbeat_instances": 17,
+    "stale_active_instances": 0,
+    "served_javascript_matches_source": true
+  }
+}

@@ -1508,6 +1508,7 @@ async def test_channel(
     row = await session.get(NotificationChannel, channel_id)
     if row is None or row.workspace_id != user.workspace_id:
         raise HTTPException(status_code=404, detail="通知渠道不存在")
+    await _reject_api_key_owned(row)
     try:
         config = json.loads(decrypt_secret(row.config_encrypted, settings))
         from app.services.url_safety import PublicNetworkTransport

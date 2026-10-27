@@ -109,3 +109,57 @@ async def test_promotion_permanently_invalidates_full_keys_but_preserves_scoped_
     assert (await auth_client.post(f'{PREFIX}/api-keys/{full_id}/enable',headers=headers)).status_code == 200
     async with auth_harness.client() as old_key_client:
         assert (await old_key_client.get(f'{PREFIX}/team',headers={'X-API-Key':full_secret})).status_code == 401
+
+async def test_api_owned_rule_and_channel_controls_match_management_boundary(auth_client, auth_harness):
+    key_id, _ = await seed_key(auth_harness, creator_id=auth_harness.owner_id)
+    async with auth_harness.maker() as session:
+        channel = NotificationChannel(workspace_id=auth_harness.workspace_id, name='external-only',
+            channel_type='webhook', is_enabled=True, config_encrypted='must-not-be-decrypted',
+            created_by_api_key_id=key_id)
+        session.add(channel)
+        await session.flush()
+        rule = WatchRule(workspace_id=auth_harness.workspace_id, name='external-only',
+            channel_ids=[channel.id], created_by_api_key_id=key_id)
+        internal = WatchRule(workspace_id=auth_harness.workspace_id, name='internal-only')
+        session.add_all([rule, internal])
+        await session.commit()
+        channel_id, rule_id, internal_id = channel.id, rule.id, internal.id
+    csrf, _ = await authenticated_login(auth_client)
+    headers = {'X-CSRF-Token': csrf}
+    rules = {row['id']: row for row in (await auth_client.get(f'{PREFIX}/watch-rules')).json()}
+    assert rules[rule_id]['created_by_api_key_id'] == key_id
+    assert rules[internal_id]['created_by_api_key_id'] is None
+    assert (await auth_client.patch(f'{PREFIX}/watch-rules/{rule_id}', headers=headers, json={'is_enabled':False})).status_code == 409
+    assert (await auth_client.delete(f'{PREFIX}/watch-rules/{rule_id}', headers=headers)).status_code == 409
+    # Must reject before decrypting configuration or attempting any network I/O.
+    assert (await auth_client.post(f'{PREFIX}/channels/{channel_id}/test', headers=headers)).status_code == 409
+    assert (await auth_client.patch(f'{PREFIX}/watch-rules/{internal_id}', headers=headers, json={'channel_ids':[channel_id]})).status_code == 422
+
+async def test_management_patch_rejects_null_required_fields_without_mutating_data(auth_client, auth_harness):
+    from app.models import SoftwareLibraryItem
+    async with auth_harness.maker() as session:
+        rule = WatchRule(workspace_id=auth_harness.workspace_id, name='preserve-rule')
+        item = SoftwareLibraryItem(workspace_id=auth_harness.workspace_id, name='preserve-item', normalized_name='preserve-item')
+        session.add_all([rule, item])
+        await session.commit()
+        rule_id, item_id = rule.id, item.id
+    csrf, _ = await authenticated_login(auth_client)
+    headers = {'X-CSRF-Token': csrf}
+    cases = [
+        (f'/watch-rules/{rule_id}', ['name','is_enabled','event_types','sources','keywords','categories','channel_ids']),
+        (f'/library/items/{item_id}', ['name','aliases','tags','source_type','source_config','version_channel','check_interval_minutes','priority','is_enabled','notify_on_update']),
+        ('/email-report/settings', ['is_enabled','smtp_host','smtp_port','smtp_use_ssl','smtp_username','sender','recipients','interval_hours','archive_days','subject_prefix']),
+    ]
+    for path, fields in cases:
+        for field in fields:
+            response = await auth_client.patch(f'{PREFIX}{path}', headers=headers, json={field:None})
+            assert response.status_code == 422, (path,field,response.text)
+    for path in (f'/watch-rules/{rule_id}', f'/library/items/{item_id}'):
+        response = await auth_client.patch(f'{PREFIX}{path}', headers=headers, json={'name':'   '})
+        assert response.status_code == 422
+    # Legitimately nullable fields still support clearing their old value.
+    response = await auth_client.patch(f'{PREFIX}/library/items/{item_id}', headers=headers, json={'publisher':None,'current_version':None})
+    assert response.status_code == 200, response.text
+    async with auth_harness.maker() as session:
+        assert (await session.get(WatchRule,rule_id)).name == 'preserve-rule'
+        assert (await session.get(SoftwareLibraryItem,item_id)).name == 'preserve-item'
