@@ -368,6 +368,13 @@ async def test_open_targeted_updates_filtering_and_scope(harness: Harness) -> No
             )
         ).json()
         assert [i["event_type"] for i in seen["items"]] == ["store_first_seen"]
+        combined = await client.get(
+            f"{OPEN}/targeted/updates", headers={"X-API-Key":raw},
+            params=[('event_types','store_first_seen'),('event_types','store_version_changed'),('cursor','start')],
+        )
+        assert combined.status_code == 200
+        assert {i['event_type'] for i in combined.json()['items']} == {'store_first_seen','store_version_changed'}
+        assert all(i['listing']['id']==harness.listing_ids['wechat'] for i in combined.json()['items'])
 
         # since naive 按 UTC 解释：事件在 02:00Z，naive 03:00 若被读成
         # Asia/Shanghai（= 前一日 19:00Z）会包含事件，按 UTC 则必须排除。

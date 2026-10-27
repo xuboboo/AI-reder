@@ -1,5 +1,7 @@
 # PC Software Radar 6.0.2 验证报告
 
+2026-10-27 多类型事件联合筛选：998 passed，覆盖三来源 OR 筛选、offset/cursor 分页、增量追平及旧参数兼容。完整回归记录：`data/reports/api-multi-events-full-tests.xml`。
+
 2026-10-27 开放 API 接入文档与批量查询：回归规模更新为 996 passed（原 991 项加 5 项批量筛选、消费断点及下载示例验证）。本轮完整执行记录见 `data/reports/api-guide-full-tests.xml`；接口另以本机真实 HTTP 调用验证，文档与原始响应可从“开放 API 管控”打开。
 
 初始验收日期：2026-10-11，当时验证对象为开发工作区和隔离容器，未重启生产服务或写入业务数据库。2026-10-23 的运行修复另行备份数据库、补导入和修复监控关联，并重启服务；详情与验证边界见 [运行修复报告](docs/RUNTIME_REPAIR_20261023.md)。

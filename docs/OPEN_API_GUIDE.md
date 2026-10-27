@@ -6,10 +6,58 @@
 
 [TOC]
 
+## 0. 一起拉取三个来源的新发现与版本更新
+
+同一个事件流可同时筛选两类事件，省略 source 即合并腾讯、360、联想。不需要调用端再过滤信息变化和下架事件：
+
+```http
+GET /api/v1/open/events?event_types=store_first_seen&event_types=store_version_changed&cursor=start&limit=500
+X-API-Key: <完整只读密钥>
+```
+
+```bash
+curl --fail-with-body --get "$RADAR_BASE/api/v1/open/events" \
+  -H "X-API-Key: $RADAR_API_KEY" \
+  --data-urlencode 'event_types=store_first_seen' \
+  --data-urlencode 'event_types=store_version_changed' \
+  --data-urlencode 'cursor=start' --data-urlencode 'limit=500'
+```
+
+每页最多 500 条，两类事件合并按 created_at、id 升序，不是每类各返回 500 条。处理整页成功后保存 resume_cursor；has_more=true 时保持两个 event_types 不变并用该断点立即拉下一页。has_more=false 时结束本轮，下次仍用同一断点；空页保持断点不变。每个事件的 event_type 表示其具体类型。
+
+自动分页、写入调用方 SQLite 和下次增量续拉：
+
+```bash
+python radar_sync.py --mode changes --state combined-changes.sqlite3
+```
+
+再次执行同一命令会从已保存的合并流断点继续。Node.js 单页示例：`node radar_query.mjs changes`；用 RADAR_CURSOR 设置已成功处理的断点。管控页选择“三个来源新发现＋版本更新”即可复制当前站点的 PowerShell 或 curl 命令。
+
+新参数 event_types 采用重复查询参数（数组），最多 4 项，按任一类型匹配；重复值去重。不能使用逗号拼接，也不能同时传旧的 event_type；同时传两种参数返回 400 conflicting_event_types。旧的单个 event_type 调用保持兼容，不传两种参数时保持各接口原有默认行为。支持该参数的事件接口：/events、/targeted/updates、/listings/{listing_id}/events、/software/{software_id}/events。
+
+### 0.1 合并筛选真实调用结果
+
+2026-10-27 15:44（Asia/Shanghai）使用固定 until 时间边界验证，未向生产库注入测试发现事件：
+
+| 验证项 | 实际结果 |
+| --- | --- |
+| 合并事件 | 5935 条，12 页（每页最多 500） |
+| 新软件发现 | 4947 条 |
+| 版本变化 | 988 条 |
+| 腾讯 / 360 / 联想 | 139 / 4663 / 1133 条 |
+| 信息变化 / 下架混入 | 0 条 |
+| 合并流重复 ID | 0 条 |
+| Python 首次同步 | 5935 条写入调用方 SQLite，保存已消费断点 |
+| Python 再次执行 | 0 条新事件，0 条重复写入，断点保持 |
+| Node.js 示例 | 返回 500 条，has_more=true，可用 resume_cursor 继续 |
+
+真实请求、分页检查和示例执行结果见“真实调用记录”的 multi_event_filter_verification 字段。空轮询只证明该查询已追平；新事件到来时继续使用相同筛选条件与断点。新增事件在断点后同时有两种类型的场景，另由隔离回归验证。
+
 ## 1. 先选查询方式
 
 | 目的 | 方法与路径 | 关键参数 |
 | --- | --- | --- |
+| 同时拉新发现和版本更新，合并三个来源 | GET /api/v1/open/events | 重复 event_types=store_first_seen 与 event_types=store_version_changed；cursor=start |
 | 批量取定向名单及各来源当前版本 | GET /api/v1/open/targeted/software | limit=500；可重复传 entry_ids 选择最多 100 条 |
 | 只取定向名单的版本升级 | GET /api/v1/open/targeted/updates | event_type=store_version_changed |
 | 看定向名单规模与更新概况 | GET /api/v1/open/targeted/summary | 无 |
@@ -148,7 +196,8 @@ curl --fail-with-body --get "$RADAR_BASE/api/v1/open/events" \
 | 参数 | 适用接口 | 说明 |
 | --- | --- | --- |
 | source | /events、/targeted/updates | 单个来源；省略为全部 |
-| event_type | 所有事件接口 | store_first_seen、store_version_changed、store_metadata_changed、store_disappeared |
+| event_type | 所有事件接口 | 单个类型：store_first_seen、store_version_changed、store_metadata_changed、store_disappeared |
+| event_types | 所有事件接口 | 重复参数，最多 4 项，类型之间取 OR；不能和 event_type 同时使用，非法值/逗号拼接/超限返回 422 |
 | q | /events、/targeted/updates | 商店当前名称模糊过滤，最多 200 字符 |
 | since / until | /events、/targeted/updates | 按事件 created_at 过滤，[since, until)；建议 RFC3339 明确时区；无时区按 UTC |
 | limit / offset | 所有事件接口 | 50 / 0；limit 1–500，offset ≥ 0；offset 模式倒序 |
@@ -192,7 +241,7 @@ LISTING_ID、EVIDENCE_ID 分别取 listing.id 和 evidence_id，仅 evidence_id 
 
 `latest_cursor` 是查询时数据集末尾，不一定是本页最后交付的事件，不能在未处理完分页时把它作为消费断点。同步统一保存 `resume_cursor`，即已交付页末尾；空页保持原游标。next_cursor 只在还有更多页时非空。不要解析或自行拼装不透明游标。
 
-游标与查询条件一起保存：路径、source、event_type、q、entry_ids、since/until 任一变化就建立新的订阅断点。滚动 since + 旧 cursor 不宜混用，容易人为漏过事件。不要用“上一轮本地时间”代替游标；同一微秒的多条事件依赖 id 排序。
+游标与查询条件一起保存：路径、source、event_type/event_types、q、entry_ids、since/until 任一变化就建立新的订阅断点。滚动 since + 旧 cursor 不宜混用，容易人为漏过事件。不要用“上一轮本地时间”代替游标；同一微秒的多条事件依赖 id 排序。
 
 本服务以事件时间和 ID 排序，不是数据库提交序号。极端并发事务延后提交、历史回灌、事后名单绑定或 q 依赖的名称变化可能使旧事件落在游标之前。需要严格完整的同步时，定期用固定时间重叠窗口（例如近 24 小时，按自己的写入延迟调整）从 start 回补并按 event.id 去重；批量历史导入后重跑相应历史范围。空页只表示该过滤下暂时追平，不表示采集器已核验所有软件。
 
@@ -201,6 +250,7 @@ LISTING_ID、EVIDENCE_ID 分别取 listing.id 和 evidence_id，仅 evidence_id 
 ```bash
 python radar_sync.py --mode targeted-current --output targeted-current.json
 python radar_sync.py --mode targeted-updates --state radar-sync.sqlite3
+python radar_sync.py --mode changes --state radar-sync.sqlite3
 python radar_sync.py --mode source-updates --source all --state radar-sync.sqlite3
 python radar_sync.py --mode discoveries --source tencent --state radar-sync.sqlite3
 ```
@@ -212,6 +262,7 @@ Node.js 18+ 示例（只查询一页，响应完整打印，不自动持久化�
 ```bash
 node radar_query.mjs targeted-current
 node radar_query.mjs targeted-updates
+node radar_query.mjs changes
 node radar_query.mjs source-updates qihoo360
 node radar_query.mjs discoveries lenovo
 ```
@@ -227,14 +278,14 @@ node radar_query.mjs discoveries lenovo
 | GET /sources | 无 | 来源数组，含 health_status/last_success_at/consecutive_failures |
 | GET /listings | q/source/category/publisher/limit/offset | 在架商店摘要分页；分类和发行者精确匹配 |
 | GET /listings/{listing_id} | If-None-Match 可选 | 商店完整详情，支持 ETag/304 |
-| GET /listings/{listing_id}/events | event_type/limit/offset/cursor | 单条目事件分页；要求当前目录可见 |
+| GET /listings/{listing_id}/events | event_type 或 event_types/limit/offset/cursor | 单条目事件分页；要求当前目录可见 |
 | GET /events | 见第 5 节 | 历史事件分页，保留下架事件 |
 | GET /targeted/software | 见第 3 节 | 当前 Key 工作区活跃名单及商店绑定 |
 | GET /targeted/updates | 见第 4、5 节 | 当前 Key 工作区名单对应历史事件 |
 | GET /targeted/summary | 无 | 定向库规模、匹配数、滚动更新计数 |
 | GET /software | q/verification_status/limit/offset | 跨来源实体分页，含 canonical_name/publisher/confidence/listing_count |
 | GET /software/{software_id} | If-None-Match 可选 | 实体 + 在架 listings，支持 ETag/304 |
-| GET /software/{software_id}/events | event_type/limit/offset/cursor | 一个实体跨来源事件分页 |
+| GET /software/{software_id}/events | event_type 或 event_types/limit/offset/cursor | 一个实体跨来源事件分页 |
 | GET /evidence/{evidence_id} | 无 | 证据元数据 |
 | GET /evidence/{evidence_id}/content | If-None-Match 可选 | 原文文件流，支持 ETag/304 |
 | GET /subscriptions | 无 | 本 Key 的订阅数组 |
@@ -252,7 +303,7 @@ node radar_query.mjs discoveries lenovo
 
 | HTTP 状态 | 常见 code | 处理 |
 | --- | --- | --- |
-| 400 | unknown_source / invalid_cursor / invalid_request | 修正来源/游标/请求；不要原样重试 |
+| 400 | unknown_source / invalid_cursor / conflicting_event_types / invalid_request | 修正来源/游标/请求；不要原样重试 |
 | 401 | unauthorized | 缺少或无效 Key，或已到期/吊销；重新配置有效 Key |
 | 403 | forbidden | 权限或工作区不可用；检查 scope 和所属工作区 |
 | 404 | listing_not_found / software_not_found / evidence_not_found / not_found | 检查资源；下架时从事件流保留的 listing 摘要读取末态 |

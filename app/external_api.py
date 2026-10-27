@@ -100,6 +100,15 @@ ping_router = APIRouter(tags=["open-data"])
 _SESSION = Annotated[AsyncSession, Depends(get_session)]
 _KEY = Annotated[ApiKey, Depends(get_open_api_key)]
 _SETTINGS = Annotated[Settings, Depends(get_settings)]
+EventTypesQuery = Annotated[list[EventType] | None, Query(max_length=4, description="重复传入 event_types，按任一类型匹配，最多 4 项；不能与 event_type 同时使用")]
+
+
+def selected_event_types(event_type, event_types, default=None):
+    if event_type is not None and event_types is not None:
+        raise _error(400, "conflicting_event_types", "event_type 与 event_types 不能同时使用，请只选择一种筛选方式")
+    if event_types is not None:
+        return list(dict.fromkeys(event_types))
+    return [event_type] if event_type is not None else default
 
 
 class OpenEventPage(OpenPage):
@@ -389,6 +398,7 @@ async def open_software_events(
     _key: _KEY,
     session: _SESSION,
     event_type: EventType | None = None,
+    event_types: EventTypesQuery = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     cursor: str | None = None,
@@ -406,8 +416,9 @@ async def open_software_events(
         StoreListing.software_id == entity.id,
         StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
     ]
-    if event_type:
-        conditions.append(DiscoveryEvent.event_type == event_type)
+    kinds = selected_event_types(event_type, event_types)
+    if kinds:
+        conditions.append(DiscoveryEvent.event_type.in_(kinds))
     return await event_stream_page(session, conditions, limit=limit, offset=offset, cursor=cursor)
 
 

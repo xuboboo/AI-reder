@@ -4,13 +4,18 @@ const key = process.env.RADAR_API_KEY;
 const [mode = 'targeted-current', source = 'all'] = process.argv.slice(2);
 if (!key) throw new Error('Set RADAR_API_KEY first');
 if (!['all', 'tencent', 'qihoo360', 'lenovo'].includes(source)) throw new Error('Invalid source');
-if (!['targeted-current', 'targeted-updates', 'source-updates', 'discoveries'].includes(mode)) throw new Error('Invalid mode');
+if (!['targeted-current', 'targeted-updates', 'source-updates', 'discoveries', 'changes'].includes(mode)) throw new Error('Invalid mode');
 if (mode === 'targeted-current' && source !== 'all') throw new Error('Source filter applies to event modes');
 const path = mode === 'targeted-current' ? 'targeted/software' : mode === 'targeted-updates' ? 'targeted/updates' : 'events';
 const url = new URL(`/api/v1/open/${path}`, base);
 url.searchParams.set('limit', '500');
 if (mode !== 'targeted-current') {
-  url.searchParams.set('event_type', mode === 'discoveries' ? 'store_first_seen' : 'store_version_changed');
+  if (mode === 'changes') {
+    url.searchParams.append('event_types', 'store_first_seen');
+    url.searchParams.append('event_types', 'store_version_changed');
+  } else {
+    url.searchParams.set('event_type', mode === 'discoveries' ? 'store_first_seen' : 'store_version_changed');
+  }
   url.searchParams.set('cursor', process.env.RADAR_CURSOR || 'start');
   if (source !== 'all') url.searchParams.set('source', source);
 }

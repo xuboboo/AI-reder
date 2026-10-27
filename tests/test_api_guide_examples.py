@@ -25,7 +25,7 @@ def test_example_restart_and_filter_identity(tmp_path):
         if params['cursor']=='first':
             return {'items':[{'id':'event-2'}],'resume_cursor':'second','latest_cursor':'future','has_more':False}
         return {'items':[],'resume_cursor':'second','has_more':False}
-    params={'event_type':'store_first_seen','source':'tencent'}
+    params={'event_types':['store_first_seen','store_version_changed'],'source':'tencent'}
     first=m.sync_events('http://localhost','secret','events',params,state,fetch=fetch)
     assert first['inserted']==2 and first['pages']==2 and first['cursor']=='second'
     second=m.sync_events('http://localhost','secret','events',params,state,fetch=fetch)

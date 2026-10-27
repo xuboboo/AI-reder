@@ -1,6 +1,6 @@
 # PC Software Radar 开放数据 API 扩展参考与历史实测（v1）
 
-> 2026-10-27：当前接入方式、批量查询、增量断点和可运行示例以 [标准接入文档](OPEN_API_GUIDE.md) 为准，管理后台“开放 API 管控”提供同一文档的 HTML、Swagger 和下载示例。本文保留早期字段/订阅扩展说明及带日期的历史实测；历史响应不是当前运行实例状态。新增 entry_ids、listing_id、detail_verified_at、resume_cursor 和 cursor=start 详见标准文档。旧增量配方中的 latest_cursor 不应用作未消费页面的断点，请使用下载示例中的 resume_cursor。
+> 2026-10-27：当前接入方式、批量查询、增量断点和可运行示例以 [标准接入文档](OPEN_API_GUIDE.md) 为准，管理后台“开放 API 管控”提供同一文档的 HTML、Swagger 和下载示例。本文保留早期字段/订阅扩展说明及带日期的历史实测；历史响应不是当前运行实例状态。新增多类型 event_types、entry_ids、listing_id、detail_verified_at、resume_cursor 和 cursor=start 详见标准文档。旧增量配方中的 latest_cursor 不应用作未消费页面的断点，请使用下载示例中的 resume_cursor。
 
 状态：正式对外文档（v1）。契约设计依据 `docs/EXTERNAL_API_DESIGN.md`；实现见 `app/open_api.py` 与 `app/external_api.py`。**本文所有响应示例均为真实抓取**（来源见「0.2 示例来源」），未做任何手工修饰；读者按本文操作即可调通，无需阅读代码。
 

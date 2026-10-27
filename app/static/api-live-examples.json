@@ -1782,5 +1782,251 @@
         }
       }
     ]
+  },
+  "multi_event_filter_verification": {
+    "verified_at": "2026-10-27T07:44:55.645710+00:00",
+    "base_url": "http://127.0.0.1:8000",
+    "temporary_key_revoked": true,
+    "first_page_example": {
+      "method": "GET",
+      "path": "/api/v1/open/events",
+      "query": [
+        [
+          "event_types",
+          "store_first_seen"
+        ],
+        [
+          "event_types",
+          "store_version_changed"
+        ],
+        [
+          "until",
+          "2026-10-27T07:44:49.973316+00:00"
+        ],
+        [
+          "limit",
+          500
+        ],
+        [
+          "cursor",
+          "start"
+        ]
+      ],
+      "status": 200,
+      "request_id": "28966ae1de3f490b8ff63f55207268fa",
+      "response_excerpt": {
+        "generated_at": "2026-10-27T07:44:51.524176Z",
+        "total": null,
+        "limit": 500,
+        "offset": null,
+        "next_cursor": "djE6MTc5MDA2OTM2MDcwODMyOTo0YTE0YjBiMC0zOWMwLTRlNjctYWQ1My1lZjEwYjczYjgzNWQ=",
+        "latest_cursor": "djE6MTc5MzA4NDA2Njg5OTc5OToxODU0NWY1Ny04NjMzLTRmY2EtYmY5Yi1iOWNiMTczZjM1OWM=",
+        "resume_cursor": "djE6MTc5MDA2OTM2MDcwODMyOTo0YTE0YjBiMC0zOWMwLTRlNjctYWQ1My1lZjEwYjczYjgzNWQ=",
+        "has_more": true,
+        "items": [
+          {
+            "id": "5db7e054-0c9d-4655-b835-e28e28649818",
+            "event_type": "store_first_seen",
+            "old_version": null,
+            "new_version": "1.0",
+            "changed_fields": [
+              "name",
+              "publisher_claimed",
+              "version_claimed",
+              "category",
+              "license_type",
+              "store_date",
+              "detail_url",
+              "download_reference",
+              "os_claimed",
+              "description"
+            ],
+            "created_at": "2026-08-28T22:10:07.035308Z",
+            "evidence_id": "483ee015-2541-4d2a-9c54-fcca78c6f9af",
+            "listing": {
+              "id": "58198f8b-5fe6-4046-b2bf-042152ec5119",
+              "source": "tencent",
+              "store_item_id": "61601",
+              "name": "CAD闪图",
+              "publisher_claimed": null,
+              "version_claimed": "1.0.0.1",
+              "category": "12",
+              "license_type": null,
+              "icon_url": "https://pc3.gtimg.com/softmgr/logo/48/61601_48_1787816862.png",
+              "detail_url": "https://pc.qq.com/detail/1/detail_61601.html",
+              "software_id": "0df2caa1-3bbf-4607-bc05-96eea80715b5",
+              "first_seen_at": "2026-08-28T22:10:07.000946Z",
+              "last_seen_at": "2026-10-27T06:49:31.447696Z",
+              "detail_verified_at": "2026-10-26T02:02:19.493571Z"
+            }
+          },
+          {
+            "id": "c81ce320-d3e5-41df-a626-8a3e6fd11fc0",
+            "event_type": "store_first_seen",
+            "old_version": null,
+            "new_version": "5.1",
+            "changed_fields": [
+              "name",
+              "publisher_claimed",
+              "version_claimed",
+              "category",
+              "license_type",
+              "store_date",
+              "detail_url",
+              "download_reference",
+              "os_claimed",
+              "description"
+            ],
+            "created_at": "2026-08-28T22:10:07.537562Z",
+            "evidence_id": "e9d6ea90-747c-490d-9d84-1fc7a28a22a4",
+            "listing": {
+              "id": "a23609f2-2458-48e0-8717-20afa902f13b",
+              "source": "tencent",
+              "store_item_id": "61602",
+              "name": "金柚浏览器",
+              "publisher_claimed": null,
+              "version_claimed": "2026.3.25.1357",
+              "category": "3",
+              "license_type": null,
+              "icon_url": "https://pc3.gtimg.com/softmgr/logo/48/61602_48_1788229975.png",
+              "detail_url": "https://pc.qq.com/detail/2/detail_61602.html",
+              "software_id": "a20c738b-652c-498a-81d0-27c372f9b58f",
+              "first_seen_at": "2026-08-28T22:10:07.518304Z",
+              "last_seen_at": "2026-10-27T06:49:31.451732Z",
+              "detail_verified_at": "2026-10-26T02:02:20.136078Z"
+            }
+          }
+        ]
+      },
+      "excerpt_note": "items 仅展示本页前两条，其他响应字段保持原样"
+    },
+    "until": "2026-10-27T07:44:49.973316+00:00",
+    "total": 5935,
+    "pages": 12,
+    "event_types": {
+      "store_first_seen": 4947,
+      "store_version_changed": 988
+    },
+    "sources": {
+      "tencent": 139,
+      "lenovo": 1133,
+      "qihoo360": 4663
+    },
+    "single_type_counts": {
+      "store_first_seen": 4947,
+      "store_version_changed": 988
+    },
+    "page_checks": [
+      {
+        "page": 1,
+        "items": 500,
+        "has_more": true,
+        "request_id": "28966ae1de3f490b8ff63f55207268fa"
+      },
+      {
+        "page": 2,
+        "items": 500,
+        "has_more": true,
+        "request_id": "34a4ee3c6abe43d0ba5a70602a0fe84f"
+      },
+      {
+        "page": 3,
+        "items": 500,
+        "has_more": true,
+        "request_id": "cc7dcd4e1018493189f46a1698fe8563"
+      },
+      {
+        "page": 4,
+        "items": 500,
+        "has_more": true,
+        "request_id": "f9d75003c09b4032bdf88d99c53947eb"
+      },
+      {
+        "page": 5,
+        "items": 500,
+        "has_more": true,
+        "request_id": "d8d9ca3d03774ec6be92d4e9951d00c7"
+      },
+      {
+        "page": 6,
+        "items": 500,
+        "has_more": true,
+        "request_id": "f83aa65fef6a4639ab1bb815e01cdae4"
+      },
+      {
+        "page": 7,
+        "items": 500,
+        "has_more": true,
+        "request_id": "24a7c6e0a57c43bdb6f9176db698e50e"
+      },
+      {
+        "page": 8,
+        "items": 500,
+        "has_more": true,
+        "request_id": "2545559e8f3440ed918ad2fc60a0baf9"
+      },
+      {
+        "page": 9,
+        "items": 500,
+        "has_more": true,
+        "request_id": "eb7d13ea2e6243e9923ca7c221e65e29"
+      },
+      {
+        "page": 10,
+        "items": 500,
+        "has_more": true,
+        "request_id": "41bf3dd4b0ff49848ead95f63a20fbfa"
+      },
+      {
+        "page": 11,
+        "items": 500,
+        "has_more": true,
+        "request_id": "cf19682e350c4e82ba12e895dcdd7d3b"
+      },
+      {
+        "page": 12,
+        "items": 435,
+        "has_more": false,
+        "request_id": "f46ef81fe4024fffa6b3f25af0489a35"
+      }
+    ],
+    "empty_poll": {
+      "items": 0,
+      "resume_cursor_preserved": true
+    },
+    "example_runs": [
+      {
+        "name": "HTTP combined request (same filter as console example)",
+        "url": "http://127.0.0.1:8000/api/v1/open/events?event_types=store_first_seen&event_types=store_version_changed&until=2026-10-27T07%3A44%3A49.973316%2B00%3A00&limit=500&cursor=start"
+      },
+      {
+        "name": "Python changes initial",
+        "result": {
+          "stream": "66c30e4827d98ce7b92c339dcb3a16f4fd4d37e65810d7dca820510e01b21a04",
+          "received": 5935,
+          "inserted": 5935,
+          "pages": 12,
+          "cursor": "djE6MTc5MzA4NDA2Njg5OTc5OToxODU0NWY1Ny04NjMzLTRmY2EtYmY5Yi1iOWNiMTczZjM1OWM=",
+          "state": "multi-events-live.sqlite3"
+        }
+      },
+      {
+        "name": "Python changes resume",
+        "result": {
+          "stream": "66c30e4827d98ce7b92c339dcb3a16f4fd4d37e65810d7dca820510e01b21a04",
+          "received": 0,
+          "inserted": 0,
+          "pages": 1,
+          "cursor": "djE6MTc5MzA4NDA2Njg5OTc5OToxODU0NWY1Ny04NjMzLTRmY2EtYmY5Yi1iOWNiMTczZjM1OWM=",
+          "state": "multi-events-live.sqlite3"
+        }
+      },
+      {
+        "name": "Node.js changes",
+        "items": 500,
+        "has_more": true,
+        "resume_cursor": "djE6MTc5MDA2OTM2MDcwODMyOTo0YTE0YjBiMC0zOWMwLTRlNjctYWQ1My1lZjEwYjczYjgzNWQ="
+      }
+    ]
   }
 }

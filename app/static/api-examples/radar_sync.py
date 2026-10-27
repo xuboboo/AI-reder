@@ -67,7 +67,7 @@ def sync_events(base, key, path, params, state, reset=False, fetch=request_json)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mode',required=True,choices=['targeted-current','targeted-updates','source-updates','discoveries'])
+    parser.add_argument('--mode',required=True,choices=['targeted-current','targeted-updates','source-updates','discoveries','changes'],help='changes combines new discoveries and version updates across all sources')
     parser.add_argument('--source',default='all',choices=['all','tencent','qihoo360','lenovo'])
     parser.add_argument('--entry-id',action='append',default=[],help='Repeat for up to 100 targeted entry UUIDs')
     parser.add_argument('--since',help='Fixed RFC3339 lower bound; part of stream identity')
@@ -104,7 +104,10 @@ def main():
         temporary.replace(output)
         print(json.dumps({'entries':len(rows),'output':str(output)},ensure_ascii=False))
     else:
-        params['event_type']='store_first_seen' if args.mode=='discoveries' else 'store_version_changed'
+        if args.mode=='changes':
+            params['event_types']=['store_first_seen','store_version_changed']
+        else:
+            params['event_type']='store_first_seen' if args.mode=='discoveries' else 'store_version_changed'
         path='targeted/updates' if args.mode=='targeted-updates' else 'events'
         print(json.dumps(sync_events(base,key,path,params,args.state,args.reset),ensure_ascii=False))
 

@@ -32,10 +32,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings, get_settings
 from app.db import get_session
 from app.external_api import (
+    EventTypesQuery,
     etag_matches,
     event_stream_page,
     not_modified,
     offset_page,
+    selected_event_types,
 )
 from app.models import (
     ApiKey,
@@ -214,14 +216,16 @@ async def open_listing_events(
     _key: _KEY,
     session: _PAGE_SESSION,
     event_type: EventType | None = None,
+    event_types: EventTypesQuery = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     cursor: str | None = None,
 ) -> dict:
     listing = await _visible_listing(session, listing_id)
     conditions = [DiscoveryEvent.listing_id == listing.id]
-    if event_type:
-        conditions.append(DiscoveryEvent.event_type == event_type)
+    kinds = selected_event_types(event_type, event_types)
+    if kinds:
+        conditions.append(DiscoveryEvent.event_type.in_(kinds))
     return await event_stream_page(session, conditions, limit=limit, offset=offset, cursor=cursor)
 
 
@@ -232,6 +236,7 @@ async def open_events(
     q: Annotated[str | None, Query(max_length=200, description="按条目名称模糊匹配")] = None,
     source: str | None = None,
     event_type: EventType | None = None,
+    event_types: EventTypesQuery = None,
     since: datetime | None = None,
     until: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
@@ -251,8 +256,9 @@ async def open_events(
     conditions = [StoreListing.source.in_(ACTIVE_SOURCE_KEYS)]
     if source:
         conditions.append(StoreListing.source == source)
-    if event_type:
-        conditions.append(DiscoveryEvent.event_type == event_type)
+    kinds = selected_event_types(event_type, event_types)
+    if kinds:
+        conditions.append(DiscoveryEvent.event_type.in_(kinds))
     if q:
         conditions.append(StoreListing.name.ilike(f"%{like_escape(q.strip())}%", escape="\\"))
     if since:
@@ -392,6 +398,7 @@ async def open_targeted_updates(
     session: _PAGE_SESSION,
     entry_ids: _ENTRY_IDS = None,
     event_type: EventType | None = None,
+    event_types: EventTypesQuery = None,
     source: str | None = None,
     q: Annotated[str | None, Query(max_length=200, description="按条目名称模糊匹配")] = None,
     since: datetime | None = None,
@@ -413,10 +420,9 @@ async def open_targeted_updates(
         StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
         DiscoveryEvent.listing_id.in_(listing_ids),
     ]
-    if event_type:
-        conditions.append(DiscoveryEvent.event_type == event_type)
-    else:
-        conditions.append(DiscoveryEvent.event_type.in_(_TARGETED_UPDATE_TYPES))
+    kinds = selected_event_types(event_type, event_types, _TARGETED_UPDATE_TYPES)
+    if kinds:
+        conditions.append(DiscoveryEvent.event_type.in_(kinds))
     if source:
         conditions.append(StoreListing.source == source)
     if q:

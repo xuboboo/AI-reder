@@ -1085,7 +1085,10 @@ function renderApiExample(){
   const params=new URLSearchParams({limit:'500'});
   if(task==='current')params.set('offset','0');
   else {
-    params.set('event_type',task==='discoveries'?'store_first_seen':'store_version_changed');
+    if(task==='changes'){
+      params.append('event_types','store_first_seen');
+      params.append('event_types','store_version_changed');
+    }else params.set('event_type',task==='discoveries'?'store_first_seen':'store_version_changed');
     params.set('cursor','start');
     if(source!=='all')params.set('source',source);
   }

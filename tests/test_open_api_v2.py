@@ -423,6 +423,83 @@ async def test_ping_is_open_unauthenticated(client: httpx.AsyncClient):
     assert body["version"] and body["generated_at"].endswith("Z")
 
 
+async def test_multiple_event_types_union_offset_and_cursor_all_sources(harness: Harness, client: httpx.AsyncClient):
+    raw=await harness.seed_key(scopes=['catalog:read'])
+    headers=make_key_scoped_headers(raw)
+    async with harness.maker() as session:
+        lid=str(uuid4())
+        session.add(StoreListing(id=lid,source='qihoo360',store_item_id='multi-test',name='Multi source',normalized_name='multi source',content_fingerprint='f'*64))
+        await session.flush()
+        session.add(DiscoveryEvent(listing_id=lid,event_type=EventType.STORE_FIRST_SEEN,created_at=T3))
+        await session.commit()
+    kinds=['store_first_seen','store_version_changed']
+    params=[('event_types',kind) for kind in kinds]
+    baseline=set()
+    for kind in kinds:
+        page=(await client.get(f'{OPEN}/events',params={'event_type':kind,'limit':500},headers=headers)).json()
+        baseline.update(r['id'] for r in page['items'])
+    offset_ids=[]; offset=0
+    while True:
+        response=await client.get(f'{OPEN}/events',params=params+[('limit',2),('offset',offset)],headers=headers)
+        assert response.status_code==200
+        page=response.json()
+        assert page['total']==len(baseline)
+        offset_ids.extend(r['id'] for r in page['items'])
+        if not page['has_more']: break
+        offset+=len(page['items'])
+    assert len(offset_ids)==len(set(offset_ids)) and set(offset_ids)==baseline
+    cursor='start'; events=[]
+    while True:
+        response=await client.get(f'{OPEN}/events',params=params+[('limit',2),('cursor',cursor)],headers=headers)
+        assert response.status_code==200
+        page=response.json()
+        assert page['offset'] is None and page['total'] is None
+        assert page['resume_cursor']!=cursor or not page['items']
+        events.extend(page['items']); cursor=page['resume_cursor']
+        if not page['has_more']: break
+    assert set(r['id'] for r in events)==baseline and len(events)==len(baseline)
+    assert {r['event_type'] for r in events}==set(kinds)
+    assert {r['listing']['source'] for r in events}=={'tencent','qihoo360','lenovo'}
+    assert [r['id'] for r in events]==list(reversed(offset_ids))
+    # New events after the consumed checkpoint are delivered exactly once.
+    async with harness.maker() as session:
+        ids=[]
+        for kind in (EventType.STORE_FIRST_SEEN,EventType.STORE_VERSION_CHANGED,EventType.STORE_METADATA_CHANGED):
+            eid=str(uuid4()); ids.append(eid)
+            session.add(DiscoveryEvent(id=eid,listing_id=lid,event_type=kind,created_at=T3+timedelta(seconds=1)))
+        await session.commit()
+    added=(await client.get(f'{OPEN}/events',params=params+[('cursor',cursor)],headers=headers)).json()
+    assert {r['id'] for r in added['items']}==set(ids[:2])
+    caught=(await client.get(f'{OPEN}/events',params=params+[('cursor',added['resume_cursor'])],headers=headers)).json()
+    assert caught['items']==[] and caught['resume_cursor']==added['resume_cursor']
+    one_source=(await client.get(f'{OPEN}/events',params=params+[('source','lenovo')],headers=headers)).json()
+    assert one_source['items'] and all(r['listing']['source']=='lenovo' for r in one_source['items'])
+
+
+async def test_multiple_event_types_validation_and_history_routes(harness: Harness, client: httpx.AsyncClient):
+    raw=await harness.seed_key(scopes=['catalog:read'])
+    headers=make_key_scoped_headers(raw)
+    params=[('event_types','store_first_seen'),('event_types','store_version_changed')]
+    duplicate=(await client.get(f'{OPEN}/events',params=params+[params[0]],headers=headers)).json()
+    ordinary=(await client.get(f'{OPEN}/events',params=params,headers=headers)).json()
+    assert duplicate['total']==ordinary['total'] and duplicate['items']==ordinary['items']
+    for values,status,code in [
+        (params+[('event_type','store_first_seen')],400,'conflicting_event_types'),
+        ([('event_types','unknown')],422,'validation_error'),
+        ([('event_types','')],422,'validation_error'),
+        ([('event_types','store_first_seen,store_version_changed')],422,'validation_error'),
+        ([('event_types','store_first_seen')]*5,422,'validation_error'),
+    ]:
+        response=await client.get(f'{OPEN}/events',params=values,headers=headers)
+        assert response.status_code==status and response.json()['detail']['code']==code
+    lid=harness.listing_ids['tencent_a']
+    detail=(await client.get(f'{OPEN}/listings/{lid}',headers=headers)).json()
+    for path in [f'/listings/{lid}/events',f"/software/{detail['software_id']}/events"]:
+        response=await client.get(OPEN+path,params=params+[('cursor','start')],headers=headers)
+        assert response.status_code==200
+        assert all(r['event_type'] in {'store_first_seen','store_version_changed'} for r in response.json()['items'])
+
+
 async def test_missing_forged_revoked_expired_keys_all_uniform_401(
     harness: Harness, client: httpx.AsyncClient
 ):
