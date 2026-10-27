@@ -115,6 +115,7 @@ async def open_meta(_key: _KEY, settings: _SETTINGS) -> OpenMetaOut:
         auth="X-API-Key 或 Authorization: Bearer <psr_ 开头的 API Key>",
         rate_limit_per_hour=settings.open_api_rate_limit_per_hour,
         endpoints=[
+            "/api/v1/open/capabilities",
             "/api/v1/ping",
             "/api/v1/open/meta",
             "/api/v1/open/sources",

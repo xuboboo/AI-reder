@@ -169,12 +169,18 @@ async def _user_from_token(token: str, session: AsyncSession, settings: Settings
 
 
 async def get_current_user(
+    request: Request = None,
     session: AsyncSession = Depends(_get_session_dependency),
     settings: Settings = Depends(get_settings),
     authorization: Annotated[str | None, Header()] = None,
     x_api_key: Annotated[str | None, Header()] = None,
     radar_access: Annotated[str | None, Cookie(alias=COOKIE_NAME)] = None,
 ) -> User:
+    if request is not None and request.url.path.startswith('/api/v1/open/business/'):
+        user = getattr(request.state,'open_business_user',None)
+        if user is None:
+            raise HTTPException(status_code=403,detail='必须通过开放业务 API 权限校验')
+        return user
     if x_api_key:
         key_hash = hash_api_key(x_api_key)
         row = await session.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash, ApiKey.is_active.is_(True)))
@@ -283,7 +289,8 @@ async def get_open_api_key(
         raise _unauthorized("缺少 API Key，请通过 X-API-Key 头提供")
     row = await _load_active_api_key(raw_key, session)
     scopes = api_key_scopes(row)
-    allowed_scopes = {API_KEY_SCOPE_CATALOG_READ, API_KEY_SCOPE_CATALOG_WEBHOOK, API_KEY_SCOPE_FULL}
+    allowed_scopes = {API_KEY_SCOPE_CATALOG_READ, API_KEY_SCOPE_CATALOG_WEBHOOK, API_KEY_SCOPE_FULL,
+                      'business:read','business:write','operations:manage'}
     if not allowed_scopes.intersection(scopes):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="此 API Key 无权访问开放数据接口")
 

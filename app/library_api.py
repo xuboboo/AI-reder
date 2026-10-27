@@ -531,13 +531,17 @@ async def library_item_history(
 
 
 @router.get("/library/export.csv")
-async def export_library(user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> StreamingResponse:
+async def export_library(user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session), request: Request = None) -> StreamingResponse:
     rows = list((await session.scalars(select(SoftwareLibraryItem).where(SoftwareLibraryItem.workspace_id == user.workspace_id).order_by(SoftwareLibraryItem.name))).all())
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["软件名称", "发布者", "官网", "来源类型", "来源标识", "当前版本", "可信度", "监控间隔分钟", "状态", "下次检查", "标签"])
+    sanitize=lambda value:value
+    if request is not None and request.url.path.startswith('/api/v1/open/business/') and 'full' not in getattr(request.state,'open_business_scopes',set()):
+        from app.business_api import redact_business_data
+        sanitize=redact_business_data
     for row in rows:
-        writer.writerow([safe_csv_cell(value) for value in [row.name, row.publisher, row.official_url, row.source_type.value, row.source_ref, row.current_version, row.confidence, row.check_interval_minutes, row.status.value, row.next_check_at.isoformat(), ",".join(row.tags or [])]])
+        writer.writerow([safe_csv_cell(sanitize(value)) for value in [row.name, row.publisher, row.official_url, row.source_type.value, row.source_ref, row.current_version, row.confidence, row.check_interval_minutes, row.status.value, row.next_check_at.isoformat(), ",".join(row.tags or [])]])
     return StreamingResponse(iter(["\ufeff" + output.getvalue()]), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=software-library.csv"})
 
 
@@ -714,6 +718,7 @@ async def list_tasks(
     hidden_only: bool = False,
     limit: int = Query(default=100, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
+    task_id: str = '',
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
@@ -721,6 +726,8 @@ async def list_tasks(
     statement = select(TaskRecord).where(
         or_(TaskRecord.workspace_id == user.workspace_id, TaskRecord.workspace_id.is_(None)),
     )
+    if task_id:
+        statement=statement.where(TaskRecord.id==task_id)
     if hidden_only:
         statement = statement.where(TaskRecord.hidden_at.is_not(None))
     elif not include_hidden:
@@ -872,3 +879,28 @@ async def cancel_task(task_id: str, request: Request, user: User = Depends(requi
     await session.commit()
     return {"status": "canceled"}
 
+
+
+@router.get("/tasks/{task_id}", summary="按 ID 查询异步任务结果")
+async def task_detail(task_id: str, user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session), settings: Settings = Depends(get_settings)):
+    rows=await list_tasks(task_type='',task_status='',include_hidden=True,hidden_only=False,limit=1,offset=0,task_id=task_id,user=user,session=session,settings=settings)
+    if not rows:
+        raise HTTPException(404,'任务不存在')
+    return rows[0]
+
+
+@router.get("/library/items/{item_id}", summary="按 ID 查询监控软件详情")
+async def library_item_detail(item_id: str, user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)):
+    item=await session.scalar(select(SoftwareLibraryItem).where(SoftwareLibraryItem.id==item_id,SoftwareLibraryItem.workspace_id==user.workspace_id))
+    if item is None:
+        raise HTTPException(404,'监控软件不存在')
+    latest=await session.scalar(select(MonitoringCheck).where(MonitoringCheck.library_item_id==item.id).order_by(MonitoringCheck.created_at.desc()).limit(1))
+    return item_dict(item,pending_review=bool((latest.evidence_summary or {}).get('review_pending')) if latest else False)
+
+
+@router.get("/library/imports/{batch_id}", summary="按 ID 查询导入批次结果")
+async def import_batch_detail(batch_id: str, user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)):
+    batch=await session.scalar(select(ImportBatch).where(ImportBatch.id==batch_id,ImportBatch.workspace_id==user.workspace_id))
+    if batch is None:
+        raise HTTPException(404,'导入批次不存在')
+    return import_dict(batch)

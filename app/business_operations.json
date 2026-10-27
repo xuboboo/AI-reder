@@ -1,0 +1,954 @@
+[
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/health",
+    "path": "/api/v1/open/business/health",
+    "group": "operations",
+    "scope": "business:read",
+    "name": "health"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/ready",
+    "path": "/api/v1/open/business/ready",
+    "group": "operations",
+    "scope": "business:read",
+    "name": "ready"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/dashboard/stats",
+    "path": "/api/v1/open/business/dashboard/stats",
+    "group": "catalog",
+    "scope": "business:read",
+    "name": "dashboard_stats"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/discovery/status",
+    "path": "/api/v1/open/business/discovery/status",
+    "group": "catalog",
+    "scope": "business:read",
+    "name": "get_discovery_status"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/events",
+    "path": "/api/v1/open/business/events",
+    "group": "catalog",
+    "scope": "business:read",
+    "name": "list_events"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/version-candidates",
+    "path": "/api/v1/open/business/version-candidates",
+    "group": "catalog",
+    "scope": "business:read",
+    "name": "list_version_candidates"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/listings",
+    "path": "/api/v1/open/business/listings",
+    "group": "catalog",
+    "scope": "business:read",
+    "name": "list_listings"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/listings/export",
+    "path": "/api/v1/open/business/listings/export",
+    "group": "catalog",
+    "scope": "business:read",
+    "name": "export_listings"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/software",
+    "path": "/api/v1/open/business/software",
+    "group": "catalog",
+    "scope": "business:read",
+    "name": "list_software"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/crawl-runs",
+    "path": "/api/v1/open/business/crawl-runs",
+    "group": "operations",
+    "scope": "business:read",
+    "name": "list_crawl_runs"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/source-states",
+    "path": "/api/v1/open/business/source-states",
+    "group": "operations",
+    "scope": "business:read",
+    "name": "list_source_states"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/sources",
+    "path": "/api/v1/open/business/sources",
+    "group": "catalog",
+    "scope": "business:read",
+    "name": "list_catalog_sources"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/source-health/{source}/samples",
+    "path": "/api/v1/open/business/source-health/{source}/samples",
+    "group": "operations",
+    "scope": "business:read",
+    "name": "list_source_health_samples"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/source-health/{source}/events",
+    "path": "/api/v1/open/business/source-health/{source}/events",
+    "group": "operations",
+    "scope": "business:read",
+    "name": "list_source_health_events"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/source-health/{source}/summary",
+    "path": "/api/v1/open/business/source-health/{source}/summary",
+    "group": "operations",
+    "scope": "business:read",
+    "name": "get_source_health_summary"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/source-health/{source}/probe",
+    "path": "/api/v1/open/business/source-health/{source}/probe",
+    "group": "operations",
+    "scope": "operations:manage",
+    "name": "probe_source_now"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/source-health/{source}/cooldown",
+    "path": "/api/v1/open/business/source-health/{source}/cooldown",
+    "group": "operations",
+    "scope": "operations:manage",
+    "name": "cooldown_source"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/source-health/{source}/half-open",
+    "path": "/api/v1/open/business/source-health/{source}/half-open",
+    "group": "operations",
+    "scope": "operations:manage",
+    "name": "half_open_source"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/source-health/{source}/mode/{mode}",
+    "path": "/api/v1/open/business/source-health/{source}/mode/{mode}",
+    "group": "operations",
+    "scope": "operations:manage",
+    "name": "change_source_mode"
+  },
+  {
+    "method": "PATCH",
+    "internal_path": "/api/v1/source-health/{source}/policy",
+    "path": "/api/v1/open/business/source-health/{source}/policy",
+    "group": "operations",
+    "scope": "operations:manage",
+    "name": "patch_source_policy"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/notifications",
+    "path": "/api/v1/open/business/notifications",
+    "group": "notifications",
+    "scope": "business:read",
+    "name": "list_notifications"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/notifications/{notification_id}/hide",
+    "path": "/api/v1/open/business/notifications/{notification_id}/hide",
+    "group": "notifications",
+    "scope": "business:write",
+    "name": "hide_notification"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/notifications/{notification_id}/restore",
+    "path": "/api/v1/open/business/notifications/{notification_id}/restore",
+    "group": "notifications",
+    "scope": "business:write",
+    "name": "restore_notification"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/crawl/{source}",
+    "path": "/api/v1/open/business/crawl/{source}",
+    "group": "operations",
+    "scope": "operations:manage",
+    "name": "trigger_crawl"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/notifications/test-environment",
+    "path": "/api/v1/open/business/notifications/test-environment",
+    "group": "notifications",
+    "scope": "operations:manage",
+    "name": "test_environment_notifications"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/notifications/{notification_id}/retry",
+    "path": "/api/v1/open/business/notifications/{notification_id}/retry",
+    "group": "notifications",
+    "scope": "business:write",
+    "name": "retry_notification"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/source-states/{source}/reset-baseline",
+    "path": "/api/v1/open/business/source-states/{source}/reset-baseline",
+    "group": "operations",
+    "scope": "operations:manage",
+    "name": "reset_baseline"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/channels",
+    "path": "/api/v1/open/business/channels",
+    "group": "notifications",
+    "scope": "business:read",
+    "name": "list_channels"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/channels",
+    "path": "/api/v1/open/business/channels",
+    "group": "notifications",
+    "scope": "business:write",
+    "name": "create_channel"
+  },
+  {
+    "method": "PATCH",
+    "internal_path": "/api/v1/channels/{channel_id}",
+    "path": "/api/v1/open/business/channels/{channel_id}",
+    "group": "notifications",
+    "scope": "business:write",
+    "name": "update_channel"
+  },
+  {
+    "method": "DELETE",
+    "internal_path": "/api/v1/channels/{channel_id}",
+    "path": "/api/v1/open/business/channels/{channel_id}",
+    "group": "notifications",
+    "scope": "business:write",
+    "name": "delete_channel"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/channels/{channel_id}/test",
+    "path": "/api/v1/open/business/channels/{channel_id}/test",
+    "group": "notifications",
+    "scope": "business:write",
+    "name": "test_channel"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/watch-rules",
+    "path": "/api/v1/open/business/watch-rules",
+    "group": "notifications",
+    "scope": "business:read",
+    "name": "list_watch_rules"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/watch-rules",
+    "path": "/api/v1/open/business/watch-rules",
+    "group": "notifications",
+    "scope": "business:write",
+    "name": "create_watch_rule"
+  },
+  {
+    "method": "PATCH",
+    "internal_path": "/api/v1/watch-rules/{rule_id}",
+    "path": "/api/v1/open/business/watch-rules/{rule_id}",
+    "group": "notifications",
+    "scope": "business:write",
+    "name": "update_watch_rule"
+  },
+  {
+    "method": "DELETE",
+    "internal_path": "/api/v1/watch-rules/{rule_id}",
+    "path": "/api/v1/open/business/watch-rules/{rule_id}",
+    "group": "notifications",
+    "scope": "business:write",
+    "name": "delete_watch_rule"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/email-report/settings",
+    "path": "/api/v1/open/business/email-report/settings",
+    "group": "reports",
+    "scope": "business:read",
+    "name": "get_email_report_settings"
+  },
+  {
+    "method": "PATCH",
+    "internal_path": "/api/v1/email-report/settings",
+    "path": "/api/v1/open/business/email-report/settings",
+    "group": "reports",
+    "scope": "business:write",
+    "name": "update_email_report_settings"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/email-report/test",
+    "path": "/api/v1/open/business/email-report/test",
+    "group": "reports",
+    "scope": "business:write",
+    "name": "test_email_report"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/email-report/send-now",
+    "path": "/api/v1/open/business/email-report/send-now",
+    "group": "reports",
+    "scope": "business:write",
+    "name": "send_email_report_now"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/email-report/logs",
+    "path": "/api/v1/open/business/email-report/logs",
+    "group": "reports",
+    "scope": "business:read",
+    "name": "list_email_report_logs"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/email-report/logs/{log_id}/hide",
+    "path": "/api/v1/open/business/email-report/logs/{log_id}/hide",
+    "group": "reports",
+    "scope": "business:write",
+    "name": "hide_email_report_log"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/email-report/logs/{log_id}/restore",
+    "path": "/api/v1/open/business/email-report/logs/{log_id}/restore",
+    "group": "reports",
+    "scope": "business:write",
+    "name": "restore_email_report_log"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/team",
+    "path": "/api/v1/open/business/team",
+    "group": "security",
+    "scope": "full",
+    "name": "list_team"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/team",
+    "path": "/api/v1/open/business/team",
+    "group": "security",
+    "scope": "full",
+    "name": "create_team_user"
+  },
+  {
+    "method": "PATCH",
+    "internal_path": "/api/v1/team/{target_user_id}",
+    "path": "/api/v1/open/business/team/{target_user_id}",
+    "group": "security",
+    "scope": "full",
+    "name": "update_team_user"
+  },
+  {
+    "method": "DELETE",
+    "internal_path": "/api/v1/team/{target_user_id}",
+    "path": "/api/v1/open/business/team/{target_user_id}",
+    "group": "security",
+    "scope": "full",
+    "name": "delete_team_user"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/api-keys",
+    "path": "/api/v1/open/business/api-keys",
+    "group": "security",
+    "scope": "full",
+    "name": "list_api_keys"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/api-keys/usage",
+    "path": "/api/v1/open/business/api-keys/usage",
+    "group": "security",
+    "scope": "full",
+    "name": "api_keys_usage"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/api-request-logs",
+    "path": "/api/v1/open/business/api-request-logs",
+    "group": "security",
+    "scope": "full",
+    "name": "list_api_request_logs"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/targeted-watch/entries",
+    "path": "/api/v1/open/business/targeted-watch/entries",
+    "group": "targeted",
+    "scope": "business:read",
+    "name": "targeted_watch_entries"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/targeted-watch/overview",
+    "path": "/api/v1/open/business/targeted-watch/overview",
+    "group": "targeted",
+    "scope": "business:read",
+    "name": "targeted_watch_overview"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/targeted-watch/unmatched",
+    "path": "/api/v1/open/business/targeted-watch/unmatched",
+    "group": "targeted",
+    "scope": "business:read",
+    "name": "targeted_watch_unmatched"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/targeted-watch/import",
+    "path": "/api/v1/open/business/targeted-watch/import",
+    "group": "targeted",
+    "scope": "business:write",
+    "name": "targeted_watch_import"
+  },
+  {
+    "method": "DELETE",
+    "internal_path": "/api/v1/targeted-watch/entries/{entry_id}",
+    "path": "/api/v1/open/business/targeted-watch/entries/{entry_id}",
+    "group": "targeted",
+    "scope": "business:write",
+    "name": "targeted_watch_delete"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/api-keys",
+    "path": "/api/v1/open/business/api-keys",
+    "group": "security",
+    "scope": "full",
+    "name": "create_api_key"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/api-keys/{key_id}/enable",
+    "path": "/api/v1/open/business/api-keys/{key_id}/enable",
+    "group": "security",
+    "scope": "full",
+    "name": "enable_api_key"
+  },
+  {
+    "method": "DELETE",
+    "internal_path": "/api/v1/api-keys/{key_id}",
+    "path": "/api/v1/open/business/api-keys/{key_id}",
+    "group": "security",
+    "scope": "full",
+    "name": "revoke_api_key"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/audit-logs",
+    "path": "/api/v1/open/business/audit-logs",
+    "group": "security",
+    "scope": "full",
+    "name": "list_audit_logs"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/audit-logs/cleanup",
+    "path": "/api/v1/open/business/audit-logs/cleanup",
+    "group": "security",
+    "scope": "full",
+    "name": "cleanup_audit_logs"
+  },
+  {
+    "method": "DELETE",
+    "internal_path": "/api/v1/audit-logs/{audit_log_id}",
+    "path": "/api/v1/open/business/audit-logs/{audit_log_id}",
+    "group": "security",
+    "scope": "full",
+    "name": "delete_audit_log"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/system/runtime-health",
+    "path": "/api/v1/open/business/system/runtime-health",
+    "group": "operations",
+    "scope": "business:read",
+    "name": "system_runtime_health"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/system/config",
+    "path": "/api/v1/open/business/system/config",
+    "group": "operations",
+    "scope": "full",
+    "name": "system_config"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/library/stats",
+    "path": "/api/v1/open/business/library/stats",
+    "group": "library",
+    "scope": "business:read",
+    "name": "library_stats"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/library/items",
+    "path": "/api/v1/open/business/library/items",
+    "group": "library",
+    "scope": "business:read",
+    "name": "list_library_items"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/library/items",
+    "path": "/api/v1/open/business/library/items",
+    "group": "library",
+    "scope": "business:write",
+    "name": "create_library_item"
+  },
+  {
+    "method": "PATCH",
+    "internal_path": "/api/v1/library/items/{item_id}",
+    "path": "/api/v1/open/business/library/items/{item_id}",
+    "group": "library",
+    "scope": "business:write",
+    "name": "update_library_item"
+  },
+  {
+    "method": "DELETE",
+    "internal_path": "/api/v1/library/items/{item_id}",
+    "path": "/api/v1/open/business/library/items/{item_id}",
+    "group": "library",
+    "scope": "business:write",
+    "name": "delete_library_item"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/library/items/{item_id}/check",
+    "path": "/api/v1/open/business/library/items/{item_id}/check",
+    "group": "library",
+    "scope": "business:write",
+    "name": "check_library_item"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/library/checks/{check_id}/acknowledge",
+    "path": "/api/v1/open/business/library/checks/{check_id}/acknowledge",
+    "group": "library",
+    "scope": "business:write",
+    "name": "acknowledge_library_check"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/library/check-all",
+    "path": "/api/v1/open/business/library/check-all",
+    "group": "library",
+    "scope": "business:write",
+    "name": "check_all_library_items"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/library/items/{item_id}/history",
+    "path": "/api/v1/open/business/library/items/{item_id}/history",
+    "group": "library",
+    "scope": "business:read",
+    "name": "library_item_history"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/library/export.csv",
+    "path": "/api/v1/open/business/library/export.csv",
+    "group": "library",
+    "scope": "business:read",
+    "name": "export_library"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/library/import-template.xlsx",
+    "path": "/api/v1/open/business/library/import-template.xlsx",
+    "group": "library",
+    "scope": "business:read",
+    "name": "import_template"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/library/imports",
+    "path": "/api/v1/open/business/library/imports",
+    "group": "library",
+    "scope": "business:write",
+    "name": "create_import"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/library/imports",
+    "path": "/api/v1/open/business/library/imports",
+    "group": "library",
+    "scope": "business:read",
+    "name": "list_imports"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/library/imports/{batch_id}/hide",
+    "path": "/api/v1/open/business/library/imports/{batch_id}/hide",
+    "group": "library",
+    "scope": "business:write",
+    "name": "hide_import_batch"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/library/imports/{batch_id}/restore",
+    "path": "/api/v1/open/business/library/imports/{batch_id}/restore",
+    "group": "library",
+    "scope": "business:write",
+    "name": "restore_import_batch"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/search/resolve",
+    "path": "/api/v1/open/business/search/resolve",
+    "group": "search",
+    "scope": "business:write",
+    "name": "create_search"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/search/requests/{request_id}",
+    "path": "/api/v1/open/business/search/requests/{request_id}",
+    "group": "search",
+    "scope": "business:read",
+    "name": "get_search"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/tasks",
+    "path": "/api/v1/open/business/tasks",
+    "group": "tasks",
+    "scope": "business:read",
+    "name": "list_tasks"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/tasks/summary",
+    "path": "/api/v1/open/business/tasks/summary",
+    "group": "tasks",
+    "scope": "business:read",
+    "name": "task_summary"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/tasks/{task_id}/hide",
+    "path": "/api/v1/open/business/tasks/{task_id}/hide",
+    "group": "tasks",
+    "scope": "business:write",
+    "name": "hide_finished_task"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/tasks/{task_id}/restore",
+    "path": "/api/v1/open/business/tasks/{task_id}/restore",
+    "group": "tasks",
+    "scope": "business:write",
+    "name": "restore_hidden_task"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/tasks/{task_id}/retry",
+    "path": "/api/v1/open/business/tasks/{task_id}/retry",
+    "group": "tasks",
+    "scope": "business:write",
+    "name": "retry_task"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/tasks/{task_id}/cancel",
+    "path": "/api/v1/open/business/tasks/{task_id}/cancel",
+    "group": "tasks",
+    "scope": "business:write",
+    "name": "cancel_task"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/quality/summary",
+    "path": "/api/v1/open/business/quality/summary",
+    "group": "quality",
+    "scope": "business:read",
+    "name": "quality_summary"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/quality/reviews",
+    "path": "/api/v1/open/business/quality/reviews",
+    "group": "quality",
+    "scope": "business:read",
+    "name": "list_reviews"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/quality/reviews/{review_id}/hide",
+    "path": "/api/v1/open/business/quality/reviews/{review_id}/hide",
+    "group": "quality",
+    "scope": "business:write",
+    "name": "hide_review"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/quality/reviews/{review_id}/restore",
+    "path": "/api/v1/open/business/quality/reviews/{review_id}/restore",
+    "group": "quality",
+    "scope": "business:write",
+    "name": "restore_review"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/quality/reviews/{review_id}",
+    "path": "/api/v1/open/business/quality/reviews/{review_id}",
+    "group": "quality",
+    "scope": "business:read",
+    "name": "review_detail"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/quality/reviews/{review_id}/approve",
+    "path": "/api/v1/open/business/quality/reviews/{review_id}/approve",
+    "group": "quality",
+    "scope": "business:write",
+    "name": "approve_review"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/quality/reviews/{review_id}/reject",
+    "path": "/api/v1/open/business/quality/reviews/{review_id}/reject",
+    "group": "quality",
+    "scope": "business:write",
+    "name": "reject_review"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/quality/reviews/{review_id}/ignore",
+    "path": "/api/v1/open/business/quality/reviews/{review_id}/ignore",
+    "group": "quality",
+    "scope": "business:write",
+    "name": "ignore_review"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/quality/artifacts",
+    "path": "/api/v1/open/business/quality/artifacts",
+    "group": "quality",
+    "scope": "business:read",
+    "name": "list_artifacts"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/quality/artifacts/{artifact_id}/hide",
+    "path": "/api/v1/open/business/quality/artifacts/{artifact_id}/hide",
+    "group": "quality",
+    "scope": "business:write",
+    "name": "hide_artifact"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/quality/artifacts/{artifact_id}/restore",
+    "path": "/api/v1/open/business/quality/artifacts/{artifact_id}/restore",
+    "group": "quality",
+    "scope": "business:write",
+    "name": "restore_artifact"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/quality/artifacts",
+    "path": "/api/v1/open/business/quality/artifacts",
+    "group": "quality",
+    "scope": "business:write",
+    "name": "create_artifact"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/quality/artifacts/{artifact_id}/retry",
+    "path": "/api/v1/open/business/quality/artifacts/{artifact_id}/retry",
+    "group": "quality",
+    "scope": "business:write",
+    "name": "retry_artifact"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/heat/settings",
+    "path": "/api/v1/open/business/heat/settings",
+    "group": "heat",
+    "scope": "business:read",
+    "name": "get_heat_settings"
+  },
+  {
+    "method": "PATCH",
+    "internal_path": "/api/v1/heat/settings",
+    "path": "/api/v1/open/business/heat/settings",
+    "group": "heat",
+    "scope": "business:write",
+    "name": "update_heat_settings"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/heat/run",
+    "path": "/api/v1/open/business/heat/run",
+    "group": "heat",
+    "scope": "business:write",
+    "name": "trigger_heat_run"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/heat/rank",
+    "path": "/api/v1/open/business/heat/rank",
+    "group": "heat",
+    "scope": "business:read",
+    "name": "get_heat_rank"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/heat/export.xlsx",
+    "path": "/api/v1/open/business/heat/export.xlsx",
+    "group": "heat",
+    "scope": "business:read",
+    "name": "export_heat_excel"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/heat/runs",
+    "path": "/api/v1/open/business/heat/runs",
+    "group": "heat",
+    "scope": "business:read",
+    "name": "list_heat_runs"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/system/monitoring/summary",
+    "path": "/api/v1/open/business/system/monitoring/summary",
+    "group": "operations",
+    "scope": "business:read",
+    "name": "runtime_monitoring_summary"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/system/monitoring/timeline",
+    "path": "/api/v1/open/business/system/monitoring/timeline",
+    "group": "operations",
+    "scope": "business:read",
+    "name": "runtime_monitoring_timeline"
+  },
+  {
+    "method": "PATCH",
+    "internal_path": "/api/v1/api-keys/{key_id}",
+    "path": "/api/v1/open/business/api-keys/{key_id}",
+    "group": "security",
+    "scope": "full",
+    "name": "edit_key"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/api-keys/{key_id}/rotate",
+    "path": "/api/v1/open/business/api-keys/{key_id}/rotate",
+    "group": "security",
+    "scope": "full",
+    "name": "rotate_key"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/api-governance/overview",
+    "path": "/api/v1/open/business/api-governance/overview",
+    "group": "security",
+    "scope": "full",
+    "name": "overview"
+  },
+  {
+    "method": "PUT",
+    "internal_path": "/api/v1/api-governance/log-policy",
+    "path": "/api/v1/open/business/api-governance/log-policy",
+    "group": "security",
+    "scope": "full",
+    "name": "update_policy"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/api-governance/log-cleanup",
+    "path": "/api/v1/open/business/api-governance/log-cleanup",
+    "group": "security",
+    "scope": "full",
+    "name": "cleanup_logs"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/api-governance/logs/manual-cleanup",
+    "path": "/api/v1/open/business/api-governance/logs/manual-cleanup",
+    "group": "security",
+    "scope": "full",
+    "name": "manual_cleanup_logs"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/api-governance/log-export",
+    "path": "/api/v1/open/business/api-governance/log-export",
+    "group": "security",
+    "scope": "full",
+    "name": "export_logs"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/tasks/{task_id}",
+    "path": "/api/v1/open/business/tasks/{task_id}",
+    "group": "tasks",
+    "scope": "business:read",
+    "name": "task_detail"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/library/items/{item_id}",
+    "path": "/api/v1/open/business/library/items/{item_id}",
+    "group": "library",
+    "scope": "business:read",
+    "name": "library_item_detail"
+  },
+  {
+    "method": "GET",
+    "internal_path": "/api/v1/library/imports/{batch_id}",
+    "path": "/api/v1/open/business/library/imports/{batch_id}",
+    "group": "library",
+    "scope": "business:read",
+    "name": "import_batch_detail"
+  },
+  {
+    "method": "POST",
+    "internal_path": "/api/v1/targeted-watch/entries/{entry_id}/matches",
+    "path": "/api/v1/open/business/targeted-watch/entries/{entry_id}/matches",
+    "group": "targeted",
+    "scope": "business:write",
+    "name": "targeted_manual_match"
+  },
+  {
+    "method": "DELETE",
+    "internal_path": "/api/v1/targeted-watch/entries/{entry_id}/matches/{listing_id}",
+    "path": "/api/v1/open/business/targeted-watch/entries/{entry_id}/matches/{listing_id}",
+    "group": "targeted",
+    "scope": "business:write",
+    "name": "targeted_remove_match"
+  }
+]

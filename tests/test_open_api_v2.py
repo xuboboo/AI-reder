@@ -423,6 +423,153 @@ async def test_ping_is_open_unauthenticated(client: httpx.AsyncClient):
     assert body["version"] and body["generated_at"].endswith("Z")
 
 
+async def test_business_facade_scope_crud_and_tenant_isolation(harness: Harness, client: httpx.AsyncClient):
+    from app.business_api import build_business_router,OPERATIONS
+    harness.application.include_router(build_business_router())
+    async def key(scope,workspace=None,creator=True):
+        raw='psr_'+secrets.token_urlsafe(36)
+        async with harness.maker() as s:
+            s.add(ApiKey(workspace_id=workspace or harness.workspace_id,name='business-test',prefix=raw[:12],
+                key_hash=security.hash_api_key(raw),scopes=[scope],created_by_user_id=harness.owner_id if creator else None))
+            await s.commit()
+        return {'X-API-Key':raw}
+    reader=await key('business:read');writer=await key('business:write');catalog=await key('catalog:read')
+    for header in [{},catalog]:
+        r=await client.get(f'{OPEN}/business/library/items',headers=header)
+        assert r.status_code in (401,403),r.text
+    r=await client.get(f'{OPEN}/capabilities',headers=reader)
+    assert r.status_code==200 and len(r.json()['operations'])==len(OPERATIONS)
+    r=await client.get(f'{OPEN}/business/library/items',headers=reader)
+    assert r.status_code==200,r.text
+    assert r.headers['Cache-Control']=='no-store'
+    integration_secret=secrets.token_urlsafe(24)
+    data={'name':'Isolated monitor','source_type':'manual','is_enabled':False,'check_now':False,'notify_on_update':False,
+          'source_config':{'headers':{'Authorization':integration_secret}},'official_url':'https://example.com/?token='+integration_secret}
+    assert (await client.post(f'{OPEN}/business/library/items',headers=reader,json=data)).status_code==403
+    r=await client.post(f'{OPEN}/business/library/items',headers=writer,json=data)
+    assert r.status_code==201,r.text
+    item=r.json();iid=item['id'] if 'id' in item else item['item']['id']
+    assert integration_secret not in r.text and item['source_config']['redacted'] is True
+    detail=await client.get(f'{OPEN}/business/library/items/{iid}',headers=reader)
+    assert detail.status_code==200 and integration_secret not in detail.text
+    export=await client.get(f'{OPEN}/business/library/export.csv',headers=reader)
+    assert export.status_code==200 and integration_secret not in export.text
+    r=await client.patch(f'{OPEN}/business/library/items/{iid}',headers=writer,json={'tags':['external']})
+    assert r.status_code==200,r.text
+    assert (await client.get(f'{PREFIX}/team',headers=writer)).status_code==403
+    assert (await client.post(f'{OPEN}/business/api-keys',headers=writer,json={'name':'escalation','scope':'full'})).status_code==403
+    assert (await client.post(f'{OPEN}/business/crawl/tencent',headers=writer)).status_code==403
+    other=str(uuid4());uid=str(uuid4())
+    async with harness.maker() as s:
+        s.add(Workspace(id=other,name='Other business',slug='other-business'))
+        await s.flush()
+        s.add(User(id=uid,workspace_id=other,email='business-other@example.com',display_name='Other',role=UserRole.OWNER,password_hash='unused'))
+        await s.commit()
+    raw='psr_'+secrets.token_urlsafe(36)
+    async with harness.maker() as s:
+        s.add(ApiKey(workspace_id=other,name='other',prefix=raw[:12],key_hash=security.hash_api_key(raw),scopes=['business:write'],created_by_user_id=uid));await s.commit()
+    assert (await client.patch(f'{OPEN}/business/library/items/{iid}',headers={'X-API-Key':raw},json={'name':'tamper'})).status_code==404
+    r=await client.delete(f'{OPEN}/business/library/items/{iid}',headers=writer)
+    assert r.status_code in (200,204),r.text
+    async with harness.maker() as s:
+        audits=(await s.scalars(select(AuditLog).where(AuditLog.action=='open_business.requested'))).all()
+        assert audits and all(a.resource_type=='api_key' and a.resource_id for a in audits)
+    assert (await client.get(f'{OPEN}/business/library/items',headers=await key('business:read',creator=False))).status_code==401
+    imported=await client.post(f'{OPEN}/business/targeted-watch/import',headers=writer,json={'names':['Manual identity verification']})
+    assert imported.status_code==200,imported.text
+    async with harness.maker() as s:
+        from app.models import TargetedWatchEntry
+        entry=await s.scalar(select(TargetedWatchEntry).where(TargetedWatchEntry.name=='Manual identity verification'))
+        eid=entry.id
+        listing=await s.get(StoreListing,harness.listing_ids['tencent_a']);listing.detail_verified_at=T3;await s.commit()
+    binding={'listing_id':harness.listing_ids['tencent_a'],'confirmed_same_product':True}
+    first=await client.post(f'{OPEN}/business/targeted-watch/entries/{eid}/matches',headers=writer,json=binding)
+    assert first.status_code==200 and first.json()['existing'] is False,first.text
+    repeat=await client.post(f'{OPEN}/business/targeted-watch/entries/{eid}/matches',headers=writer,json=binding)
+    assert repeat.status_code==200 and repeat.json()['existing'] is True
+    removed=await client.delete(f"{OPEN}/business/targeted-watch/entries/{eid}/matches/{binding['listing_id']}",headers=writer)
+    assert removed.status_code==200
+
+
+async def test_business_facade_roles_revocation_runtime_and_manifest(harness: Harness,client: httpx.AsyncClient):
+    from app.business_api import build_business_router,OPERATIONS
+    harness.application.include_router(build_business_router())
+    async def headers(scope):
+        raw='psr_'+secrets.token_urlsafe(36)
+        async with harness.maker() as s:
+            k=ApiKey(workspace_id=harness.workspace_id,name='role-test',prefix=raw[:12],key_hash=security.hash_api_key(raw),scopes=[scope],created_by_user_id=harness.owner_id)
+            s.add(k);await s.commit()
+            return {'Authorization':'Bearer '+raw},k.id
+    h,kid=await headers('operations:manage')
+    # The fixture workspace is not the configured bootstrap deployment workspace.
+    assert (await client.post(f'{OPEN}/business/source-health/tencent/probe',headers=h)).status_code==403
+    h,kid=await headers('business:write')
+    async with harness.maker() as s:
+        owner=await s.get(User,harness.owner_id);owner.role=UserRole.VIEWER;await s.commit()
+    r=await client.post(f'{OPEN}/business/library/items',headers=h,json={'name':'blocked'})
+    assert r.status_code==403
+    assert (await client.get(f'{OPEN}/subscriptions',headers=h)).status_code==403
+    from app.services.api_access import subscription_delivery_allowed
+    async with harness.maker() as s:
+        assert not await subscription_delivery_allowed(s,kid,harness.workspace_id,harness.settings)
+    async with harness.maker() as s:
+        owner=await s.get(User,harness.owner_id);owner.role=UserRole.OWNER
+        k=await s.get(ApiKey,kid);k.is_active=False;await s.commit()
+    assert (await client.get(f'{OPEN}/business/library/items',headers=h)).status_code==401
+    schema=(await client.get('/openapi.json')).json()
+    assert all(op['path'] in schema['paths'] for op in OPERATIONS)
+    upload=schema['paths'][f'{OPEN}/business/library/imports']['post']['requestBody']['content']
+    assert 'multipart/form-data' in upload
+    assert '/api/v1/library/items' not in schema['paths']
+    from app.models import TaskRecord,TaskStatus
+    # A deployment-owner-created workspace key still cannot mutate global work.
+    async with harness.maker() as s:
+        ws=await s.get(Workspace,harness.workspace_id);ws.slug=harness.settings.bootstrap_workspace_slug
+        shared_id=str(uuid4())
+        s.add(TaskRecord(id=shared_id,workspace_id=None,task_type='test',subject='test',dedupe_key='shared-business-test'))
+        await s.commit()
+    h,_=await headers('business:write')
+    assert (await client.post(f'{OPEN}/business/tasks/{shared_id}/cancel',headers=h)).status_code==403
+    async with harness.maker() as s:
+        assert (await s.get(TaskRecord,shared_id)).status==TaskStatus.QUEUED
+    # Promotion must not expand credentials that have already been shared.
+    uid=str(uuid4())
+    async with harness.maker() as s:
+        s.add(User(id=uid,workspace_id=harness.workspace_id,email='business-promotion@example.com',display_name='Promotion',password_hash='unused',role=UserRole.VIEWER))
+        await s.flush()
+        keys=[]
+        for scope in ('business:read','business:write','operations:manage'):
+            raw='psr_'+secrets.token_urlsafe(36)
+            key=ApiKey(workspace_id=harness.workspace_id,created_by_user_id=uid,name='promote',prefix=raw[:12],key_hash=security.hash_api_key(raw),scopes=[scope])
+            s.add(key);await s.flush();keys.append(key.id)
+        await s.commit()
+    full=await harness.seed_key(scopes=['full'])
+    r=await client.patch(f'{PREFIX}/team/{uid}',headers={'X-API-Key':full},json={'role':'admin'})
+    assert r.status_code==200,r.text
+    async with harness.maker() as s:
+        assert all([not (await s.get(ApiKey,k)).is_active for k in keys])
+
+
+async def test_business_manifest_complete_and_every_route_rejects_catalog_key(harness: Harness,client: httpx.AsyncClient):
+    from app.business_api import build_business_router,OPERATIONS
+    from app.business_api import redact_business_data
+    assert redact_business_data('https://[')=='[invalid URL redacted]'
+    from app import library_api,quality_api,heat_api,monitoring_api,api_governance
+    from fastapi.routing import APIRoute
+    harness.application.include_router(build_business_router())
+    available=set()
+    for module,prefix in [(harness.api,''),(library_api,''),(quality_api,''),(heat_api,''),(monitoring_api,''),(api_governance,'/api/v1')]:
+        available.update((method,prefix+r.path) for r in module.router.routes if isinstance(r,APIRoute)
+            for method in r.methods if not (prefix+r.path).startswith('/api/v1/auth/'))
+    assert {(o['method'],o['internal_path']) for o in OPERATIONS}==available
+    raw=await harness.seed_key(scopes=['catalog:read'])
+    import re
+    for op in OPERATIONS:
+        path=re.sub(r'\{[^}]+\}',str(uuid4()),op['path'])
+        response=await client.request(op['method'],path,headers={'X-API-Key':raw})
+        assert response.status_code==403,(op,response.status_code,response.text[:200])
+
+
 async def test_multiple_event_types_union_offset_and_cursor_all_sources(harness: Harness, client: httpx.AsyncClient):
     raw=await harness.seed_key(scopes=['catalog:read'])
     headers=make_key_scoped_headers(raw)

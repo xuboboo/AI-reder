@@ -451,7 +451,7 @@ class ApiKeyCreate(BaseModel):
     # behaviour); "catalog:read" keys are limited to the public read-only
     # data API (/api/v1/open/*) and rejected everywhere else; "catalog:webhook"
     # is catalog:read plus management of the key's own webhook subscriptions.
-    scope: Literal["full", "catalog:read", "catalog:webhook"] = "full"
+    scope: Literal["full", "catalog:read", "catalog:webhook", "business:read", "business:write", "operations:manage"] = "full"
 
     @field_validator("name")
     @classmethod

@@ -84,7 +84,10 @@ async def subscription_delivery_allowed(session: AsyncSession, key_id: str | Non
             return False
     if key.expires_at is not None and ensure_utc(key.expires_at) <= utcnow():
         return False
-    if not {"full", "catalog:webhook"}.intersection(api_key_scopes(key)):
+    if not {"full", "catalog:webhook", "business:write", "operations:manage"}.intersection(api_key_scopes(key)):
         return False
+    if not {'full','catalog:webhook'}.intersection(api_key_scopes(key)):
+        if not key.created_by_user_id or creator.role not in {UserRole.OWNER,UserRole.ADMIN}:
+            return False
     workspace = await session.get(Workspace, workspace_id)
     return bool(workspace and workspace.is_active)

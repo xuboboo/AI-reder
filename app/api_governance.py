@@ -32,7 +32,7 @@ class KeyUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=500)
-    scope: Literal["full", "catalog:read", "catalog:webhook"] | None = None
+    scope: Literal["full", "catalog:read", "catalog:webhook", "business:read", "business:write", "operations:manage"] | None = None
     expires_in_days: int | None = Field(default=None, ge=1, le=3650)
     rate_limit_per_hour: int | None = Field(default=None, ge=1, le=1000000)
 
@@ -107,7 +107,7 @@ async def edit_key(key_id: str, data: KeyUpdate, request: Request,
         if field == "scope":
             # Existing outbound subscriptions need explicit revocation; a
             # scope downgrade cannot silently leave write capability running.
-            if value == "catalog:read" and ({"catalog:webhook", "full"}.intersection(row.scopes or ["full"])):
+            if value not in {"catalog:webhook", "full", "business:write", "operations:manage"} and ({"catalog:webhook", "full", "business:write", "operations:manage"}.intersection(row.scopes or ["full"])):
                 from app.models import WatchRule
                 active = await session.scalar(select(func.count()).select_from(WatchRule).where(
                     WatchRule.created_by_api_key_id == row.id, WatchRule.is_enabled.is_(True)))

@@ -1053,15 +1053,16 @@ async function cleanupAuditLogs() {
   }
   finally { setLoading(button,false); }
 }
-function renderApiKeys(){ $('#api-key-list').innerHTML=state.apiKeys.length?state.apiKeys.map(key=>{const scoped=(key.scopes||[]).includes('catalog:read')&&!(key.scopes||[]).includes('full');const badge=scoped?'<span class="badge source" title="只能调用 /api/v1/open 开放数据接口">只读目录</span>':'';return `<div class="api-key-item"><div><strong>${escapeHtml(key.name)}</strong> ${badge}<small>${escapeHtml(key.prefix)}… · ${key.last_used_at?'最近使用 '+relativeTime(key.last_used_at):'从未使用'}</small></div><button type="button" class="row-action" data-action="revoke-key" data-id="${key.id}" title="吊销">×</button></div>`;}).join(''):'<div class="empty-state">暂无 API Key</div>'; }
+function renderApiKeys(){ $('#api-key-list').innerHTML=state.apiKeys.length?state.apiKeys.map(key=>{const badge=apiKeyScopeBadge(key.scopes);return `<div class="api-key-item"><div><strong>${escapeHtml(key.name)}</strong> ${badge}<small>${escapeHtml(key.prefix)}… · ${key.last_used_at?'最近使用 '+relativeTime(key.last_used_at):'从未使用'}</small></div><button type="button" class="row-action" data-action="revoke-key" data-id="${key.id}" title="吊销">×</button></div>`;}).join(''):'<div class="empty-state">暂无 API Key</div>'; }
 function renderAudits(){ $('#audit-table').innerHTML=state.audits.length?state.audits.map(log=>`<tr><td>${formatDate(log.created_at)}</td><td><code>${escapeHtml(log.action)}</code></td><td>${escapeHtml([log.resource_type,log.resource_id].filter(Boolean).join(' · ')||'—')}</td><td>${escapeHtml(log.ip_address||'—')}</td><td>${escapeHtml(JSON.stringify(log.metadata_json||{}).slice(0,120))}</td><td>${state.me?.user.role==='owner' ? `<button type="button" class="row-action" data-action="delete-audit-log" data-id="${escapeHtml(log.id)}">删除</button>` : '—'}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="6">暂无审计记录</td></tr>'; }
 async function revokeApiKey(id){const ok=await confirmDialog({title:'吊销 API Key',message:'吊销后，使用该 Key 的脚本与外部系统将立即无法调用接口。',confirmText:'立即吊销',danger:true});if(!ok)return;try{await api(`/api-keys/${id}`,{method:'DELETE'});toast('API Key 已吊销','','success');loadPage(state.page);}catch(e){toast('操作失败',e.message,'error');}}
-async function enableApiKey(id){try{await api(`/api-keys/${id}/enable`,{method:'POST'});toast('API Key 已重新启用','原有明文密钥继续有效','success');loadPage(state.page);}catch(e){toast('操作失败',e.message,'error');}}
+async function enableApiKey(id){try{await api(`/api-keys/${id}/enable`,{method:'POST'});toast('API Key 已重新启用','因角色晋升作废的密钥需轮换后使用','success');loadPage(state.page);}catch(e){toast('操作失败',e.message,'error');}}
 
 /* ===== 开放 API 管控（Key / 配额 / 调用日志） ===== */
 let apiConsoleSequence = 0;
 async function loadApiConsole(){
   renderApiExample();
+  loadBusinessCapabilities().catch(e=>{ $('#api-business-meta').textContent=e.message; });
   const sequence = ++apiConsoleSequence;
   const [usage, logs, overview] = await Promise.all([
     api('/api-keys/usage'),
@@ -1080,10 +1081,11 @@ async function loadApiConsole(){
 function renderApiExample(){
   const task=$('#api-example-task').value, source=$('#api-example-source').value;
   const language=$('#api-example-language').value;
-  $('#api-example-source').disabled=task==='current';
-  const path=task==='current'?'targeted/software':task==='targeted'?'targeted/updates':'events';
+  const business=task.startsWith('business-');
+  $('#api-example-source').disabled=task==='current'||business;
+  const path=business?(task==='business-library'?'business/library/items':'business/tasks'):task==='current'?'targeted/software':task==='targeted'?'targeted/updates':'events';
   const params=new URLSearchParams({limit:'500'});
-  if(task==='current')params.set('offset','0');
+  if(task==='current'||business)params.set('offset','0');
   else {
     if(task==='changes'){
       params.append('event_types','store_first_seen');
@@ -1098,6 +1100,23 @@ function renderApiExample(){
     ? `# 首次运行：$env:RADAR_API_KEY = Read-Host 'API Key'\n$headers = @{ 'X-API-Key' = $env:RADAR_API_KEY }\n$result = Invoke-RestMethod '${url.href}' -Headers $headers\n$result | ConvertTo-Json -Depth 12`
     : `# 先从环境变量设置 RADAR_API_KEY\ncurl --fail-with-body '${url.href}' \\\n  -H "X-API-Key: $RADAR_API_KEY"`;
 }
+let businessCapabilities=null;
+async function loadBusinessCapabilities(){
+  if(!businessCapabilities){
+    const response=await fetch('/static/api-business-manifest.json',{cache:'no-cache'});
+    if(!response.ok)throw new Error('业务能力清单暂不可用');
+    businessCapabilities=await response.json();
+  }
+  renderBusinessCapabilities();
+}
+function renderBusinessCapabilities(){
+  if(!businessCapabilities)return;
+  const query=$('#api-business-search').value.trim().toLowerCase();
+  const rows=businessCapabilities.filter(r=>[r.group,r.group_name||'',r.path,r.method,r.scope,r.name].join(' ').toLowerCase().includes(query));
+  $('#api-business-meta').textContent=`共 ${businessCapabilities.length} 项业务操作 · 当前显示 ${rows.length} 项 · 实际权限同时取决于 Key scope、创建者角色与工作区`;
+  $('#api-business-table').innerHTML=rows.length?rows.map(r=>`<tr><td>${escapeHtml(r.group_name||r.group)}</td><td><strong>${escapeHtml(r.method)}</strong></td><td><code>${escapeHtml(r.path)}</code></td><td>${apiKeyScopeBadge([r.scope])}</td></tr>`).join(''):'<tr><td colspan="4">没有匹配的接口</td></tr>';
+}
+$('#api-business-search').addEventListener('input',renderBusinessCapabilities);
 ['#api-example-task','#api-example-source','#api-example-language'].forEach(selector=>$(selector).addEventListener('change',renderApiExample));
 $('#api-example-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('#api-example-code').textContent);toast('已复制调用示例','','success');}catch(e){toast('复制失败',e.message,'error');}});
 function apiLogParams(){
@@ -1134,7 +1153,10 @@ function renderApiConsoleMetrics(rows){
 }
 function apiKeyScopeBadge(scopes){
   const list = scopes || ['full'];
-  if (list.includes('full')) return '<span class="badge source" title="内部全部接口">完全访问</span>';
+  if(list.includes('full'))return '<span class="badge source" title="完整管理权限">完全访问</span>';
+  for(const [scope,label] of [['operations:manage','运行管理'],['business:write','业务读写'],['business:read','业务只读']]){
+    if(list.includes(scope))return `<span class="badge source" title="${scope}">${label}</span>`;
+  }
   if (list.includes('catalog:webhook')) return '<span class="badge source" title="开放数据 API + 自有 Webhook 订阅">目录+Webhook</span>';
   return '<span class="badge source" title="只能调用 /api/v1/open 开放数据接口">只读目录</span>';
 }

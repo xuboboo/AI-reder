@@ -1921,6 +1921,7 @@ async def update_team_user(
     promoted = "role" in changes and roles[changes["role"]] > roles[row.role]
     deactivated = changes.get("is_active") is False and row.is_active
     invalidated_keys = 0
+    invalidated_full_keys = 0
     if promoted or deactivated:
         keys = list((await session.scalars(select(ApiKey).where(
             ApiKey.created_by_user_id == row.id,
@@ -1929,11 +1930,13 @@ async def update_team_user(
         for key in keys:
             # A full-access key inherits its creator's role. Never let a
             # previously shared secret silently gain the new privileges.
-            full_key = not key.scopes or "full" in key.scopes
+            full_key = not key.scopes or bool({'full','business:read','business:write','operations:manage'}.intersection(key.scopes))
             if deactivated or (promoted and full_key):
                 key.is_active = False
                 affected.append(key.id)
             if promoted and full_key:
+                if not key.scopes or 'full' in key.scopes:
+                    invalidated_full_keys += 1
                 key.key_hash = hash_api_key("psr_" + secrets.token_urlsafe(48))
                 invalidated_keys += 1
         if affected:
@@ -1947,7 +1950,8 @@ async def update_team_user(
         row.token_version = (row.token_version or 0) + 1
     await write_audit(session, action="team.user_updated", user=user, request=request, resource_type="user", resource_id=row.id,
                       metadata={"fields": sorted(changes.keys()) + (["password"] if password else []),
-                                "invalidated_full_keys": invalidated_keys})
+                                "invalidated_full_keys": invalidated_full_keys,
+                                "invalidated_role_keys": invalidated_keys})
     await session.commit()
     await session.refresh(row)
     return row
@@ -2598,3 +2602,48 @@ async def system_config(
 # API operations share the existing internal authentication and CSRF boundary.
 from app.api_governance import router as governance_router
 router.include_router(governance_router)
+
+
+class TargetedManualMatchIn(BaseModel):
+    listing_id: str = Field(min_length=36,max_length=36)
+    confirmed_same_product: Literal[True] = Field(description='仅在已确认同一软件、相同版本/组件/终端范围后传 true；替代产品应保留待确认')
+
+
+@router.post('/targeted-watch/entries/{entry_id}/matches',summary='确认定向名单与同一软件的商店条目绑定')
+async def targeted_manual_match(entry_id: str, data: TargetedManualMatchIn, request: Request,
+                                user: User = Depends(require_csrf),session: AsyncSession = Depends(get_session)):
+    if user.role not in {UserRole.OWNER,UserRole.ADMIN}:
+        raise HTTPException(403,'需要管理员权限')
+    entry=await session.scalar(select(TargetedWatchEntry).where(TargetedWatchEntry.id==entry_id,
+        TargetedWatchEntry.workspace_id==user.workspace_id,TargetedWatchEntry.is_active.is_(True)).with_for_update())
+    if entry is None: raise HTTPException(404,'定向名单不存在')
+    listing=await session.get(StoreListing,data.listing_id)
+    if listing is None or listing.source not in ACTIVE_SOURCE_KEYS or not listing.is_active:
+        raise HTTPException(404,'商店条目不存在或已下架')
+    if listing.detail_verified_at is None or listing.detail_verified_at.year<=2000:
+        raise HTTPException(409,'请先完成商店详情核验，再确认人工绑定')
+    existing=await session.scalar(select(TargetedWatchMatch).where(TargetedWatchMatch.entry_id==entry.id,TargetedWatchMatch.listing_id==listing.id))
+    if existing: return {'id':existing.id,'existing':True,'listing_id':listing.id}
+    row=TargetedWatchMatch(entry_id=entry.id,listing_id=listing.id,source=listing.source,
+        store_item_id=listing.store_item_id,listing_name=listing.name,match_type='manual')
+    session.add(row);await session.flush()
+    await write_audit(session,action='targeted_watch.manual_match_created',user=user,request=request,
+        resource_type='targeted_watch',resource_id=entry.id,metadata={'listing_id':listing.id,'source':listing.source})
+    await session.commit()
+    return {'id':row.id,'existing':False,'listing_id':listing.id}
+
+
+@router.delete('/targeted-watch/entries/{entry_id}/matches/{listing_id}',summary='解除定向软件的商店绑定')
+async def targeted_remove_match(entry_id: str,listing_id: str,request: Request,
+                               user: User = Depends(require_csrf),session: AsyncSession = Depends(get_session)):
+    if user.role not in {UserRole.OWNER,UserRole.ADMIN}: raise HTTPException(403,'需要管理员权限')
+    entry=await session.scalar(select(TargetedWatchEntry).where(TargetedWatchEntry.id==entry_id,
+        TargetedWatchEntry.workspace_id==user.workspace_id).with_for_update())
+    if entry is None: raise HTTPException(404,'定向名单不存在')
+    row=await session.scalar(select(TargetedWatchMatch).where(TargetedWatchMatch.entry_id==entry.id,TargetedWatchMatch.listing_id==listing_id))
+    if row is None: raise HTTPException(404,'绑定不存在')
+    await session.delete(row)
+    await write_audit(session,action='targeted_watch.match_removed',user=user,request=request,
+        resource_type='targeted_watch',resource_id=entry.id,metadata={'listing_id':listing_id})
+    await session.commit()
+    return {'status':'deleted'}

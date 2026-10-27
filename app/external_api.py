@@ -521,13 +521,19 @@ async def open_evidence_content(evidence_id: str, request: Request, _key: _KEY, 
 
 async def _require_webhook_scope(
     key: Annotated[ApiKey, Depends(get_open_api_key)],
+    session: _SESSION,
 ) -> ApiKey:
     scopes = api_key_scopes(key)
-    if API_KEY_SCOPE_CATALOG_WEBHOOK not in scopes and API_KEY_SCOPE_FULL not in scopes:
+    if not {API_KEY_SCOPE_CATALOG_WEBHOOK,API_KEY_SCOPE_FULL,'business:write','operations:manage'}.intersection(scopes):
         raise HTTPException(
             status_code=403,
-            detail={"code": "forbidden", "message": "此 API Key 无订阅管理权限，需要 catalog:webhook 或 full scope"},
+            detail={"code": "forbidden", "message": "此 API Key 无订阅管理权限，需要 catalog:webhook、business:write、operations:manage 或 full scope"},
         )
+    if not {API_KEY_SCOPE_CATALOG_WEBHOOK,API_KEY_SCOPE_FULL}.intersection(scopes):
+        from app.models import User,UserRole
+        creator=await session.get(User,key.created_by_user_id) if key.created_by_user_id else None
+        if creator is None or not creator.is_active or creator.workspace_id!=key.workspace_id or creator.role not in {UserRole.OWNER,UserRole.ADMIN}:
+            raise HTTPException(403,detail={'code':'forbidden','message':'业务 Key 的订阅管理需要有效管理员或所有者角色'})
     return key
 
 
@@ -796,6 +802,8 @@ async def _compensate_304(key_id: str, window_started_at: datetime) -> None:
 
 async def _open_rate_headers(request: Request, call_next):
     response = await call_next(request)
+    if request.url.path.startswith('/api/v1/open/business/') or request.url.path=='/api/v1/open/capabilities':
+        response.headers['Cache-Control']='no-store'
     if _is_open_path(request.url.path):
         info = getattr(request.state, "open_rate_limit", None)
         if info is not None:

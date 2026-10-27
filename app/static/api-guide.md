@@ -1,10 +1,121 @@
 # 开放 API 接入文档
 
-适用版本：v1，2026-10-27。面向服务端批量同步软件目录、定向名单当前版本、版本更新和新软件发现。请求只读取已采集的数据，不会触发即时抓取；商店最新发布与本服务发现之间存在采集间隔。
+适用版本：v1，2026-10-27。面向服务端批量同步软件目录、定向名单当前版本、版本更新和新软件发现。目录数据接口读取已采集数据，不触发即时抓取；新增业务接口可按权限创建监控、导入、排队检查、管理任务与配置。商店最新发布与本服务发现之间存在采集间隔。
 
 [Swagger 交互调试](/docs) · [OpenAPI JSON](/openapi.json) · [Python 同步示例](/static/api-examples/radar_sync.py) · [Node.js 示例](/static/api-examples/radar_query.mjs) · [真实调用记录](/static/api-live-examples.json)
 
 [TOC]
+
+## A. 完整业务 API 接入
+
+开放业务前缀为 `/api/v1/open/business`，共 **119 项操作、11 个业务组**。原有目录数据 API 与三来源合并事件流保持兼容；业务操作复用现有处理逻辑和工作区隔离，没有创建绕过业务校验的通用代理。
+
+[全部业务操作索引](/static/api-business-operations.md) · [机器可读发布清单](/static/api-business-manifest.json) · [Python 业务客户端](/static/api-examples/radar_business.py) · [Swagger 请求与响应模型](/docs)
+
+| 业务域 | 主要能力与路径（均在业务前缀下） |
+| --- | --- |
+| 目录与发现 | /dashboard/stats、/discovery/status、/events、/listings、/listings/export、/software、/version-candidates、/sources |
+| 监控库 | /library/stats、/library/items 的创建、列表、详情、修改、删除；单项检查、批量检查、历史、检查确认与 CSV 导出 |
+| 批量导入 | /library/import-template.xlsx 下载模板；POST /library/imports 上传 xlsx/xlsm/csv；批次列表、详情、隐藏与恢复 |
+| 搜索 | POST /search/resolve 创建溯源搜索，GET /search/requests/{request_id} 查询结果 |
+| 任务 | /tasks 列表、汇总、按 ID 查询、重试、取消、隐藏、恢复；执行状态与错误结果可轮询 |
+| 质量与安装包 | /quality/summary、复核列表/详情/批准/拒绝/忽略，安装包验证创建、列表、重试、隐藏、恢复 |
+| 热度 | /heat/settings、/heat/run、/heat/rank、/heat/runs、/heat/export.xlsx |
+| 定向名单 | /targeted-watch/entries、overview、unmatched、import、删除名单、确认人工绑定和解绑 |
+| 通知 | /channels、/watch-rules 的管理及测试；通知记录、重试、隐藏、恢复；自有 Webhook 订阅仍用 /open/subscriptions |
+| 报表 | /email-report/settings、test、send-now、logs、隐藏与恢复 |
+| 来源与运行 | 来源状态、健康样本/事件/汇总、探测、冷却、半开、模式、访问策略、采集触发/记录、基线及运行监控 |
+| 安全管理 | team、api-keys、audit-logs、api-request-logs、api-governance；仅 full Key 且满足当前成员角色与所有者规则 |
+
+### A.1 Key 权限与租户边界
+
+创建或编辑 API Key 时可选以下权限；明文仍只显示一次，既有 Key 不会自动扩权：
+
+| Scope | 能力 | 约束 |
+| --- | --- | --- |
+| catalog:read | 原有目录、事件、证据、定向只读查询及能力元信息 | 不允许调用业务管理接口 |
+| catalog:webhook | 上述只读能力及本 Key 的 Webhook 订阅 | 不允许调用业务管理接口 |
+| business:read | 原有目录只读 + 当前角色可读的业务数据 | 不能写配置或运行任务；不能管理成员/密钥/审计 |
+| business:write | 业务只读 + 当前工作区业务写入 + 本 Key Webhook 订阅 | 写操作同时要求创建者仍为管理员/所有者；不授予共享运行或安全管理权限 |
+| operations:manage | 业务读写 + 共享来源/任务/通知控制 | 共享控制必须由部署工作区所有者操作；不是其他租户的管理员权限 |
+| full | 全部受信任管理能力及原内部 API | 仍受创建者当前角色、工作区与资源状态限制；只交给受信任运维系统 |
+
+实际可调用权限 = Key scope ∩ 创建者当前角色 ∩ 工作区 ∩ 资源状态。过期、吊销、停用成员、移出工作区均会失效；成员晋升时，已分享的业务/完整管理 Key 会作废，防止旧凭据自动获得更大权限。普通业务 Key 无法创建 full Key、修改成员或绕过租户隔离。
+
+普通业务响应对集成 source_config、请求头、已识别的密钥字段及 URL 凭据做隐藏；需更新时只提交要修改的字段，不要把 redacted 标记原样 PATCH 回去。full 是受信任管理权限，可能读取配置和仅创建时返回的秘密。业务响应使用 Cache-Control: no-store。
+
+查看当前 Key 的能力清单（allowed_by_scope 只是 scope 许可，仍需满足成员角色和工作区限制）：
+
+```bash
+curl --fail-with-body "$RADAR_BASE/api/v1/open/capabilities" -H "X-API-Key: $RADAR_API_KEY"
+python radar_business.py GET /api/v1/open/capabilities
+```
+
+会话登录、退出、个人改密及 CSRF 会话信息留在 /api/v1/auth/*，不复制为服务端 Key 接口。API Key 客户端不需要调用登录或获取 CSRF Token。
+
+### A.2 监控、搜索和异步任务
+
+准备业务读写 Key，保存 UTF-8 的 monitor.json：
+
+```json
+{"name":"接入验证手工软件","source_type":"manual","current_version":"1.0.0","is_enabled":false,"check_now":false,"notify_on_update":false}
+```
+
+```bash
+python radar_business.py POST /api/v1/open/business/library/items --json-file monitor.json
+python radar_business.py GET '/api/v1/open/business/library/items?limit=100&offset=0'
+python radar_business.py GET /api/v1/open/business/library/items/ITEM_ID
+python radar_business.py GET /api/v1/open/business/library/items/ITEM_ID/history
+```
+
+ITEM_ID 换成创建响应中的 id。这份创建示例处于暂停状态，不触发检查或通知。要启用实际监控，按 Swagger 的来源模型配置 source_type/source_ref/source_config，再 PATCH is_enabled=true 或调用 POST /library/items/{item_id}/check；批量检查用 POST /library/check-all。不要把“请求受理”当成“版本已核验”。
+
+创建、检查、搜索和导入常返回 task_id。保存该 ID，然后轮询任务详情；--poll 最多轮询 5 分钟，到时退出不代表服务端任务已停止：
+
+```bash
+python radar_business.py POST /api/v1/open/business/library/items/ITEM_ID/check
+python radar_business.py GET /api/v1/open/business/tasks/TASK_ID --poll
+```
+
+任务常见状态：queued/dispatched/running/retry/succeeded/failed/canceled。只在 succeeded 后读取最终 result；failed 时读取 last_error，按资源状态决定是否显式 retry。正在运行的任务不一定能 cancel，409 应按响应处理。隐藏不是删除；活跃任务及相关记录受现有保护。
+
+保存 search.json，例如 `{"query":"谷歌浏览器","source_type":"auto"}`，POST /search/resolve 后使用返回的请求 id 查询 /search/requests/{request_id}，或使用 task_id 查询任务。
+
+### A.3 文件导入导出与批次跟踪
+
+```bash
+python radar_business.py GET /api/v1/open/business/library/import-template.xlsx --output import-template.xlsx
+python radar_business.py POST '/api/v1/open/business/library/imports?check_after_import=false' --upload software.csv
+python radar_business.py GET /api/v1/open/business/library/imports/BATCH_ID --poll
+python radar_business.py GET /api/v1/open/business/library/export.csv --output library.csv
+python radar_business.py GET /api/v1/open/business/heat/export.xlsx --output heat.xlsx
+```
+
+导入是 multipart/form-data，字段名 file；其他选项是查询参数，不要传 JSON 文件路径代替上传。202 表示排队成功；同时保存批次 id 与 task_id，批次详情包含 total_rows、valid_rows、imported_rows、updated_rows、skipped_rows、error_rows、errors。server 的文件大小/行数/排队上限仍生效；示例客户端另限制文件为 100 MiB。CSV/Excel 导出是文件，不应调用 JSON 解析。
+
+### A.4 定向名单人工确认
+
+名单导入仍会保留未匹配项。相似产品、不同版本、不同端或组件不能自动当成同一软件；确认后才调用：
+
+```http
+POST /api/v1/open/business/targeted-watch/entries/ENTRY_ID/matches
+Content-Type: application/json
+X-API-Key: <业务读写密钥>
+
+{"listing_id":"本系统商店条目UUID","confirmed_same_product":true}
+```
+
+服务端要求名单属于当前工作区、商店条目有效且已完成详情核验。重复绑定幂等返回 existing=true，不改变原名称或已有绑定。解绑用 DELETE /targeted-watch/entries/{entry_id}/matches/{listing_id}，只解除该绑定，不删除名单及商店目录；后续自动匹配可能重新建立精确匹配。变更均进入审计。
+
+### A.5 调用可靠性与响应约定
+
+业务接口保持原业务响应：列表可能直接返回数组，汇总/详情返回对象，创建状态通常是 200/201/202，删除也可能是 204 无响应体；文件接口返回二进制。准确参数、默认值、上限、状态码、JSON 模型和 multipart 模型均已加入同一个 /openapi.json。不要把目录 OpenPage 的解析逻辑套到所有业务接口。
+
+普通数组列表按 limit/offset 拉取，按实际条数推进；少于 limit 可结束，恰等于 limit 可再请求下一页。单接口上限不同，以 Schema 为准；有汇总接口时可交叉核对。事件同步仍用下文的 resume_cursor。
+
+错误采用 detail.code/message，带 X-Request-ID；原角色、租户、资源状态冲突仍生效。413/422 检查文件或请求，409 检查当前资源状态，429 按 Retry-After 等待。业务客户端不会自动重试写操作；写请求超时可能已经成功，应先查列表/详情和审计，再决定是否重发，不能假定所有 POST 都天然幂等。任务/导入的业务去重仅按各接口已有规则执行，不承诺通用 Idempotency-Key。
+
+调用日志覆盖全部 /open/* 请求；写操作另记录 Key ID、操作名和路径模板，保留原业务审计，不记录请求密钥或完整凭据。吊销 Key 阻止后续 API 请求，但已建立的普通监控、任务和规则独立存在，应按需停用/取消；按 Key 管理的 Webhook 订阅遵循原有停用、到期和降权停止投递规则。调用渠道测试、报表发送、采集触发或制品验证会执行真实业务动作，成功受理不代表已完成。
 
 ## 0. 一起拉取三个来源的新发现与版本更新
 
@@ -75,7 +186,7 @@ python radar_sync.py --mode changes --state combined-changes.sqlite3
 
 本机服务 Base URL：`http://127.0.0.1:8000`。公网使用部署方提供的 HTTPS 域名；控制台中的请求以当前页面所在站点为准。命令行的 RADAR_BASE 必须是根地址，不包含 /api/v1/open。
 
-在“开放 API 管控 → 创建 API Key”签发 `catalog:read` Key，妥善保存仅显示一次的明文。`catalog:webhook` 包含只读能力，另可管理本 Key 的 Webhook；`full` 仅供内部管理。Key 的工作区决定定向名单可见范围，普通目录为共享目录。
+在“开放 API 管控 → 创建 API Key”签发目录查询用的 `catalog:read` Key 或按 A.1 选择业务权限，妥善保存仅显示一次的明文。`catalog:webhook` 包含只读能力，另可管理本 Key 的 Webhook；`full` 仅供内部管理。Key 的工作区决定定向名单可见范围，普通目录为共享目录。
 
 二选一请求头，切勿把 Key 放入 URL 或示例文件：
 
@@ -231,7 +342,7 @@ LISTING_ID、EVIDENCE_ID 分别取 listing.id 和 evidence_id，仅 evidence_id 
 
 ## 7. 分页与可靠增量消费
 
-列表/事件统一分页外壳：generated_at、total、limit、offset、has_more、next_cursor、latest_cursor、resume_cursor、items。来源接口直接返回数组，summary/meta/详情返回对象，不使用分页壳。
+下列目录数据列表/事件接口使用统一分页外壳（新增 business 接口例外，见 A.5）：generated_at、total、limit、offset、has_more、next_cursor、latest_cursor、resume_cursor、items。来源接口直接返回数组，summary/meta/详情返回对象，不使用分页壳。
 
 | 模式 | 用法与顺序 | 断点处理 |
 | --- | --- | --- |
@@ -496,3 +607,15 @@ node radar_query.mjs discoveries lenovo
 Python 同步近 24 小时数据实测：定向升级 3 条，三源合并升级 66 条；腾讯新发现 0 条、360 新发现 0 条、联想新发现 8 条。再次拉取同一定向升级流返回 0 条，断点不变。这里的近 24 小时结果与上表全历史计数口径不同。
 
 补充真实全量分页验证（2026-10-27）：Python 示例按三源合并流拉取全历史版本变化 **988 条 / 2 页**，新软件发现 **4947 条 / 10 页**，全部写入调用方 SQLite 并保存页末断点。完整运行结果保存在真实调用记录的 additional_full_sync_verification 字段。
+
+## B. 完整业务真实调用验收
+
+2026-10-27 对当前运行实例执行 48 次真实业务请求。OpenAPI 包含全部 119 项发布操作；验证覆盖主要业务域的读取、CSV/Excel 模板下载、文件格式拒绝、权限边界，以及业务 Python 客户端。
+
+实际链路：创建暂停且关闭通知的手工监控项 → 按 ID 读取与修改 → 发起检查 → 按 task_id 轮询到 succeeded → 读取历史 → 隐藏已完成验收任务 → 删除验收监控项。原工作区监控项数量已恢复；临时验收 Key 已吊销。配置与 URL 凭据隐藏、Cache-Control: no-store 以及只读 Key/普通业务 Key 对管理和运行控制的拒绝均通过。
+
+调用记录位于真实调用记录的 business_api_verification 字段。为保留现有业务状态，线上没有逐条执行删除成员、清理用户审计、发送真实外部通知等动作；其参数模型、角色/租户校验、现有业务测试，以及全发布清单对目录 Key 的拦截由隔离回归覆盖。此处的“119 项发布”不等于“线上执行了 119 项写操作”。
+
+业务客户端 --poll 在 failed、canceled、partial 时打印结果后返回错误退出，不能把受理或有错误的部分导入当成全部成功。
+
+最终上线复核：全量 1001 项测试通过；权限与认证收尾 120 项通过。API、通知进程和后台服务已同步加载新权限规则；重启后再次完成真实业务链路及业务客户端读取/任务轮询，验收数据和临时 Key 已清理或吊销。

@@ -21,6 +21,8 @@ from app.models import (
     SourceExclusion,
     SourceState,
     StoreListing,
+    User,
+    UserRole,
     WatchRule,
     WatchedItem,
     Workspace,
@@ -115,7 +117,8 @@ async def _main() -> None:
     key_create.add_argument("--name", required=True, help="Remark name shown in listings/audit (never the key itself)")
     key_create.add_argument(
         "--scope",
-        choices=[API_KEY_SCOPE_CATALOG_READ, API_KEY_SCOPE_CATALOG_WEBHOOK, API_KEY_SCOPE_FULL],
+        choices=[API_KEY_SCOPE_CATALOG_READ, API_KEY_SCOPE_CATALOG_WEBHOOK, API_KEY_SCOPE_FULL,
+                 'business:read','business:write','operations:manage'],
         default=API_KEY_SCOPE_CATALOG_READ,
         help="catalog:read = open reads; catalog:webhook = + own subscriptions; full = internal superset (never hand out)",
     )
@@ -461,8 +464,16 @@ async def _main() -> None:
                 expires_at = (
                     utcnow() + timedelta(days=args.expires_days) if args.expires_days else None
                 )
+                business_creator_id = None
+                if args.scope in {'business:read','business:write','operations:manage'}:
+                    owner = await session.scalar(select(User).where(User.workspace_id==workspace.id,
+                        User.role==UserRole.OWNER,User.is_active.is_(True)).order_by(User.id).limit(1))
+                    if owner is None:
+                        raise SystemExit('业务 API Key 需要工作区内有效的所有者')
+                    business_creator_id = owner.id
                 row = ApiKey(
                     workspace_id=workspace.id,
+                    created_by_user_id=business_creator_id,
                     name=args.name.strip(),
                     prefix=raw[:12],
                     # Only the SHA-256 digest is stored; the plaintext exists in

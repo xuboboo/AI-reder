@@ -2028,5 +2028,592 @@
         "resume_cursor": "djE6MTc5MDA2OTM2MDcwODMyOTo0YTE0YjBiMC0zOWMwLTRlNjctYWQ1My1lZjEwYjczYjgzNWQ="
       }
     ]
+  },
+  "business_api_verification": {
+    "created_item_response": {
+      "id": "f6d7bdaf-828d-4a81-a176-70de5ba412de",
+      "workspace_id": "1c679158-3a5d-40e4-b24f-57f10f38ccc0",
+      "name": "API 业务接入验收 2a3d8cd6",
+      "publisher": null,
+      "aliases": [],
+      "tags": [],
+      "official_url": "https://example.com/?token=%2A%2A%2A",
+      "source_type": "manual",
+      "source_ref": null,
+      "source_config": {
+        "configured": true,
+        "redacted": true
+      },
+      "current_version": "1.0.0",
+      "normalized_version": "1.0.0",
+      "version_channel": "stable",
+      "confidence": 0.0,
+      "evidence_count": 0,
+      "check_interval_minutes": 360,
+      "priority": 50,
+      "status": "paused",
+      "pending_review": false,
+      "is_enabled": false,
+      "notify_on_update": false,
+      "last_checked_at": null,
+      "last_success_at": null,
+      "next_check_at": "2026-10-27T08:40:14.603160Z",
+      "consecutive_failures": 0,
+      "last_error": null,
+      "created_at": "2026-10-27T08:40:14.605192Z",
+      "updated_at": "2026-10-27T08:40:14.605192Z",
+      "task_id": null
+    },
+    "manual_check_task": {
+      "id": "19d21711-9d10-4ab1-ab3a-c40981031633",
+      "status": "succeeded",
+      "result": {
+        "item_id": "f6d7bdaf-828d-4a81-a176-70de5ba412de",
+        "check_id": "6227bec4-40e9-4277-8c0f-ea17b1fc9da2",
+        "event_id": null,
+        "review_id": null,
+        "review_pending": false,
+        "risk_score": 58.84,
+        "baseline": false,
+        "baseline_deferred": false,
+        "changed": false,
+        "old_version": "1.0.0",
+        "selected_version": "1.0.0",
+        "confidence": 0.6595,
+        "evidence": [
+          {
+            "source_type": "manual",
+            "source_name": "手工基线",
+            "source_url": "https://example.com/?token=%2A%2A%2A",
+            "version": "1.0.0",
+            "normalized_version": "1.0.0",
+            "channel": "stable",
+            "published_at": null,
+            "fetched_at": "2026-10-27T08:40:15.345483Z",
+            "source_trust": 0.35,
+            "identity_score": 1.0,
+            "freshness_score": 0.999999999936517,
+            "consensus_score": 0.55,
+            "final_score": 0.6595,
+            "reasons": [
+              "来源可信度 35%",
+              "身份匹配 100%",
+              "新鲜度 100%",
+              "跨源共识 55%"
+            ],
+            "metadata": {
+              "note": "手工版本不会自动发现更新，仅用于基线记录"
+            }
+          }
+        ],
+        "next_check_at": "2026-10-27T13:50:22.410279Z"
+      }
+    },
+    "business_write_subscription_read_status": 200,
+    "unauthenticated_status": 401,
+    "verified_at": "2026-10-27T08:40:17.498706+00:00",
+    "operations": 119,
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/v1/open/capabilities",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "a05d5c59fd8e4ab793f4ca3921e73f0c",
+        "cache_control": "no-store",
+        "bytes": 25920,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/library/stats",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "c690b3cf275642c2be256ec9486747d9",
+        "cache_control": "no-store",
+        "bytes": 64,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/library/items?limit=2",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "6759c730b8dd40fe88a8307137a772b5",
+        "cache_control": "no-store",
+        "bytes": 2,
+        "content_type": "application/json",
+        "items": 0
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/library/imports?limit=2",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "d41cb8d706434f7ba62a46c3a8e0d503",
+        "cache_control": "no-store",
+        "bytes": 2,
+        "content_type": "application/json",
+        "items": 0
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/tasks?limit=2",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "c0f0a85d90c04657aa1df85f8f472f3c",
+        "cache_control": "no-store",
+        "bytes": 2,
+        "content_type": "application/json",
+        "items": 0
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/tasks/summary",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "ff243d5cb3e74959990b1cab84c5e674",
+        "cache_control": "no-store",
+        "bytes": 12,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/quality/summary",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "f535c78a7b8e4c7791d226a6d809dd3e",
+        "cache_control": "no-store",
+        "bytes": 91,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/quality/reviews?limit=2",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "5ee1a6d93b364684bc27fdf6ac1ab92d",
+        "cache_control": "no-store",
+        "bytes": 2,
+        "content_type": "application/json",
+        "items": 0
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/quality/artifacts?limit=2",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "20eb157565974ea59341a5c076b4c340",
+        "cache_control": "no-store",
+        "bytes": 2,
+        "content_type": "application/json",
+        "items": 0
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/heat/settings",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "4ed891bc3f024e75a582a5d8e02fc2ea",
+        "cache_control": "no-store",
+        "bytes": 396,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/heat/rank",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "d2b5379739f64264a80e3a4ea299775f",
+        "cache_control": "no-store",
+        "bytes": 373,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/heat/runs",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "cac35c8a79bc4ce094fd1ed1c406800e",
+        "cache_control": "no-store",
+        "bytes": 3589,
+        "content_type": "application/json",
+        "items": 12
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/targeted-watch/overview?limit=2",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "eee5b577f83d44b88e55e4e98cb3c993",
+        "cache_control": "no-store",
+        "bytes": 15862,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/targeted-watch/unmatched",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "51c3fccd41c247f0ac59a5d28855e2a0",
+        "cache_control": "no-store",
+        "bytes": 6249,
+        "content_type": "application/json",
+        "items": 89
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/notifications?limit=2",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "54ab9e6c3ed24ba5b8b84ff0146975f2",
+        "cache_control": "no-store",
+        "bytes": 2392,
+        "content_type": "application/json",
+        "items": 2
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/channels",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "f0513b94f4a442339eb2147c118c2e06",
+        "cache_control": "no-store",
+        "bytes": 437,
+        "content_type": "application/json",
+        "items": 1
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/watch-rules",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "9d3f5684be394f16b080dfb14daf27e9",
+        "cache_control": "no-store",
+        "bytes": 506,
+        "content_type": "application/json",
+        "items": 1
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/email-report/settings",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "4e99043538f5496cbb12578eb25733d7",
+        "cache_control": "no-store",
+        "bytes": 705,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/email-report/logs?limit=2",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "cf3b9be8ddd44c8c9cfa3d7312441c37",
+        "cache_control": "no-store",
+        "bytes": 832,
+        "content_type": "application/json",
+        "items": 2
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/dashboard/stats",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "93179bcf4c134b4295c719d87a4048a5",
+        "cache_control": "no-store",
+        "bytes": 1415,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/discovery/status",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "3afbc635321a4a9eb28dd0ec3cef466a",
+        "cache_control": "no-store",
+        "bytes": 1511,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/source-states",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "4156cd82c87a4ac59ec80d5bd7137c9e",
+        "cache_control": "no-store",
+        "bytes": 3776,
+        "content_type": "application/json",
+        "items": 3
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/crawl-runs?limit=2",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "058918a84d7843daa408e78ed5693fdc",
+        "cache_control": "no-store",
+        "bytes": 957,
+        "content_type": "application/json",
+        "items": 2
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/source-health/tencent/summary",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "cfff3dbb879041dfaf4af1820e8a2924",
+        "cache_control": "no-store",
+        "bytes": 1474,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/system/runtime-health",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "c2f1cc3ceee9429fab3f1a640ced3ca7",
+        "cache_control": "no-store",
+        "bytes": 17961,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/team",
+        "scope": "full",
+        "status": 200,
+        "request_id": "ba216ad86a6f49d28e9e540aa8dfc8e0",
+        "cache_control": "no-store",
+        "bytes": 823,
+        "content_type": "application/json",
+        "items": 3
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/api-keys",
+        "scope": "full",
+        "status": 200,
+        "request_id": "cf8f8ce6c77943e5b499a88cb5c76f4a",
+        "cache_control": "no-store",
+        "bytes": 5183,
+        "content_type": "application/json",
+        "items": 13
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/audit-logs?limit=2",
+        "scope": "full",
+        "status": 200,
+        "request_id": "5f9713a9b8e34777a2993a7567fc9013",
+        "cache_control": "no-store",
+        "bytes": 578,
+        "content_type": "application/json",
+        "items": 2
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/api-request-logs?limit=2",
+        "scope": "full",
+        "status": 200,
+        "request_id": "c468b20c0d7740e9914cc2735918e1a0",
+        "cache_control": "no-store",
+        "bytes": 798,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/api-governance/overview",
+        "scope": "full",
+        "status": 200,
+        "request_id": "7cd8bed478514792bf7510b85ca9a6cb",
+        "cache_control": "no-store",
+        "bytes": 487,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/system/config",
+        "scope": "full",
+        "status": 200,
+        "request_id": "3ce853e460174deca9d381dcf57926c9",
+        "cache_control": "no-store",
+        "bytes": 1134,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/library/import-template.xlsx",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "f22f342bd1184fd692866c9a673b7761",
+        "cache_control": "no-store",
+        "bytes": 5971,
+        "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/library/export.csv",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "881ce213dce84ddab3aad8472190ecd2",
+        "cache_control": "no-store",
+        "bytes": 129,
+        "content_type": "text/csv; charset=utf-8"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/open/business/library/items",
+        "scope": "business:read",
+        "status": 403,
+        "request_id": "94f541cf3d464fb38c1866e15ee07ca0",
+        "cache_control": "no-store",
+        "bytes": 99,
+        "content_type": "application/json"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/open/business/api-keys",
+        "scope": "business:write",
+        "status": 403,
+        "request_id": "f2b01bebe3a340339d28d87d0d5e07f0",
+        "cache_control": "no-store",
+        "bytes": 89,
+        "content_type": "application/json"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/open/business/crawl/tencent",
+        "scope": "business:write",
+        "status": 403,
+        "request_id": "e8e60d59b28b47279b92b0002f76dc2f",
+        "cache_control": "no-store",
+        "bytes": 102,
+        "content_type": "application/json"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/open/business/library/items",
+        "scope": "business:write",
+        "status": 201,
+        "request_id": "e4cf7026346f49faafbaedd04815f36f",
+        "cache_control": "no-store",
+        "bytes": 809,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/library/items/f6d7bdaf-828d-4a81-a176-70de5ba412de",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "e2fa95071ae94106ba132305a1761c0b",
+        "cache_control": "no-store",
+        "bytes": 794,
+        "content_type": "application/json"
+      },
+      {
+        "method": "PATCH",
+        "path": "/api/v1/open/business/library/items/f6d7bdaf-828d-4a81-a176-70de5ba412de",
+        "scope": "business:write",
+        "status": 200,
+        "request_id": "a0654a256f004ee0ac038a2b95baabb4",
+        "cache_control": "no-store",
+        "bytes": 810,
+        "content_type": "application/json"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/open/business/library/items/f6d7bdaf-828d-4a81-a176-70de5ba412de/check",
+        "scope": "business:write",
+        "status": 200,
+        "request_id": "7132e4ad0d3a4d35b9e515f803040dac",
+        "cache_control": "no-store",
+        "bytes": 68,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/tasks/19d21711-9d10-4ab1-ab3a-c40981031633",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "558309c330484fbb9a70edbb98c3b56c",
+        "cache_control": "no-store",
+        "bytes": 511,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/tasks/19d21711-9d10-4ab1-ab3a-c40981031633",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "5004846ed346455fb202223b5c20aad1",
+        "cache_control": "no-store",
+        "bytes": 1453,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/library/items/f6d7bdaf-828d-4a81-a176-70de5ba412de/history",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "6d101b53dd0e45f4abc9e3bbd3ee5403",
+        "cache_control": "no-store",
+        "bytes": 3006,
+        "content_type": "application/json"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/open/business/tasks/19d21711-9d10-4ab1-ab3a-c40981031633/hide",
+        "scope": "business:write",
+        "status": 204,
+        "request_id": "1a0b47bb1f1340759588a561ae893090",
+        "cache_control": "no-store",
+        "bytes": 0,
+        "content_type": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/library/export.csv",
+        "scope": "business:read",
+        "status": 200,
+        "request_id": "0b658fc07e2745ff986b7c35cc5222eb",
+        "cache_control": "no-store",
+        "bytes": 280,
+        "content_type": "text/csv; charset=utf-8"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/open/business/library/imports",
+        "scope": "business:write",
+        "status": 400,
+        "request_id": "b727cd7ecef64a4dab43cd22b257a50e",
+        "cache_control": "no-store",
+        "bytes": 80,
+        "content_type": "application/json"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/open/business/library/imports/7ba82d74-3e79-4447-8531-90d7024cf197",
+        "scope": "business:read",
+        "status": 404,
+        "request_id": "63cef768a4584199b9b91f00b419a029",
+        "cache_control": "no-store",
+        "bytes": 65,
+        "content_type": "application/json"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/v1/open/business/library/items/f6d7bdaf-828d-4a81-a176-70de5ba412de",
+        "scope": "business:write",
+        "status": 200,
+        "request_id": "6ec7b70152fe49fb8d0d288fea14f5b2",
+        "cache_control": "no-store",
+        "bytes": 20,
+        "content_type": "application/json"
+      }
+    ],
+    "temporary_keys_revoked": true,
+    "library_count_before": 0,
+    "library_count_after": 0,
+    "client_examples_executed": 3
   }
 }

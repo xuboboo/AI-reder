@@ -109,6 +109,8 @@ app.include_router(library_router)
 app.include_router(monitoring_router)
 app.include_router(quality_router)
 app.include_router(open_router)
+from app.business_api import build_business_router
+app.include_router(build_business_router())
 setup_external_api(app)  # /api/v1/ping, subscriptions, evidence, error envelope, schema trim
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
@@ -130,7 +132,10 @@ async def security_and_observability(request: Request, call_next):
     # setdefault (not overwrite): routes that set their own policy keep it —
     # the evidence snapshot body needs `public, immutable` + `sandbox` and the
     # favicon its day-long cache (EXTERNAL_API_DESIGN.md §2 item 4 / §6.9).
-    private_api = request.url.path.startswith("/api/v1/") and not request.url.path.startswith("/api/v1/open/")
+    private_api = request.url.path.startswith("/api/v1/") and (
+        not request.url.path.startswith("/api/v1/open/")
+        or request.url.path.startswith('/api/v1/open/business/')
+        or request.url.path=='/api/v1/open/capabilities')
     response.headers.setdefault("Cache-Control", "no-store" if private_api else "no-cache")
     response.headers.setdefault(
         "Content-Security-Policy",

@@ -1,5 +1,7 @@
 # PC Software Radar 6.0.2 验证报告
 
+2026-10-27 完整业务 API：1001 passed，收尾认证与业务权限复核另有 120 passed；业务权限、隔离、角色变化、共享任务、配置隐藏、人工绑定、全清单拒绝目录 Key 的回归，以及现有业务完整测试。执行记录：`data/reports/business-api-full-tests.xml`。
+
 2026-10-27 多类型事件联合筛选：998 passed，覆盖三来源 OR 筛选、offset/cursor 分页、增量追平及旧参数兼容。完整回归记录：`data/reports/api-multi-events-full-tests.xml`。
 
 2026-10-27 开放 API 接入文档与批量查询：回归规模更新为 996 passed（原 991 项加 5 项批量筛选、消费断点及下载示例验证）。本轮完整执行记录见 `data/reports/api-guide-full-tests.xml`；接口另以本机真实 HTTP 调用验证，文档与原始响应可从“开放 API 管控”打开。
