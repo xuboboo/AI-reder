@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+import secrets
 from fastapi import FastAPI
 from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -37,9 +38,10 @@ from app.models import (
 
 PREFIX = "/api/v1"
 CLIENT_IP = "192.0.2.10"
-PASSWORD = "Audit-Owner-Password123!"
-VIEWER_PASSWORD = "Audit-Viewer-Password123!"
-NEW_PASSWORD = "Audit-New-Password456!"
+# 口令运行时生成（项目约定）：不把可用的凭据字面量写进源码
+PASSWORD = "Aa" + secrets.token_urlsafe(12)
+VIEWER_PASSWORD = "Aa" + secrets.token_urlsafe(12)
+NEW_PASSWORD = "Bb" + secrets.token_urlsafe(12)
 OWNER_EMAIL = "owner@example.com"
 VIEWER_EMAIL = "viewer@example.com"
 ADMIN_EMAIL = "admin@example.com"
@@ -95,7 +97,7 @@ async def auth_harness(tmp_path, monkeypatch, audit_password_hashes) -> AsyncIte
     # model_construct never invokes BaseSettings' .env/environment readers.
     settings = Settings.model_construct(
         environment="test",
-        app_secret_key="auth-http-audit-only-" + "k" * 48,
+        app_secret_key="auth-http-audit-" + secrets.token_urlsafe(48),
         field_encryption_key="",
         database_url=f"sqlite+aiosqlite:///{(tmp_path / 'auth-audit.sqlite3').as_posix()}",
         snapshot_dir=tmp_path / "snapshots",
