@@ -76,11 +76,11 @@ def main():
     parser.add_argument('--output',default='targeted-current.json')
     parser.add_argument('--reset',action='store_true',help='Replay this stream from start, retaining deduplicated events')
     args=parser.parse_args()
-    base=os.environ.get('RADAR_BASE','http://127.0.0.1:8000').rstrip('/')
+    base=os.environ.get('RADAR_BASE','http://127.0.0.1:8000/soft').rstrip('/')
     key=os.environ.get('RADAR_API_KEY','')
     u=urlsplit(base)
-    if not key or u.scheme not in ('http','https') or not u.netloc or u.path not in ('','/') or u.query or u.fragment or u.username:
-        parser.error('Set RADAR_API_KEY and RADAR_BASE (root HTTP/HTTPS URL without credentials)')
+    if not key or u.scheme not in ('http','https') or not u.netloc or u.query or u.fragment or u.username:
+        parser.error('Set RADAR_API_KEY and RADAR_BASE (HTTP/HTTPS URL with application prefix and without credentials)')
     if len(args.entry_id)>100 or (args.entry_id and args.mode not in ('targeted-current','targeted-updates')):
         parser.error('--entry-id is only for targeted modes, at most 100 values')
     if args.mode=='targeted-current' and (args.source!='all' or args.since or args.until):

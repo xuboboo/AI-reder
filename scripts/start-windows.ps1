@@ -27,7 +27,7 @@ $ownedLauncherMarkers = @(
   [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "_run_service.ps1"))
 )
 function Test-ProjectServiceProcess($process) {
-  $servicePattern = 'app\.workers\.|app\.scheduler|app\.notifier|app\.main:app|uvicorn app\.main'
+  $servicePattern = 'app\.workers\.|app\.scheduler|app\.notifier|app\.(?:main|entrypoint):app|uvicorn app\.(?:main|entrypoint)'
   $command = [string]$process.CommandLine
   if ($command -notmatch $servicePattern) { return $false }
   $executable = [string]$process.ExecutablePath
@@ -107,7 +107,7 @@ foreach ($name in $services.Keys) {
     # so trusting 127.0.0.1 lets uvicorn read the real client IP from
     # X-Forwarded-For. Without --proxy-headers every tunneled request shows as
     # 127.0.0.1 and the login throttle collapses into one global counter.
-    $proc = Start-Process -FilePath $python -ArgumentList "-m", "app.service_launcher", "--module", "uvicorn", "--log-name", "api", "--", "app.main:app", "--host", "127.0.0.1", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=127.0.0.1" -WorkingDirectory $root -PassThru -WindowStyle Hidden
+    $proc = Start-Process -FilePath $python -ArgumentList "-m", "app.service_launcher", "--module", "uvicorn", "--log-name", "api", "--", "app.entrypoint:app", "--host", "127.0.0.1", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=127.0.0.1" -WorkingDirectory $root -PassThru -WindowStyle Hidden
   } else {
     # Stagger launches: 13 services writing to one SQLite file in the same
     # second turns every BEGIN IMMEDIATE into a 12-writer queue.
@@ -119,7 +119,7 @@ foreach ($name in $services.Keys) {
 
 # pids.json records every service PID for stop-windows.ps1 and ops triage.
 $pids | ConvertTo-Json | Set-Content (Join-Path $logsDir "pids.json") -Encoding utf8
-Write-Host "Full Windows stack started: http://127.0.0.1:8000 ($($pids.Count) services, PIDs in logs\pids.json)"
+Write-Host "Full Windows stack started: http://127.0.0.1:8000/soft/ ($($pids.Count) services, PIDs in logs\pids.json)"
 Write-Host "Stop everything: scripts\stop-windows.ps1"
 
 } finally {

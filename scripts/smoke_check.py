@@ -74,7 +74,7 @@ async def main() -> int:
         import httpx
 
         async with httpx.AsyncClient(timeout=5) as client:
-            (resp, ms) = await timed(client.get("http://127.0.0.1:8000/api/v1/ready"))
+            (resp, ms) = await timed(client.get("http://127.0.0.1:8000/soft/api/v1/ready"))
             report.add("API /ready", resp.status_code == 200 and resp.json().get("status") == "ready", resp.text[:120], ms)
     except Exception as exc:
         report.add("API /ready", False, str(exc)[:200])
@@ -230,7 +230,7 @@ async def main() -> int:
     try:
         import httpx
 
-        async with httpx.AsyncClient(base_url="http://127.0.0.1:8000", timeout=10) as client:
+        async with httpx.AsyncClient(base_url="http://127.0.0.1:8000/soft/", timeout=10) as client:
             (resp, ms) = await timed(
                 client.post("/api/v1/auth/login", json={"email": "admin@local.dev", "password": "Admin123!"})
             )

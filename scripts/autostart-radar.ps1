@@ -4,7 +4,7 @@
 $ErrorActionPreference = "Continue"
 $root = Split-Path $PSScriptRoot -Parent
 try {
-    $resp = Invoke-WebRequest -Uri "http://127.0.0.1:8000/api/v1/ready" -UseBasicParsing -TimeoutSec 3
+    $resp = Invoke-WebRequest -Uri "http://127.0.0.1:8000/soft/api/v1/ready" -UseBasicParsing -TimeoutSec 3
     if ($resp.StatusCode -eq 200) {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "scripts\watchdog-radar.ps1")
         exit $LASTEXITCODE

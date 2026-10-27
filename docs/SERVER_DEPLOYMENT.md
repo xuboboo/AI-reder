@@ -4,6 +4,8 @@
 
 这是一套可执行部署说明，不代表本文维护时已在你的服务器实际安装或验收。原生 Windows、配置细节与专用节点见[部署手册](DEPLOYMENT.md)，恢复和回滚见[运维手册](OPERATIONS.md)。
 
+已有根站点的 `radar.ydsdoa.cn` 服务器应复用现有反向代理，参见 [子路径部署说明](SUBPATH_DEPLOYMENT.md)，不要启动占用 80/443 的内置 Caddy；以下 Caddy 步骤适用于独立新站点。
+
 ## 1. 上线前准备
 
 | 项目 | 准备内容 |
@@ -97,9 +99,9 @@ nano .env
 ```dotenv
 ENVIRONMENT=production
 COOKIE_SECURE=true
-TRUSTED_HOSTS=["radar.example.com","localhost","127.0.0.1"]
-DASHBOARD_BASE_URL=https://radar.example.com
-RADAR_DOMAIN=radar.example.com
+TRUSTED_HOSTS=["radar.ydsdoa.cn","localhost","127.0.0.1"]
+DASHBOARD_BASE_URL=https://radar.ydsdoa.cn/soft
+RADAR_DOMAIN=radar.ydsdoa.cn
 APP_PORT=8000
 ```
 
@@ -113,7 +115,7 @@ Compose 自动注入 `DATABASE_URL`、`NATS_URL`、`NATS_WORKER_URL` 的容器�
 ssh -N -L 18000:127.0.0.1:8000 "${RADAR_SSH_TARGET:?先设置实际SSH目标}"
 ```
 
-随后在本地浏览器访问 `http://127.0.0.1:18000`，对应试用配置的 `DASHBOARD_BASE_URL` 也应设为这个实际访问地址。
+随后在本地浏览器访问 `http://127.0.0.1:18000/soft/`，对应试用配置的 `DASHBOARD_BASE_URL` 也应设为这个实际访问地址。
 
 ## 4. 配置云安全组与 HTTPS
 
@@ -133,8 +135,8 @@ sudo docker compose config --quiet
 sudo docker compose --profile https up -d --build
 sudo docker compose ps -a
 sudo docker compose logs --tail=100 deployment-preflight migrate api caddy
-curl --fail http://127.0.0.1:8000/api/v1/ready
-curl --fail https://radar.example.com/api/v1/ready
+curl --fail http://127.0.0.1:8000/soft/api/v1/ready
+curl --fail https://radar.ydsdoa.cn/soft/api/v1/ready
 ```
 
 最后一条使用自己的域名，并从另一台外网设备再次验证。Caddy 自动处理证书；域名解析、80/443 入站、证书服务出站连接必须正常。不要用 `curl -k` 掩盖证书错误作为上线验收。

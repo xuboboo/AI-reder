@@ -55,21 +55,21 @@
 
 | 接入方式 | Base URL | 说明 |
 | --- | --- | --- |
-| 本机 | `http://127.0.0.1:8000` | 生产 API 实例（`uvicorn app.main:app`） |
+| 本机 | `http://127.0.0.1:8000/soft` | 生产 API 实例（`uvicorn app.entrypoint:app`） |
 | 公网隧道 | 以 `logs/tunnel-url.txt` 实时内容为准 | Cloudflare trycloudflare 隧道，见下 |
 
-2026-10-27 当前本机实例已加载开放 API，真实调用验证见 [标准接入文档](OPEN_API_GUIDE.md) 与管控页“真实调用记录”。2026-10-20 的未重启、接口 404 是已解决的历史状态，不应再据此判断当前可用性。
+此前采集的真实调用记录基于当时的根路径；当前实例使用 `/soft`。调用示例和验证见 [标准接入文档](OPEN_API_GUIDE.md) 与管控页“真实调用记录”。2026-10-20 的未重启、接口 404 是已解决的历史状态，不应再据此判断当前可用性。
 
 **公网隧道**：隧道 URL **会变**（trycloudflare 每次重建隧道都会生成新随机域名），唯一权威来源是项目根目录的 `logs/tunnel-url.txt`。调用前先读该文件：
 
 ```bash
-TUNNEL=$(cat logs/tunnel-url.txt)
+TUNNEL="$(cat logs/tunnel-url.txt)/soft"
 curl -s "$TUNNEL/api/v1/ping"
 ```
 
 > 实测记录（2026-10-20）：`logs/tunnel-url.txt` 当前内容为 2026-10-15 写入的 `https://owner-levitra-outreach-forum.trycloudflare.com`，实测 TLS 握手失败（curl 退出码 35）——该隧道已重建但文件未更新。这正是「以文件实时内容为准、不能照抄本文档」的原因。
 
-本文后续示例统一用 `$BASE` 表示 Base URL（本机即 `http://127.0.0.1:8000`，隧道即文件内容）。
+本文后续示例统一用 `$BASE` 表示 Base URL（本机即 `http://127.0.0.1:8000/soft`，隧道地址后追加 `/soft`）。
 
 ---
 
@@ -1072,7 +1072,7 @@ Content-Type: application/json
 ### 10.1 curl
 
 ```bash
-BASE=http://127.0.0.1:8000          # 或 TUNNEL=$(cat logs/tunnel-url.txt)
+BASE=http://127.0.0.1:8000/soft          # 或 BASE="$(cat logs/tunnel-url.txt)/soft"
 KEY=psr_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 # 探活（免认证）

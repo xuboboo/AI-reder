@@ -5,4 +5,4 @@ alembic upgrade head
 python -m app.cli bootstrap
 # Loopback only, matching start-windows.ps1: direct LAN/public exposure must
 # go through a reverse proxy, never this dev server.
-exec uvicorn app.main:app --host 127.0.0.1 --port "${APP_PORT:-8000}"
+exec uvicorn app.entrypoint:app --host 127.0.0.1 --port "${APP_PORT:-8000}"

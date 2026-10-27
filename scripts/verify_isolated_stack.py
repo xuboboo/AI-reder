@@ -167,22 +167,22 @@ asyncio.run(main())
 HTTP_CHECK = r'''
 import asyncio,json,os
 import httpx
-from app.main import app
+from app.entrypoint import app
 async def main():
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://audit') as client:
-            ready=await client.get('/api/v1/ready')
+            ready=await client.get('/soft/api/v1/ready')
             assert ready.status_code==200,ready.status_code
-            login=await client.post('/api/v1/auth/login',json={'email':os.environ['BOOTSTRAP_ADMIN_EMAIL'],'password':os.environ['BOOTSTRAP_ADMIN_PASSWORD']})
+            login=await client.post('/soft/api/v1/auth/login',json={'email':os.environ['BOOTSTRAP_ADMIN_EMAIL'],'password':os.environ['BOOTSTRAP_ADMIN_PASSWORD']})
             assert login.status_code==200,login.status_code
-            sources=await client.get('/api/v1/sources')
+            sources=await client.get('/soft/api/v1/sources')
             assert {row['key'] for row in sources.json()['store']}=={'tencent','qihoo360','lenovo'}
-            states=await client.get('/api/v1/source-states')
+            states=await client.get('/soft/api/v1/source-states')
             assert {row['source'] for row in states.json()}=={'tencent','qihoo360','lenovo'}
             csrf=client.cookies.get('radar_csrf')
-            retired=await client.post('/api/v1/crawl/microsoft',headers={'X-CSRF-Token':csrf})
+            retired=await client.post('/soft/api/v1/crawl/microsoft',headers={'X-CSRF-Token':csrf})
             assert retired.status_code==404,retired.status_code
-            export=await client.get('/api/v1/listings/export?limit=5')
+            export=await client.get('/soft/api/v1/listings/export?limit=5')
             assert export.status_code==200,export.status_code
             print(json.dumps({'readiness':ready.status_code,'login':login.status_code,'active_source_states':len(states.json()),'retired_crawl':retired.status_code,'csv_export':export.status_code}))
 asyncio.run(main())

@@ -26,6 +26,8 @@ Wiring is a single call: :func:`setup_external_api` from ``app.main``.
 """
 from __future__ import annotations
 
+from starlette._utils import get_route_path
+
 import base64
 import binascii
 import gzip
@@ -802,9 +804,9 @@ async def _compensate_304(key_id: str, window_started_at: datetime) -> None:
 
 async def _open_rate_headers(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith('/api/v1/open/business/') or request.url.path=='/api/v1/open/capabilities':
+    if get_route_path(request.scope).startswith('/api/v1/open/business/') or get_route_path(request.scope)=='/api/v1/open/capabilities':
         response.headers['Cache-Control']='no-store'
-    if _is_open_path(request.url.path):
+    if _is_open_path(get_route_path(request.scope)):
         info = getattr(request.state, "open_rate_limit", None)
         if info is not None:
             limit = int(info["limit"])
@@ -861,12 +863,12 @@ async def _open_access_log(request: Request, call_next):
     try:
         response = await call_next(request)
     except Exception:
-        if _is_open_path(request.url.path) and request.url.path != _PING_PATH:
+        if _is_open_path(get_route_path(request.scope)) and get_route_path(request.scope) != _PING_PATH:
             await _write_open_access_log(request, 500, int((time.perf_counter() - started) * 1000),
                                          getattr(request.state, "open_rate_limit", None))
         raise
     try:
-        path = request.url.path
+        path = get_route_path(request.scope)
         if _is_open_path(path) and path != _PING_PATH:
             response.headers["X-Request-ID"] = request.state.open_request_id
             info = getattr(request.state, "open_rate_limit", None)
@@ -929,7 +931,7 @@ def _install_error_envelope(app) -> None:
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> Response:
-        if not _is_open_path(request.url.path):
+        if not _is_open_path(get_route_path(request.scope)):
             return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
         return JSONResponse(
             {"detail": _envelope(exc.status_code, exc.detail)},
@@ -939,7 +941,7 @@ def _install_error_envelope(app) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError) -> Response:
-        if not _is_open_path(request.url.path):
+        if not _is_open_path(get_route_path(request.scope)):
             # Byte-for-byte the FastAPI default shape for internal endpoints.
             return JSONResponse({"detail": jsonable_encoder(exc.errors())}, status_code=422)
         return JSONResponse(
@@ -950,7 +952,7 @@ def _install_error_envelope(app) -> None:
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception) -> Response:
-        if not _is_open_path(request.url.path):
+        if not _is_open_path(get_route_path(request.scope)):
             # Same body/status Starlette would have produced without a handler.
             return JSONResponse({"detail": "Internal Server Error"}, status_code=500)
         logger.exception("open-api unhandled error", extra={"path": request.url.path})
@@ -992,15 +994,16 @@ def _install_docs(app, settings: Settings) -> None:
     async def swagger_ui(request: Request) -> HTMLResponse:
         # FastAPI's default initializer is inline and blocked by script-src
         # 'self'. Keep the same CSP and initialize from a local external file.
+        root = html.escape(request.scope.get("root_path", ""), quote=True)
         return HTMLResponse(
             '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>'+html.escape(settings.app_name)+' 开放 API 文档</title>'
-            '<link rel="stylesheet" href="/static/vendor/swagger-ui/swagger-ui.css">'
-            '<link rel="icon" href="/static/favicon.svg"></head><body>'
-            '<div id="swagger-ui" data-openapi-url="'+html.escape(app.openapi_url,quote=True)+'"></div>'
-            '<script src="/static/vendor/swagger-ui/swagger-ui-bundle.js"></script>'
-            '<script src="/static/swagger-init.js"></script></body></html>'
+            '<link rel="stylesheet" href="'+root+'/static/vendor/swagger-ui/swagger-ui.css">'
+            '<link rel="icon" href="'+root+'/static/favicon.svg"></head><body>'
+            '<div id="swagger-ui" data-openapi-url="'+root+html.escape(app.openapi_url,quote=True)+'"></div>'
+            '<script src="'+root+'/static/vendor/swagger-ui/swagger-ui-bundle.js"></script>'
+            '<script src="'+root+'/static/swagger-init.js"></script></body></html>'
         )
 
     app.add_route("/docs", swagger_ui, include_in_schema=False)

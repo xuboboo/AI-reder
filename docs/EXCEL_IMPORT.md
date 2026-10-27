@@ -14,7 +14,7 @@
 
 ```bash
 curl -b cookies.txt -o software-library-template.xlsx \
-  http://127.0.0.1:8000/api/v1/library/import-template.xlsx
+  http://127.0.0.1:8000/soft/api/v1/library/import-template.xlsx
 ```
 
 ## 字段

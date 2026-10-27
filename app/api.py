@@ -300,7 +300,7 @@ async def login(
         samesite="lax",
         max_age=settings.access_token_minutes * 60,
         domain=settings.cookie_domain or None,
-        path="/",
+        path=request.scope.get("root_path", "") or "/",
     )
     response.set_cookie(
         CSRF_COOKIE_NAME,
@@ -310,7 +310,7 @@ async def login(
         samesite="lax",
         max_age=settings.access_token_minutes * 60,
         domain=settings.cookie_domain or None,
-        path="/",
+        path=request.scope.get("root_path", "") or "/",
     )
     await write_audit(session, action="auth.login", user=user, request=request)
     await session.commit()
@@ -325,8 +325,8 @@ async def logout(
     session: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, str]:
-    response.delete_cookie(COOKIE_NAME, domain=settings.cookie_domain or None, path="/")
-    response.delete_cookie(CSRF_COOKIE_NAME, domain=settings.cookie_domain or None, path="/")
+    response.delete_cookie(COOKIE_NAME, domain=settings.cookie_domain or None, path=request.scope.get("root_path", "") or "/")
+    response.delete_cookie(CSRF_COOKIE_NAME, domain=settings.cookie_domain or None, path=request.scope.get("root_path", "") or "/")
     await write_audit(session, action="auth.logout", user=user, request=request)
     await session.commit()
     return {"status": "logged_out"}
@@ -355,6 +355,7 @@ async def change_password(
 
 @router.get("/auth/me", response_model=MeOut)
 async def me(
+    request: Request,
     response: Response,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
@@ -372,7 +373,7 @@ async def me(
         samesite="lax",
         max_age=settings.access_token_minutes * 60,
         domain=settings.cookie_domain or None,
-        path="/",
+        path=request.scope.get("root_path", "") or "/",
     )
     return MeOut(user=UserOut.model_validate(user), workspace=WorkspaceOut.model_validate(workspace), csrf_token=csrf)
 

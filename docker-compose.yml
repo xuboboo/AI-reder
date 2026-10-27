@@ -122,7 +122,7 @@ services:
     # becomes attacker-controlled, which silently defeats the login-attempt
     # throttle (a new "IP" per try) and forges the audit-log client_ip. The
     # default covers Docker's private bridge pools (172.16.0.0/12).
-    command: ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=\"${PROXY_TRUSTED_IPS:-172.16.0.0/12}\" --workers ${API_WORKERS:-2}"]
+    command: ["sh", "-c", "uvicorn app.entrypoint:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=\"${PROXY_TRUSTED_IPS:-172.16.0.0/12}\" --workers ${API_WORKERS:-2}"]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -133,7 +133,7 @@ services:
       # (TLS termination), never reach the app port directly.
       - "127.0.0.1:${APP_PORT:-8000}:8000"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=3)"]
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:8000' + os.getenv('APP_ROOT_PATH', '/soft').rstrip('/') + '/api/v1/ready', timeout=3)"]
       interval: 15s
       timeout: 5s
       start_period: 30s

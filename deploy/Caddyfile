@@ -4,7 +4,7 @@
     # health) and is only protected by ADMIN_API_KEY, which is empty by
     # default. Prometheus scrapes api:8000 directly inside the compose
     # network, so the public vhost never needs to expose it.
-    handle /metrics* {
+    handle /soft/metrics* {
         respond "not found" 404
     }
     handle {

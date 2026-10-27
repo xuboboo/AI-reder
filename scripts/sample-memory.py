@@ -97,7 +97,7 @@ def snapshot(root, pids=(), docker_project=None):
         roots = {r["pid"] for r in rows if
                  (marker in r["command"].lower() and any(x in r["command"] for x in ("app.service_launcher", "_run_service.ps1"))) or
                  (os.name != "nt" and (r.get("cwd") or "").lower() == marker and
-                  any(x in r["command"] for x in ("app.workers.", "app.scheduler", "app.notifier", "app.main:app")))}
+                  any(x in r["command"] for x in ("app.workers.", "app.scheduler", "app.notifier", "app.main:app", "app.entrypoint:app")))}
     selected = descendants(rows, roots)
     public = [{k: v for k, v in row.items() if k not in {"command", "cwd"}} for row in selected]
     total = {field: sum(r[field] for r in public) if public and all(r.get(field) is not None for r in public) else None

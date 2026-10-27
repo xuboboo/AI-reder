@@ -61,16 +61,18 @@ Get-Content .\logs\tunnel-url.txt
 ```dotenv
 ENVIRONMENT=production
 COOKIE_SECURE=true
-TRUSTED_HOSTS=["radar.example.com","localhost","127.0.0.1"]
-DASHBOARD_BASE_URL=https://radar.example.com
-RADAR_DOMAIN=radar.example.com
+TRUSTED_HOSTS=["radar.ydsdoa.cn","localhost","127.0.0.1"]
+DASHBOARD_BASE_URL=https://radar.ydsdoa.cn/soft
+RADAR_DOMAIN=radar.ydsdoa.cn
 ```
 
-域名为示例，替换为实际域名。应用、字段加密、数据库、NATS 和管理员秘密按[部署手册](DEPLOYMENT.md)配置；已有数据库不要重新生成字段加密密钥，否则既有渠道密文将无法解密。
+域名为本项目正式域名。应用、字段加密、数据库、NATS 和管理员秘密按[部署手册](DEPLOYMENT.md)配置；已有数据库不要重新生成字段加密密钥，否则既有渠道密文将无法解密。
 
-`ENVIRONMENT=production` 会执行额外启动校验，但**不会自动关闭 `/docs`**。外部文档和 `/openapi.json` 由 `API_DOCS_ENABLED` 控制，设为 `false` 才关闭对应文档表面；开放数据和业务请求仍分别执行自己的权限校验。
+`ENVIRONMENT=production` 会执行额外启动校验，但**不会自动关闭 `/soft/docs`**。外部文档和 `/soft/openapi.json` 由 `API_DOCS_ENABLED` 控制，设为 `false` 才关闭对应文档表面；开放数据和业务请求仍分别执行自己的权限校验。
 
-## 3. Docker Caddy HTTPS
+已有网站的服务器应复用现有反向代理，参见 [子路径部署说明](SUBPATH_DEPLOYMENT.md)，不要启动占用 80/443 的内置 Caddy。
+
+## 3. Docker Caddy HTTPS（独立新站点）
 
 `deploy/Caddyfile` 已配置自动 TLS、HSTS、gzip 反代：
 
@@ -93,7 +95,7 @@ RADAR_DOMAIN=radar.example.com
 ```bash
 docker compose --profile https up -d --build
 docker compose logs --tail=100 caddy api
-curl --fail https://radar.example.com/api/v1/ready
+curl --fail https://radar.ydsdoa.cn/soft/api/v1/ready
 ```
 
 保持 `localhost`/`127.0.0.1` 在可信 Host 中，避免容器内 readiness 探针因 Host 校验失败。`PROXY_TRUSTED_IPS` 只允许实际代理来源，不能填 `*`；默认 `172.16.0.0/12` 覆盖 Docker 私有桥接范围，生产应按实际网络进一步缩小。原生 Windows 脚本只信任 `127.0.0.1` 本机代理。

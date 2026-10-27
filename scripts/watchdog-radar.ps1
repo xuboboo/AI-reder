@@ -34,7 +34,7 @@ try {
                 }
                 if ($processes.Count) { Start-Sleep -Seconds 1 }
                 $arguments = @('-m', 'app.service_launcher', '--module', $module, '--log-name', $name)
-                if ($name -eq 'api') { $arguments += @('--', 'app.main:app', '--host', '127.0.0.1', '--port', '8000', '--proxy-headers', '--forwarded-allow-ips=127.0.0.1') }
+                if ($name -eq 'api') { $arguments += @('--', 'app.entrypoint:app', '--host', '127.0.0.1', '--port', '8000', '--proxy-headers', '--forwarded-allow-ips=127.0.0.1') }
                 $newProcess = Start-Process -FilePath $python -ArgumentList $arguments -WorkingDirectory $root -PassThru -WindowStyle Hidden
                 Set-RadarServicePid $root $name $newProcess.Id
             }

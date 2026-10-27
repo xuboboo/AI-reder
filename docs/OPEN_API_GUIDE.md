@@ -2,7 +2,7 @@
 
 适用版本：v1，2026-10-27。面向服务端批量同步软件目录、定向名单当前版本、版本更新和新软件发现。目录数据接口读取已采集数据，不触发即时抓取；新增业务接口可按权限创建监控、导入、排队检查、管理任务与配置。商店最新发布与本服务发现之间存在采集间隔。
 
-[Swagger 交互调试](/docs) · [OpenAPI JSON](/openapi.json) · [Python 同步示例](/static/api-examples/radar_sync.py) · [Node.js 示例](/static/api-examples/radar_query.mjs) · [真实调用记录](/static/api-live-examples.json)
+[Swagger 交互调试](../docs) · [OpenAPI JSON](../openapi.json) · [Python 同步示例](api-examples/radar_sync.py) · [Node.js 示例](api-examples/radar_query.mjs) · [历史真实调用记录](api-live-examples.json)（该记录采集时尚未迁移至 `/soft`；当前地址以本页 Base URL 为准）
 
 [TOC]
 
@@ -10,7 +10,7 @@
 
 开放业务前缀为 `/api/v1/open/business`，共 **119 项操作、11 个业务组**。原有目录数据 API 与三来源合并事件流保持兼容；业务操作复用现有处理逻辑和工作区隔离，没有创建绕过业务校验的通用代理。
 
-[全部业务操作索引](/static/api-business-operations.md) · [机器可读发布清单](/static/api-business-manifest.json) · [Python 业务客户端](/static/api-examples/radar_business.py) · [Swagger 请求与响应模型](/docs)
+[全部业务操作索引](api-business-operations.md) · [机器可读发布清单](api-business-manifest.json) · [Python 业务客户端](api-examples/radar_business.py) · [Swagger 请求与响应模型](../docs)
 
 | 业务域 | 主要能力与路径（均在业务前缀下） |
 | --- | --- |
@@ -184,7 +184,7 @@ python radar_sync.py --mode changes --state combined-changes.sqlite3
 
 ## 2. 地址、认证和权限
 
-本机服务 Base URL：`http://127.0.0.1:8000`。公网使用部署方提供的 HTTPS 域名；控制台中的请求以当前页面所在站点为准。命令行的 RADAR_BASE 必须是根地址，不包含 /api/v1/open。
+本机服务 Base URL：`http://127.0.0.1:8000/soft`。公网使用 `https://radar.ydsdoa.cn/soft`；控制台中的请求以当前页面所在站点为准。命令行的 RADAR_BASE 包含 /soft 前缀，但不包含 /api/v1/open。
 
 在“开放 API 管控 → 创建 API Key”签发目录查询用的 `catalog:read` Key 或按 A.1 选择业务权限，妥善保存仅显示一次的明文。`catalog:webhook` 包含只读能力，另可管理本 Key 的 Webhook；`full` 仅供内部管理。Key 的工作区决定定向名单可见范围，普通目录为共享目录。
 
@@ -203,7 +203,7 @@ Authorization: Bearer <创建时保存的完整密钥>
 PowerShell 环境准备：
 
 ```powershell
-$env:RADAR_BASE = 'http://127.0.0.1:8000'
+$env:RADAR_BASE = 'http://127.0.0.1:8000/soft'
 $env:RADAR_API_KEY = Read-Host '粘贴只读 API Key'
 $headers = @{ 'X-API-Key' = $env:RADAR_API_KEY }
 Invoke-RestMethod "$env:RADAR_BASE/api/v1/open/sources" -Headers $headers
@@ -212,7 +212,7 @@ Invoke-RestMethod "$env:RADAR_BASE/api/v1/open/sources" -Headers $headers
 Bash 环境准备：
 
 ```bash
-export RADAR_BASE=http://127.0.0.1:8000
+export RADAR_BASE=http://127.0.0.1:8000/soft
 read -rsp 'API Key: ' RADAR_API_KEY; export RADAR_API_KEY; echo
 curl --fail-with-body "$RADAR_BASE/api/v1/open/sources" -H "X-API-Key: $RADAR_API_KEY"
 ```
@@ -404,7 +404,7 @@ node radar_query.mjs discoveries lenovo
 | DELETE /subscriptions/{subscription_id} | 无 | 本 Key 订阅停用，规则/渠道行保留，仍占订阅配额 |
 | POST /subscriptions/{subscription_id}/test | 无 | 本 Key 订阅测试结果，会向订阅地址发真实测试通知 |
 
-订阅 url 须 HTTPS 且通过公网地址检查，空的筛选数组表示该维度不限；keywords 最多 50 项。Key 到期/停用/降权后不再发送；重新启用 Key 不会自动启用已停用订阅。签名规范和 Webhook 详细接入见 [历史扩展参考](/static/api-extended-reference.md) §5.11–5.12；拉取上述三类数据只需只读 Key，无需订阅。
+订阅 url 须 HTTPS 且通过公网地址检查，空的筛选数组表示该维度不限；keywords 最多 50 项。Key 到期/停用/降权后不再发送；重新启用 Key 不会自动启用已停用订阅。签名规范和 Webhook 详细接入见 [历史扩展参考](api-extended-reference.md) §5.11–5.12；拉取上述三类数据只需只读 Key，无需订阅。
 
 ## 9. 错误、配额与缓存
 

@@ -231,7 +231,7 @@ TRUSTED_HOSTS=["你的域名","127.0.0.1","localhost"]
 ```dotenv
 ENVIRONMENT=development
 COOKIE_SECURE=false
-DASHBOARD_BASE_URL=http://127.0.0.1:8000
+DASHBOARD_BASE_URL=http://127.0.0.1:8000/soft
 ```
 
 公网 HTTPS：
@@ -239,9 +239,9 @@ DASHBOARD_BASE_URL=http://127.0.0.1:8000
 ```dotenv
 ENVIRONMENT=production
 COOKIE_SECURE=true
-DASHBOARD_BASE_URL=https://radar.example.com
-RADAR_DOMAIN=radar.example.com
-TRUSTED_HOSTS=["radar.example.com","localhost","127.0.0.1"]
+DASHBOARD_BASE_URL=https://radar.ydsdoa.cn/soft
+RADAR_DOMAIN=radar.ydsdoa.cn
+TRUSTED_HOSTS=["radar.ydsdoa.cn","localhost","127.0.0.1"]
 ```
 
 ### 3.2 启动
@@ -250,7 +250,7 @@ TRUSTED_HOSTS=["radar.example.com","localhost","127.0.0.1"]
 docker compose config --quiet
 docker compose up -d --build
 docker compose ps -a
-curl --fail http://127.0.0.1:8000/api/v1/ready
+curl --fail http://127.0.0.1:8000/soft/api/v1/ready
 ```
 
 启用 Prometheus：
@@ -259,7 +259,7 @@ curl --fail http://127.0.0.1:8000/api/v1/ready
 docker compose --profile observability up -d --build
 ```
 
-启用内置 Caddy HTTPS：
+已有网站时复用其反向代理并参考 [子路径部署说明](docs/SUBPATH_DEPLOYMENT.md)；不要启用占用 80/443 的内置 Caddy。独立服务器可启用内置 Caddy HTTPS：
 
 ```bash
 docker compose --profile https up -d --build
@@ -268,7 +268,7 @@ docker compose --profile https up -d --build
 打开：
 
 ```text
-http://127.0.0.1:8000
+http://127.0.0.1:8000/soft
 ```
 
 查看状态：
@@ -393,10 +393,10 @@ API_WORKERS=4
 OpenAPI：
 
 ```text
-http://127.0.0.1:8000/docs
+http://127.0.0.1:8000/soft/docs
 ```
 
-核心接口：
+核心接口（路径相对于 Base URL；本机为 `http://127.0.0.1:8000/soft`，正式为 `https://radar.ydsdoa.cn/soft`）：
 
 ```text
 GET  /api/v1/library/import-template.xlsx
@@ -514,7 +514,7 @@ py -3.12 -m venv .venv
 ```powershell
 .\.venv\Scripts\python.exe -m alembic upgrade head
 .\.venv\Scripts\python.exe -m app.cli bootstrap
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+.\.venv\Scripts\python.exe -m uvicorn app.entrypoint:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 此命令只启动 API，异步业务仍需要 NATS、Dispatcher 和对应 Worker；`scripts/run.ps1`、`scripts/run.sh` 同样只启动 API。完整本机栈按部署手册启动，不要同时再运行第二个开发 API。

@@ -1,3 +1,5 @@
+const APP_ROOT = document.querySelector('meta[name=app-root]')?.content || '';
+const appUrl = path => APP_ROOT + path;
 const form = document.querySelector('#login-form');
 const errorBox = document.querySelector('#login-error');
 const submit = form.querySelector('button[type="submit"]');
@@ -15,7 +17,7 @@ form.addEventListener('submit', async event => {
   submit.disabled = true;
   submit.classList.add('loading');
   try {
-    const response = await fetch('/api/v1/auth/login', {
+    const response = await fetch(appUrl('/api/v1/auth/login'), {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(Object.fromEntries(new FormData(form))),
@@ -29,7 +31,7 @@ form.addEventListener('submit', async event => {
       else if (detail && typeof detail === 'object') message = detail.msg || JSON.stringify(detail);
       throw new Error(message);
     }
-    location.replace('/');
+    location.replace(appUrl('/'));
   } catch (error) {
     errorBox.textContent = error.message;
     errorBox.hidden = false;

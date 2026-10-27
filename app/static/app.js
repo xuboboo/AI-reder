@@ -1,3 +1,5 @@
+const APP_ROOT = document.querySelector('meta[name=app-root]')?.content || '';
+const appUrl = path => APP_ROOT + path;
 const SOURCE_NAMES = {tencent: '腾讯软件中心', qihoo360: '360 软件开放平台', lenovo: '联想应用商店', custom_library:'自定义监控库', catalog:'软件目录', github_release:'GitHub Releases', winget:'WinGet', official_json:'官方 JSON', official_appcast:'官方 Appcast'};
 const SOURCE_SHORT = {tencent: '腾讯', qihoo360: '360', lenovo: '联想'};
 const EVENT_NAMES = {store_first_seen: '新软件', store_version_changed: '版本更新', store_metadata_changed: '信息变化', store_disappeared: '疑似下架', library_version_changed:'监控库更新', library_check_failed:'监控失败', library_check_recovered:'监控恢复', source_degraded:'来源降级', source_cooldown:'来源冷却', source_half_open:'恢复探测', source_blocked:'来源阻断', source_recovered:'来源恢复', source_disabled:'来源停用', source_maintenance:'来源维护', review_pending:'等待复核', heat_auth_expired:'登录态失效'};
@@ -279,8 +281,8 @@ async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
   if (options.body && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json');
   if (!['GET','HEAD','OPTIONS'].includes(method)) headers.set('X-CSRF-Token', state.csrf || decodeURIComponent(cookie('radar_csrf')));
-  const response = await fetch(`/api/v1${path}`, {...options, method, headers});
-  if (response.status === 401) { location.replace('/login'); throw new Error('登录状态已失效'); }
+  const response = await fetch(appUrl(`/api/v1${path}`), {...options, method, headers});
+  if (response.status === 401) { location.replace(appUrl('/login')); throw new Error('登录状态已失效'); }
   const type = response.headers.get('content-type') || '';
   const data = type.includes('application/json') ? await response.json().catch(() => ({})) : await response.text();
   if (!response.ok) {
@@ -1094,7 +1096,7 @@ function renderApiExample(){
     params.set('cursor','start');
     if(source!=='all')params.set('source',source);
   }
-  const url=new URL(`/api/v1/open/${path}`,location.origin);
+  const url=new URL(appUrl(`/api/v1/open/${path}`),location.origin);
   url.search=params.toString();
   $('#api-example-code').textContent=language==='powershell'
     ? `# 首次运行：$env:RADAR_API_KEY = Read-Host 'API Key'\n$headers = @{ 'X-API-Key' = $env:RADAR_API_KEY }\n$result = Invoke-RestMethod '${url.href}' -Headers $headers\n$result | ConvertTo-Json -Depth 12`
@@ -1103,7 +1105,7 @@ function renderApiExample(){
 let businessCapabilities=null;
 async function loadBusinessCapabilities(){
   if(!businessCapabilities){
-    const response=await fetch('/static/api-business-manifest.json',{cache:'no-cache'});
+    const response=await fetch(appUrl('/static/api-business-manifest.json'),{cache:'no-cache'});
     if(!response.ok)throw new Error('业务能力清单暂不可用');
     businessCapabilities=await response.json();
   }
@@ -1114,7 +1116,7 @@ function renderBusinessCapabilities(){
   const query=$('#api-business-search').value.trim().toLowerCase();
   const rows=businessCapabilities.filter(r=>[r.group,r.group_name||'',r.path,r.method,r.scope,r.name].join(' ').toLowerCase().includes(query));
   $('#api-business-meta').textContent=`共 ${businessCapabilities.length} 项业务操作 · 当前显示 ${rows.length} 项 · 实际权限同时取决于 Key scope、创建者角色与工作区`;
-  $('#api-business-table').innerHTML=rows.length?rows.map(r=>`<tr><td>${escapeHtml(r.group_name||r.group)}</td><td><strong>${escapeHtml(r.method)}</strong></td><td><code>${escapeHtml(r.path)}</code></td><td>${apiKeyScopeBadge([r.scope])}</td></tr>`).join(''):'<tr><td colspan="4">没有匹配的接口</td></tr>';
+  $('#api-business-table').innerHTML=rows.length?rows.map(r=>`<tr><td>${escapeHtml(r.group_name||r.group)}</td><td><strong>${escapeHtml(r.method)}</strong></td><td><code>${escapeHtml(appUrl(r.path))}</code></td><td>${apiKeyScopeBadge([r.scope])}</td></tr>`).join(''):'<tr><td colspan="4">没有匹配的接口</td></tr>';
 }
 $('#api-business-search').addEventListener('input',renderBusinessCapabilities);
 ['#api-example-task','#api-example-source','#api-example-language'].forEach(selector=>$(selector).addEventListener('change',renderApiExample));
@@ -1847,7 +1849,7 @@ function wireEvents(){
   $('#user-menu-button').addEventListener('click',()=>$('#user-menu').hidden=!$('#user-menu').hidden);
   document.addEventListener('click',event=>{if(!event.target.closest('.user-menu-wrap'))$('#user-menu').hidden=true;if(!event.target.closest('.global-search'))$('#search-results').hidden=true;});
   document.addEventListener('error',event=>{if(event.target.matches?.('.software-icon img'))event.target.remove();},true);
-  const logout=async()=>{try{await api('/auth/logout',{method:'POST'});}finally{location.replace('/login');}}; $('#logout').addEventListener('click',logout); $('#logout-menu').addEventListener('click',logout);
+  const logout=async()=>{try{await api('/auth/logout',{method:'POST'});}finally{location.replace(appUrl('/login'));}}; $('#logout').addEventListener('click',logout); $('#logout-menu').addEventListener('click',logout);
   $('#refresh-current').addEventListener('click',event=>{setLoading(event.currentTarget,true);loadPage(state.page).then(()=>toast('数据已刷新','','success')).catch(e=>toast('刷新失败',e.message,'error')).finally(()=>setLoading(event.currentTarget,false));});
   $('#quick-crawl').addEventListener('click',event=>crawlAll(event.currentTarget)); $('#crawl-all').addEventListener('click',event=>crawlAll(event.currentTarget));
   $('#probe-all').addEventListener('click',event=>probeAll(event.currentTarget)); $('#source-health-filter').addEventListener('change',event=>loadSourceHealthHistory(event.target.value).catch(e=>toast('加载失败',e.message,'error')));
@@ -1907,20 +1909,20 @@ function wireEvents(){
   ['library-status','library-enabled'].forEach(id=>$(`#${id}`).addEventListener('change',()=>{state.libraryOffset=0;loadLibrary();})); $('#library-refresh').addEventListener('click',loadLibrary); $('#library-prev').addEventListener('click',()=>{state.libraryOffset=Math.max(0,state.libraryOffset-state.libraryLimit);loadLibrary();}); $('#library-next').addEventListener('click',()=>{state.libraryOffset+=state.libraryLimit;loadLibrary();});
   $('#library-query').addEventListener('input',()=>{clearTimeout(listSearchTimer);listSearchTimer=setTimeout(()=>{state.libraryOffset=0;loadLibrary();},300);});
   $('#check-all-library').addEventListener('click',async event=>{setLoading(event.currentTarget,true);try{const r=await api('/library/check-all',{method:'POST'});toast('全库检查已排队',`批量任务 ${r.task_id.slice(0,8)}`,'success');setPage('tasks');}catch(e){toast('操作失败',e.message,'error');}finally{setLoading(event.currentTarget,false);}});
-  $('#export-library').addEventListener('click',()=>location.assign('/api/v1/library/export.csv'));
+  $('#export-library').addEventListener('click',()=>location.assign(appUrl('/api/v1/library/export.csv')));
   $('#open-import-modal').addEventListener('click',()=>{$('#import-form').reset();$('#import-modal').showModal();}); $('#import-form').addEventListener('submit',submitImport); $('#imports-refresh').addEventListener('click',loadImports); $('#imports-hidden').addEventListener('change',()=>{state.historyOffsets.imports=0;loadImports();}); $('#notifications-hidden').addEventListener('change',()=>{state.historyOffsets.notifications=0;loadNotificationsPage();}); $('#email-report-hidden').addEventListener('change',()=>{state.historyOffsets.email=0;loadEmailReport();});
   $('#version-search-form').addEventListener('submit',submitVersionSearch);
   ['tasks-type','tasks-status','tasks-include-hidden'].forEach(id=>$(`#${id}`).addEventListener('change',()=>{tasksOffset=0;loadTasks();})); $('#tasks-refresh').addEventListener('click',loadTasks); $('#tasks-prev').addEventListener('click',()=>{tasksOffset=Math.max(0,tasksOffset-TASKS_PAGE_SIZE);loadTasks();}); $('#tasks-next').addEventListener('click',()=>{tasksOffset+=TASKS_PAGE_SIZE;loadTasks();});
   $('#quality-refresh').addEventListener('click',loadQuality); $('#review-hidden').addEventListener('change',()=>{state.historyOffsets.review=0;loadQuality();}); $('#artifact-hidden').addEventListener('change',()=>{state.historyOffsets.artifact=0;loadQuality();}); $('#review-status').addEventListener('change',()=>{state.historyOffsets.review=0;loadQuality();}); $('#artifact-status').addEventListener('change',()=>{state.historyOffsets.artifact=0;loadQuality();}); $('#open-artifact-form').addEventListener('click',()=>openArtifactModal()); $('#artifact-form').addEventListener('submit',submitArtifact); $$('[data-close-review]').forEach(el=>el.addEventListener('click',()=>$('#review-modal').close())); $('#review-approve').addEventListener('click',()=>decideReview('approve')); $('#review-reject').addEventListener('click',()=>decideReview('reject')); $('#review-ignore').addEventListener('click',()=>decideReview('ignore'));
   $('#monitoring-refresh').addEventListener('click',event=>{setLoading(event.currentTarget,true);loadMonitoring().then(()=>toast('运行状态已刷新','','success')).catch(e=>toast('刷新失败',e.message,'error')).finally(()=>setLoading(event.currentTarget,false));}); $('#monitoring-window').addEventListener('change',loadMonitoring); $('#monitoring-refresh-rate').addEventListener('change',configureMonitoringTimer); $('#copy-diagnostics').addEventListener('click',()=>copyRuntimeDiagnostics().catch(e=>toast('复制失败',e.message,'error')));
   $('#heat-refresh').addEventListener('click',()=>loadHeat().catch(e=>toast('加载失败',e.message,'error')));
-  $('#heat-export').addEventListener('click',()=>location.assign('/api/v1/heat/export.xlsx'));
+  $('#heat-export').addEventListener('click',()=>location.assign(appUrl('/api/v1/heat/export.xlsx')));
   $('#heat-sort').addEventListener('change',renderHeat);
   $('#heat-order').addEventListener('change',renderHeat);
   $('#heat-run').addEventListener('click',event=>triggerHeatRun(event.currentTarget));
   $('#heat-save-settings').addEventListener('click',()=>saveHeatSettings().catch(e=>toast('保存失败',e.message,'error')));
-  $('#open-api-docs').addEventListener('click',()=>location.assign('/docs'));
-  $('#copy-health-url').addEventListener('click',()=>navigator.clipboard.writeText(`${location.origin}/api/v1/health`).then(()=>toast('健康检查地址已复制','','success')));
+  $('#open-api-docs').addEventListener('click',()=>location.assign(appUrl('/docs')));
+  $('#copy-health-url').addEventListener('click',()=>navigator.clipboard.writeText(`${location.origin}${APP_ROOT}/api/v1/health`).then(()=>toast('健康检查地址已复制','','success')));
 }
 
 async function submitChannel(event){
@@ -2051,7 +2053,7 @@ async function exportApiLogs(){
   const button=$('#apilogs-export');setLoading(button,true);
   try{
     const params=apiLogParams();params.set('limit','500');params.set('offset','0');
-    const response=await fetch(`/api/v1/api-governance/log-export?${params}`,{headers:{'X-CSRF-Token':state.csrf}});
+    const response=await fetch(appUrl(`/api/v1/api-governance/log-export?${params}`),{headers:{'X-CSRF-Token':state.csrf}});
     if(!response.ok)throw new Error('日志导出失败，请检查筛选条件和登录状态');
     const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download='api-request-logs.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     toast('日志已导出',`当前筛选共 ${response.headers.get('X-Export-Total')} 条，本次最多导出前 500 条`,'success');

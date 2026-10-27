@@ -40,6 +40,16 @@ class Settings(BaseSettings):
             raise ValueError("APP_VERSION must match app.version.__version__; remove the override when upgrading")
         return value
 
+    app_root_path: str = "/soft"
+
+    @field_validator("app_root_path")
+    @classmethod
+    def validate_root_path(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if value and (not value.startswith("/") or "//" in value or any(part in {".", ".."} for part in value.split("/")) or any(c in value for c in "?#")):
+            raise ValueError("APP_ROOT_PATH must be empty or an absolute URL path")
+        return value
+
     app_name: str = "PC Software Radar"
     app_version: str = __version__
     environment: str = "development"
@@ -54,7 +64,7 @@ class Settings(BaseSettings):
     respect_robots: bool = True
     request_timeout_seconds: float = 25.0
     max_retries: int = 3
-    dashboard_base_url: str = "http://127.0.0.1:8000"
+    dashboard_base_url: str = "http://127.0.0.1:8000/soft"
 
     # Authentication and SaaS bootstrap.
     app_secret_key: str = "change-this-before-production"

@@ -1,7 +1,7 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>开放 API 接入文档</title><link rel="stylesheet" href="/static/api-guide.css"></head><body><nav><a href="/#apiconsole">返回开放 API 管控</a> · <a href="/docs">Swagger</a> · <a href="/openapi.json">OpenAPI JSON</a> · <a href="/static/api-guide.md" download>下载 Markdown</a></nav><main><h1 id="api">开放 API 接入文档</h1>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>开放 API 接入文档</title><link rel="stylesheet" href="api-guide.css"></head><body><nav><a href="../#apiconsole">返回开放 API 管控</a> · <a href="../docs">Swagger</a> · <a href="../openapi.json">OpenAPI JSON</a> · <a href="api-guide.md" download>下载 Markdown</a></nav><main><h1 id="api">开放 API 接入文档</h1>
 <p>适用版本：v1，2026-10-27。面向服务端批量同步软件目录、定向名单当前版本、版本更新和新软件发现。目录数据接口读取已采集数据，不触发即时抓取；新增业务接口可按权限创建监控、导入、排队检查、管理任务与配置。商店最新发布与本服务发现之间存在采集间隔。</p>
-<p><a href="/docs">Swagger 交互调试</a> · <a href="/openapi.json">OpenAPI JSON</a> · <a href="/static/api-examples/radar_sync.py">Python 同步示例</a> · <a href="/static/api-examples/radar_query.mjs">Node.js 示例</a> · <a href="/static/api-live-examples.json">真实调用记录</a></p>
+<p><a href="../docs">Swagger 交互调试</a> · <a href="../openapi.json">OpenAPI JSON</a> · <a href="api-examples/radar_sync.py">Python 同步示例</a> · <a href="api-examples/radar_query.mjs">Node.js 示例</a> · <a href="api-live-examples.json">历史真实调用记录</a>（该记录采集时尚未迁移至 <code>/soft</code>；当前地址以本页 Base URL 为准）</p>
 <div class="toc">
 <ul>
 <li><a href="#api">开放 API 接入文档</a><ul>
@@ -37,7 +37,7 @@
 </div>
 <h2 id="a-api">A. 完整业务 API 接入</h2>
 <p>开放业务前缀为 <code>/api/v1/open/business</code>，共 <strong>119 项操作、11 个业务组</strong>。原有目录数据 API 与三来源合并事件流保持兼容；业务操作复用现有处理逻辑和工作区隔离，没有创建绕过业务校验的通用代理。</p>
-<p><a href="/static/api-business-operations.md">全部业务操作索引</a> · <a href="/static/api-business-manifest.json">机器可读发布清单</a> · <a href="/static/api-examples/radar_business.py">Python 业务客户端</a> · <a href="/docs">Swagger 请求与响应模型</a></p>
+<p><a href="api-business-operations.md">全部业务操作索引</a> · <a href="api-business-manifest.json">机器可读发布清单</a> · <a href="api-examples/radar_business.py">Python 业务客户端</a> · <a href="../docs">Swagger 请求与响应模型</a></p>
 <table>
 <thead>
 <tr>
@@ -310,7 +310,7 @@ X-API-Key: &lt;完整只读密钥&gt;
 <p>来源代码固定为 <code>tencent</code>（腾讯软件中心）、<code>qihoo360</code>（360 软件宝库）、<code>lenovo</code>（联想应用商店）。省略 source 表示三个来源合并；单选时每个来源独立保存增量游标。<code>360</code>、<code>qq</code> 等简称无效。以 GET /api/v1/open/sources 为权威来源清单。</p>
 <p>“新软件发现”表示本系统首次发现某个商店条目，不代表软件刚刚发布，也不代表全球首次出现。跨商店同一软件可能有多条发现。版本号按来源原样返回，不能用字符串大小比较来断定升级。</p>
 <h2 id="2">2. 地址、认证和权限</h2>
-<p>本机服务 Base URL：<code>http://127.0.0.1:8000</code>。公网使用部署方提供的 HTTPS 域名；控制台中的请求以当前页面所在站点为准。命令行的 RADAR_BASE 必须是根地址，不包含 /api/v1/open。</p>
+<p>本机服务 Base URL：<code>http://127.0.0.1:8000/soft</code>。公网使用 <code>https://radar.ydsdoa.cn/soft</code>；控制台中的请求以当前页面所在站点为准。命令行的 RADAR_BASE 包含 /soft 前缀，但不包含 /api/v1/open。</p>
 <p>在“开放 API 管控 → 创建 API Key”签发目录查询用的 <code>catalog:read</code> Key 或按 A.1 选择业务权限，妥善保存仅显示一次的明文。<code>catalog:webhook</code> 包含只读能力，另可管理本 Key 的 Webhook；<code>full</code> 仅供内部管理。Key 的工作区决定定向名单可见范围，普通目录为共享目录。</p>
 <p>二选一请求头，切勿把 Key 放入 URL 或示例文件：</p>
 <pre><code class="language-http">X-API-Key: &lt;创建时保存的完整密钥&gt;
@@ -319,13 +319,13 @@ X-API-Key: &lt;完整只读密钥&gt;
 </code></pre>
 <p>登录 Cookie 不能代替开放 API Key。请求均用 UTF-8 JSON。API 不开启跨域 CORS，应从自己的后端调用，避免将 Key 暴露给浏览器访问者。</p>
 <p>PowerShell 环境准备：</p>
-<pre><code class="language-powershell">$env:RADAR_BASE = 'http://127.0.0.1:8000'
+<pre><code class="language-powershell">$env:RADAR_BASE = 'http://127.0.0.1:8000/soft'
 $env:RADAR_API_KEY = Read-Host '粘贴只读 API Key'
 $headers = @{ 'X-API-Key' = $env:RADAR_API_KEY }
 Invoke-RestMethod &quot;$env:RADAR_BASE/api/v1/open/sources&quot; -Headers $headers
 </code></pre>
 <p>Bash 环境准备：</p>
-<pre><code class="language-bash">export RADAR_BASE=http://127.0.0.1:8000
+<pre><code class="language-bash">export RADAR_BASE=http://127.0.0.1:8000/soft
 read -rsp 'API Key: ' RADAR_API_KEY; export RADAR_API_KEY; echo
 curl --fail-with-body &quot;$RADAR_BASE/api/v1/open/sources&quot; -H &quot;X-API-Key: $RADAR_API_KEY&quot;
 </code></pre>
@@ -708,7 +708,7 @@ node radar_query.mjs discoveries lenovo
 </tr>
 </tbody>
 </table>
-<p>订阅 url 须 HTTPS 且通过公网地址检查，空的筛选数组表示该维度不限；keywords 最多 50 项。Key 到期/停用/降权后不再发送；重新启用 Key 不会自动启用已停用订阅。签名规范和 Webhook 详细接入见 <a href="/static/api-extended-reference.md">历史扩展参考</a> §5.11–5.12；拉取上述三类数据只需只读 Key，无需订阅。</p>
+<p>订阅 url 须 HTTPS 且通过公网地址检查，空的筛选数组表示该维度不限；keywords 最多 50 项。Key 到期/停用/降权后不再发送；重新启用 Key 不会自动启用已停用订阅。签名规范和 Webhook 详细接入见 <a href="api-extended-reference.md">历史扩展参考</a> §5.11–5.12；拉取上述三类数据只需只读 Key，无需订阅。</p>
 <h2 id="9">9. 错误、配额与缓存</h2>
 <pre><code class="language-json">{&quot;detail&quot;:{&quot;code&quot;:&quot;unknown_source&quot;,&quot;message&quot;:&quot;未知来源：bad，可用值见 /sources&quot;}}
 </code></pre>

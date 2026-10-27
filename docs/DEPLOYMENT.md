@@ -52,7 +52,7 @@ Compose 的数据库密码和 NATS 密码使用 `secrets.token_urlsafe` 生成�
 ```dotenv
 ENVIRONMENT=development
 COOKIE_SECURE=false
-DASHBOARD_BASE_URL=http://127.0.0.1:8000
+DASHBOARD_BASE_URL=http://127.0.0.1:8000/soft
 TRUSTED_HOSTS=["localhost","127.0.0.1"]
 ```
 
@@ -84,8 +84,8 @@ docker compose config --quiet
 docker compose up -d --build
 docker compose ps -a
 docker compose logs --tail=100 deployment-preflight migrate api
-curl --fail http://127.0.0.1:8000/api/v1/health
-curl --fail http://127.0.0.1:8000/api/v1/ready
+curl --fail http://127.0.0.1:8000/soft/api/v1/health
+curl --fail http://127.0.0.1:8000/soft/api/v1/ready
 ```
 
 `config --quiet` 只检查配置解析，不输出展开后的凭据；实际凭据预检由 `deployment-preflight` 执行。不要为排查问题直接公开 `docker compose config` 的完整输出。
@@ -154,7 +154,7 @@ winget --version
 ```powershell
 .\scripts\start-windows.ps1 -PlanOnly
 .\scripts\start-windows.ps1
-Invoke-RestMethod http://127.0.0.1:8000/api/v1/ready
+Invoke-RestMethod http://127.0.0.1:8000/soft/api/v1/ready
 Get-Content .\logs\api.err.log -Tail 80
 Get-Content .\logs\pids.json
 ```

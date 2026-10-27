@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from starlette._utils import get_route_path
+
 import logging
 import time
 import uuid
@@ -132,10 +134,10 @@ async def security_and_observability(request: Request, call_next):
     # setdefault (not overwrite): routes that set their own policy keep it —
     # the evidence snapshot body needs `public, immutable` + `sandbox` and the
     # favicon its day-long cache (EXTERNAL_API_DESIGN.md §2 item 4 / §6.9).
-    private_api = request.url.path.startswith("/api/v1/") and (
-        not request.url.path.startswith("/api/v1/open/")
-        or request.url.path.startswith('/api/v1/open/business/')
-        or request.url.path=='/api/v1/open/capabilities')
+    private_api = get_route_path(request.scope).startswith("/api/v1/") and (
+        not get_route_path(request.scope).startswith("/api/v1/open/")
+        or get_route_path(request.scope).startswith('/api/v1/open/business/')
+        or get_route_path(request.scope)=='/api/v1/open/capabilities')
     response.headers.setdefault("Cache-Control", "no-store" if private_api else "no-cache")
     response.headers.setdefault(
         "Content-Security-Policy",
@@ -173,7 +175,7 @@ async def _has_valid_login_cookie(request: Request) -> bool:
 @app.get("/", response_class=HTMLResponse)
 async def dashboard(request: Request):
     if not await _has_valid_login_cookie(request):
-        return RedirectResponse("/login", status_code=302)
+        return RedirectResponse(request.scope.get("root_path", "") + "/login", status_code=302)
     return templates.TemplateResponse(
         request=request,
         name="index.html",
@@ -192,7 +194,7 @@ async def dashboard(request: Request):
 @app.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
     if await _has_valid_login_cookie(request):
-        return RedirectResponse("/", status_code=302)
+        return RedirectResponse(request.scope.get("root_path", "") + "/", status_code=302)
     return templates.TemplateResponse(
         request=request,
         name="login.html",

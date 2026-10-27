@@ -272,7 +272,7 @@ Disable-ScheduledTask -TaskName RadarWatchdog
 
 ```powershell
 .\scripts\start-windows.ps1
-Invoke-RestMethod http://127.0.0.1:8000/api/v1/ready
+Invoke-RestMethod http://127.0.0.1:8000/soft/api/v1/ready
 # 仅当维护前处于启用状态：
 Enable-ScheduledTask -TaskName RadarWatchdog
 ```

@@ -20,7 +20,7 @@ def service_pool_override(settings):
         # Containers run modules directly, without the Windows log launcher.
         modules = {
             "app.scheduler": "collector_scheduler", "app.notifier": "notifier",
-            "app.main:app": "api", "app.workers.source_health_worker": "source_health",
+            "app.main:app": "api", "app.entrypoint:app": "api", "app.workers.source_health_worker": "source_health",
         }
         for argument in sys.orig_argv:
             if argument in modules:

@@ -31,4 +31,4 @@ ENTRYPOINT ["/usr/bin/tini", "--"]
 # PROXY_TRUSTED_IPS must name ONLY the reverse proxy in front of this
 # container: trusting every source ('*') lets any client forge
 # X-Forwarded-For, which defeats the per-IP login throttle and the audit log.
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=\"${PROXY_TRUSTED_IPS:-127.0.0.1}\""]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.entrypoint:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=\"${PROXY_TRUSTED_IPS:-127.0.0.1}\""]

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from starlette._utils import get_route_path
+
 import csv
 import hashlib
 import io
@@ -537,7 +539,7 @@ async def export_library(user: User = Depends(get_current_user), session: AsyncS
     writer = csv.writer(output)
     writer.writerow(["软件名称", "发布者", "官网", "来源类型", "来源标识", "当前版本", "可信度", "监控间隔分钟", "状态", "下次检查", "标签"])
     sanitize=lambda value:value
-    if request is not None and request.url.path.startswith('/api/v1/open/business/') and 'full' not in getattr(request.state,'open_business_scopes',set()):
+    if request is not None and get_route_path(request.scope).startswith('/api/v1/open/business/') and 'full' not in getattr(request.state,'open_business_scopes',set()):
         from app.business_api import redact_business_data
         sanitize=redact_business_data
     for row in rows:

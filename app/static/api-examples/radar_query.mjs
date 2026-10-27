@@ -1,5 +1,5 @@
 // Node.js 18+. One-page query; use resume_cursor to continue after processing.
-const base = process.env.RADAR_BASE || 'http://127.0.0.1:8000';
+const base = process.env.RADAR_BASE || 'http://127.0.0.1:8000/soft';
 const key = process.env.RADAR_API_KEY;
 const [mode = 'targeted-current', source = 'all'] = process.argv.slice(2);
 if (!key) throw new Error('Set RADAR_API_KEY first');
@@ -7,7 +7,7 @@ if (!['all', 'tencent', 'qihoo360', 'lenovo'].includes(source)) throw new Error(
 if (!['targeted-current', 'targeted-updates', 'source-updates', 'discoveries', 'changes'].includes(mode)) throw new Error('Invalid mode');
 if (mode === 'targeted-current' && source !== 'all') throw new Error('Source filter applies to event modes');
 const path = mode === 'targeted-current' ? 'targeted/software' : mode === 'targeted-updates' ? 'targeted/updates' : 'events';
-const url = new URL(`/api/v1/open/${path}`, base);
+const url = new URL(`${base.replace(/\/$/, "")}/api/v1/open/${path}`);
 url.searchParams.set('limit', '500');
 if (mode !== 'targeted-current') {
   if (mode === 'changes') {

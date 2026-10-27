@@ -1,0 +1,34 @@
+"""Regression tests for serving the application under a URL prefix."""
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from app.config import Settings
+from app.main import app as application
+
+
+@pytest.mark.asyncio
+async def test_prefixed_page_docs_and_open_api():
+    parent = FastAPI()
+    parent.mount('/soft', application)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=parent), base_url='http://testserver') as client:
+        login = await client.get('/soft/login')
+        assert login.status_code == 200
+        assert 'content="/soft"' in login.text
+        assert 'src="/soft/static/login.js"' in login.text
+        assert (await client.get('/soft/static/login.js')).status_code == 200
+        docs = await client.get('/soft/docs')
+        assert 'data-openapi-url="/soft/openapi.json"' in docs.text
+        assert 'href="/soft/static/vendor/swagger-ui/swagger-ui.css"' in docs.text
+        assert {'url': '/soft'} in (await client.get('/soft/openapi.json')).json()['servers']
+        assert (await client.get('/soft/api/v1/ping')).status_code == 200
+        assert (await client.get('/api/v1/ping')).status_code == 404
+
+
+def test_prefix_configuration_validation():
+    assert Settings(app_root_path='/soft/').app_root_path == '/soft'
+    assert Settings(app_root_path='').app_root_path == ''
+    with pytest.raises(ValueError):
+        Settings(app_root_path='soft')
+    with pytest.raises(ValueError):
+        Settings(app_root_path='/soft/../other')

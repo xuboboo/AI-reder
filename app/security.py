@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from starlette._utils import get_route_path
+
 import base64
 import hashlib
 import hmac
@@ -176,7 +178,7 @@ async def get_current_user(
     x_api_key: Annotated[str | None, Header()] = None,
     radar_access: Annotated[str | None, Cookie(alias=COOKIE_NAME)] = None,
 ) -> User:
-    if request is not None and request.url.path.startswith('/api/v1/open/business/'):
+    if request is not None and get_route_path(request.scope).startswith('/api/v1/open/business/'):
         user = getattr(request.state,'open_business_user',None)
         if user is None:
             raise HTTPException(status_code=403,detail='必须通过开放业务 API 权限校验')

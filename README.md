@@ -29,10 +29,10 @@ python -c "import secrets; [print(secrets.token_urlsafe(48)) for _ in range(6)]"
 docker compose config --quiet
 docker compose up -d --build
 docker compose ps -a
-curl --fail http://127.0.0.1:8000/api/v1/ready
+curl --fail http://127.0.0.1:8000/soft/api/v1/ready
 ```
 
-Open `http://127.0.0.1:8000`.
+Open `http://127.0.0.1:8000/soft`.
 
 For a fresh Linux server, follow the [server deployment walkthrough (Chinese)](docs/SERVER_DEPLOYMENT.md): Docker installation, cloud firewall, DNS, HTTPS, backups and restart acceptance.
 

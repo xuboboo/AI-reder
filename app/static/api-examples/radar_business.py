@@ -52,11 +52,11 @@ def main():
     parser.add_argument('--output',help='Save JSON or binary response to this file')
     parser.add_argument('--poll',action='store_true',help='GET a task/search/import detail until terminal, for at most 5 minutes')
     args=parser.parse_args()
-    base=os.environ.get('RADAR_BASE','http://127.0.0.1:8000').rstrip('/')
+    base=os.environ.get('RADAR_BASE','http://127.0.0.1:8000/soft').rstrip('/')
     key=os.environ.get('RADAR_API_KEY','')
     url=urlsplit(base)
-    if not key or url.scheme not in ('http','https') or not url.netloc or url.path or url.query or url.fragment or url.username:
-        parser.error('Set RADAR_API_KEY and root RADAR_BASE URL')
+    if not key or url.scheme not in ('http','https') or not url.netloc or url.query or url.fragment or url.username:
+        parser.error('Set RADAR_API_KEY and RADAR_BASE URL including its application prefix')
     if args.json_file and args.upload: parser.error('Choose JSON or multipart upload')
     if args.poll and args.method!='GET': parser.error('--poll supports GET only')
     payload=json.loads(Path(args.json_file).read_text(encoding='utf-8-sig')) if args.json_file else None

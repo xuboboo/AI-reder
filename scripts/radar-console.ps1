@@ -15,7 +15,7 @@ $urlFile = Join-Path (Get-Location) "logs\tunnel-url.txt"
 
 function Test-Api {
     try {
-        $r = Invoke-WebRequest -Uri "http://127.0.0.1:8000/api/v1/health" -UseBasicParsing -TimeoutSec 5
+        $r = Invoke-WebRequest -Uri "http://127.0.0.1:8000/soft/api/v1/health" -UseBasicParsing -TimeoutSec 5
         return $r.StatusCode -eq 200
     } catch { return $false }
 }
@@ -23,7 +23,7 @@ function Test-Api {
 function Test-PublicUrl([string]$url) {
     # 严格 5 秒联网验证；失败只提示，不影响主流程
     try {
-        $req = [System.Net.HttpWebRequest]::Create("$url/api/v1/ready")
+        $req = [System.Net.HttpWebRequest]::Create("$url/soft/api/v1/ready")
         $req.Timeout = 5000
         $req.ReadWriteTimeout = 5000
         $resp = $req.GetResponse()
@@ -100,7 +100,7 @@ while ($true) {
             $publicUrl = $current
             if ($old) {
                 Write-Host "" 
-                Write-Host "（公网地址已更新：$publicUrl）" -ForegroundColor Magenta
+                Write-Host "（公网地址已更新：$publicUrl/soft/）" -ForegroundColor Magenta
             }
         }
     }
@@ -110,9 +110,9 @@ while ($true) {
     Write-Host "  PC Software Radar 运行状态  $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -ForegroundColor Cyan
     Write-Host "========================================" -ForegroundColor Cyan
     Write-Host ""
-    Write-Host "本机地址：http://127.0.0.1:8000" -ForegroundColor White
+    Write-Host "本机地址：http://127.0.0.1:8000/soft/" -ForegroundColor White
     if ($publicUrl) {
-        Write-Host "公网地址：$publicUrl" -ForegroundColor Green
+        Write-Host "公网地址：$publicUrl/soft/" -ForegroundColor Green
         if (Test-PublicUrl $publicUrl) {
             Write-Host "公网访问：可用（ready 200）" -ForegroundColor Green
         } else {
