@@ -1279,6 +1279,12 @@ html[data-theme="dark"] .login-submit i { border-color: rgba(6, 40, 61, .4); bor
 }
 
 /* 动效降级 */
+.api-example-code { margin: 16px 0; padding: 18px; border-radius: 10px; background: var(--bg); color: var(--text); overflow: auto; white-space: pre; font: 13px/1.7 Consolas, monospace; }
+#api-integration-guide .filter-bar label { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 180px; }
+#api-integration-guide .filter-bar select { width: 100%; }
+#api-integration-guide .filter-bar { align-items: flex-end; }
+#api-integration-guide .quick-actions { padding: 0 18px 14px; flex-wrap: wrap; }
+.api-example-code code { background: transparent; padding: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .nav-sub { transition: none; }

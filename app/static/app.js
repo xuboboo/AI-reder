@@ -1061,6 +1061,7 @@ async function enableApiKey(id){try{await api(`/api-keys/${id}/enable`,{method:'
 /* ===== 开放 API 管控（Key / 配额 / 调用日志） ===== */
 let apiConsoleSequence = 0;
 async function loadApiConsole(){
+  renderApiExample();
   const sequence = ++apiConsoleSequence;
   const [usage, logs, overview] = await Promise.all([
     api('/api-keys/usage'),
@@ -1076,6 +1077,26 @@ async function loadApiConsole(){
   renderApiKeyUsage(usage);
   renderApiLogs(logs);
 }
+function renderApiExample(){
+  const task=$('#api-example-task').value, source=$('#api-example-source').value;
+  const language=$('#api-example-language').value;
+  $('#api-example-source').disabled=task==='current';
+  const path=task==='current'?'targeted/software':task==='targeted'?'targeted/updates':'events';
+  const params=new URLSearchParams({limit:'500'});
+  if(task==='current')params.set('offset','0');
+  else {
+    params.set('event_type',task==='discoveries'?'store_first_seen':'store_version_changed');
+    params.set('cursor','start');
+    if(source!=='all')params.set('source',source);
+  }
+  const url=new URL(`/api/v1/open/${path}`,location.origin);
+  url.search=params.toString();
+  $('#api-example-code').textContent=language==='powershell'
+    ? `# 首次运行：$env:RADAR_API_KEY = Read-Host 'API Key'\n$headers = @{ 'X-API-Key' = $env:RADAR_API_KEY }\n$result = Invoke-RestMethod '${url.href}' -Headers $headers\n$result | ConvertTo-Json -Depth 12`
+    : `# 先从环境变量设置 RADAR_API_KEY\ncurl --fail-with-body '${url.href}' \\\n  -H "X-API-Key: $RADAR_API_KEY"`;
+}
+['#api-example-task','#api-example-source','#api-example-language'].forEach(selector=>$(selector).addEventListener('change',renderApiExample));
+$('#api-example-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('#api-example-code').textContent);toast('已复制调用示例','','success');}catch(e){toast('复制失败',e.message,'error');}});
 function apiLogParams(){
   const params = new URLSearchParams({limit:String(state.apiLogsLimit), offset:String(state.apiLogsOffset)});
   const key = $('#apilogs-key').value; const status = $('#apilogs-status').value; const path = $('#apilogs-path').value.trim();
@@ -1932,6 +1953,8 @@ async function refreshCatalogSources(){
         if(prev) sel.value=prev;
         if(id==='source-health-filter'&&state.selectedHealthSource) sel.value=state.selectedHealthSource;
       }
+      const exampleSource=$('#api-example-source');
+      if(exampleSource) exampleSource.innerHTML='<option value="all">全部三个来源</option>'+store.map(s=>`<option value="${escapeHtml(s.key)}">${escapeHtml(s.name)}</option>`).join('');
       const grid=$('#rule-sources-grid');
       if(grid){ grid.innerHTML=(data.extended||[]).map(s=>`<label><input type="checkbox" name="sources" value="${s.key}"> ${escapeHtml(s.short||s.name)}</label>`).join(''); }
     }catch(error){ console.warn('catalog sources refresh failed',error); }

@@ -554,6 +554,7 @@ class OpenListingOut(ORMModel):
     software_id: str | None
     first_seen_at: datetime
     last_seen_at: datetime
+    detail_verified_at: datetime | None = None
 
 
 class OpenListingDetailOut(OpenListingOut):
@@ -686,6 +687,7 @@ class OpenPage(BaseModel):
     offset: int | None = None
     next_cursor: str | None = None
     latest_cursor: str | None = None
+    resume_cursor: str | None = Field(default=None, description="游标模式中本页最后已交付事件的断点；处理整页成功后保存，空页保留请求游标。offset 模式为 null")
     has_more: bool = False
     items: list[Any]
 
@@ -697,12 +699,15 @@ class OpenTargetedMatchOut(BaseModel):
     """一个名单条目在某来源的绑定与当前版本快照。"""
 
     source: str
+    listing_id: str | None = None
+    software_id: str | None = None
     store_item_id: str
     name: str
     version_claimed: str | None
     is_active: bool
     detail_url: str | None = None
     match_type: str = "exact"
+    detail_verified_at: datetime | None = None
 
 
 class OpenTargetedSoftwareOut(BaseModel):

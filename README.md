@@ -2,6 +2,8 @@
 
 Current audit and verification: [docs/AUDIT_20261011.md](docs/AUDIT_20261011.md), [VALIDATION.md](VALIDATION.md).
 
+External integration: [Open API guide (Chinese)](docs/OPEN_API_GUIDE.md), with tested batch queries, event checkpoints, real responses, and downloadable Python/Node.js examples. The same guide and Swagger UI are available under the Open API console.
+
 A self-hosted, multi-workspace PC software discovery, version-monitoring, evidence, review and notification platform.
 
 It supports:

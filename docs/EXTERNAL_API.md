@@ -1,4 +1,6 @@
-# PC Software Radar 开放数据 API 标准文档（v1）
+# PC Software Radar 开放数据 API 扩展参考与历史实测（v1）
+
+> 2026-10-27：当前接入方式、批量查询、增量断点和可运行示例以 [标准接入文档](OPEN_API_GUIDE.md) 为准，管理后台“开放 API 管控”提供同一文档的 HTML、Swagger 和下载示例。本文保留早期字段/订阅扩展说明及带日期的历史实测；历史响应不是当前运行实例状态。新增 entry_ids、listing_id、detail_verified_at、resume_cursor 和 cursor=start 详见标准文档。旧增量配方中的 latest_cursor 不应用作未消费页面的断点，请使用下载示例中的 resume_cursor。
 
 状态：正式对外文档（v1）。契约设计依据 `docs/EXTERNAL_API_DESIGN.md`；实现见 `app/open_api.py` 与 `app/external_api.py`。**本文所有响应示例均为真实抓取**（来源见「0.2 示例来源」），未做任何手工修饰；读者按本文操作即可调通，无需阅读代码。
 
@@ -56,13 +58,7 @@
 | 本机 | `http://127.0.0.1:8000` | 生产 API 实例（`uvicorn app.main:app`） |
 | 公网隧道 | 以 `logs/tunnel-url.txt` 实时内容为准 | Cloudflare trycloudflare 隧道，见下 |
 
-**本机 8000 的当前状态（2026-10-20 实测，务必知悉）**：开放 API 路由已合入代码（提交 c95d005 及后续），但正在运行的生产进程启动早于这些提交，**尚未加载开放路由**——实测 `GET http://127.0.0.1:8000/api/v1/ping`、`GET /openapi.json`、`GET /api/v1/open/meta` 均返回 404。路由在运维执行一次受控重启后生效（重启窗口与上线前检查清单见 `docs/EXTERNAL_API_DESIGN.md` 第 2 节；**任何人不得擅自重启或杀掉该进程**）。受控重启完成前，联调请自建独立实例：
-
-```bash
-# 自建联调实例（独立端口 + 独立 SQLite，绝不触碰生产进程与生产库）
-DATABASE_URL="sqlite+aiosqlite:///C:/tmp/api_dev.sqlite3" \
-  .venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8200
-```
+2026-10-27 当前本机实例已加载开放 API，真实调用验证见 [标准接入文档](OPEN_API_GUIDE.md) 与管控页“真实调用记录”。2026-10-20 的未重启、接口 404 是已解决的历史状态，不应再据此判断当前可用性。
 
 **公网隧道**：隧道 URL **会变**（trycloudflare 每次重建隧道都会生成新随机域名），唯一权威来源是项目根目录的 `logs/tunnel-url.txt`。调用前先读该文件：
 
@@ -1002,86 +998,27 @@ Content-Type: application/json
 | `has_more` | bool | 是否还有下一页 |
 | `items` | array | 当前页数据 |
 | `next_cursor` | string \| null | offset 模式恒 `null`；cursor 模式见下 |
-| `latest_cursor` | string \| null | 数据集当前末尾的增量游标（首次同步的记账起点）。非事件端点恒为 `null`；事件类端点**恒有值**（含零新事件的追平轮询，v1.2 修复后口径，见 §8.2） |
+| `latest_cursor` | string \| null | 当前过滤集末尾的高水位；过滤集为空时为 null。不是本页消费断点，见 §8.2。 |
+| `resume_cursor` | string \| null | cursor 模式中已交付页末断点；空页保留请求游标。offset 模式为 null。 |
 
 翻页：`offset += limit` 直到 `has_more=false`。越界参数显式报 422（不做静默 clamp）；`offset` 超出总数返回空页 `items=[]`、`has_more=false`、HTTP 200（实测）。offset 模式是浏览语义：翻页期间数据变化不保证快照一致，增量语义一律走 cursor。
 
-### 8.2 增量游标（事件流专用）
+### 8.2 增量游标（2026-10-27 当前契约）
 
-任一事件端点（`/events`、`/targeted/updates`、`/listings/{id}/events`、`/software/{id}/events`）带 `cursor` 参数即进入增量模式：
+首次完整事件同步传 `cursor=start`，后续传服务端返回的 `resume_cursor`。cursor 模式按 `(created_at, id)` 升序，total/offset 为 null，limit 仍为 1–500。处理完本页并成功入库后，保存 resume_cursor；has_more=true 时立即继续，false 时结束本轮，下一轮仍使用已保存断点。
 
-- 游标是**不透明字符串**，请原样回传，不要解析或自行构造（解析失败 → `400 invalid_cursor`）。无服务端状态、无 TTL。
-- 恢复谓词为 `(created_at, id) 严格大于`（微秒精度），保证**不漏不重**，同微秒事件也不重放。
-- 增量模式响应中 `total` 与 `offset` 为 `null`（避免大范围 count），`has_more` 表示是否还有增量，`next_cursor` 为下一页游标（追平后为 `null`）。
+`latest_cursor` 是数据集查询末尾，不能作为尚未消费完页面的断点。空页的 resume_cursor 保留请求游标；latest_cursor 可能有值，整个过滤集为空时为 null。历史版本曾有追平时 latest_cursor 丢失的问题，现已修复。
 
-**追平行为与游标保持规则（v1.2 修复后口径）**
-
-| cursor 请求的结果 | `next_cursor` | `latest_cursor` | 消费方动作 |
-| --- | --- | --- | --- |
-| 返回了事件，还有更多（`has_more=true`） | 有值 | 有值 | 用 `next_cursor` 立即继续拉下一页 |
-| 返回了事件，且已追平（`has_more=false`） | `null` | **有值** | 本地游标更新为 `latest_cursor` |
-| **零新事件（完全追平，`items=[]`）** | `null` | **有值（= 数据集末尾，通常等于你刚用的游标）** | 本地游标可保持或直接采用响应中的 `latest_cursor` |
-
-关键规则：**游标无服务端状态、无 TTL，恢复谓词是严格大于，重放旧游标不会重复推送已读事件**。v1.2 修复了 cursor 模式下追平轮询 `latest_cursor` 误返回 `null` 的记账缺陷（此前 v1.1 曾按该缺陷口径改写过本节；修复后追平响应始终携带数据集末尾游标，消费方两种保存策略都成立）。
-
-真实追平响应（实测，独立实例：记账 `latest_cursor` 后零新事件再拉）：
-
-```json
-// GET /api/v1/open/events?cursor=<已追平的游标>&limit=50 → HTTP/1.1 200 OK（实测）
-{
-  "generated_at": "2026-10-19T23:37:26.775391Z",
-  "total": null,
-  "limit": 50,
-  "offset": null,
-  "next_cursor": null,
-  "latest_cursor": null,
-  "has_more": false,
-  "items": []
-}
-```
-
-**实测**（同一实例：取 `latest_cursor` 记账 → 新事件落库 → 带 cursor 拉增量，只返回新事件）：
-
-```json
-// GET /api/v1/open/events?cursor=djE6MTc5MjQxMzAw…NDI=&limit=50 → HTTP/1.1 200 OK（实测）
-{
-  "generated_at": "2026-10-19T22:28:17.946367Z",
-  "total": null,
-  "limit": 50,
-  "offset": null,
-  "next_cursor": null,
-  "latest_cursor": "djE6MTc5MjQxNDgwMDAwMDAwMDpiYjIyY2MzMy1kZDQ0LTRlNTUtOWY2Ni0wYTExMjIzMzQ0MDc=",
-  "has_more": false,
-  "items": [
-    {
-      "id": "bb22cc33-dd44-4e55-9f66-0a1122334407",
-      "event_type": "store_version_changed",
-      "old_version": "1.6.0",
-      "new_version": "1.6.1",
-      "changed_fields": ["version_claimed"],
-      "created_at": "2026-10-19T13:00:00Z",
-      "evidence_id": null,
-      "listing": { "source": "qihoo360", "name": "Cherry Studio", "…": "…" }
-    }
-  ]
-}
-```
+游标按事件记录时间排序，不是提交序号。名单补绑定、名称过滤变化、延迟提交和历史回灌等完整性限制及回补策略见 [标准接入文档 §7](OPEN_API_GUIDE.md#7-分页与可靠增量消费)。
 
 ### 8.3 增量同步配方（推荐实现）
 
-```text
-1. 首次全量：GET /api/v1/open/events?limit=500&offset=0 按 offset 翻页（offset += 本页条数）
-   直到 has_more=false，记下最后一页响应的 latest_cursor 作为增量起点。
-   （offset 模式没有 next_cursor——翻页只看 has_more，不要用游标语义循环首次全量。）
-2. 增量轮询（建议 ≥5 分钟一次）：GET /api/v1/open/events?cursor=<本地保存的游标>&limit=500
-   - has_more=true            → 用 next_cursor 立即继续拉下一页，拉完取最新 latest_cursor
-   - 有事件且已追平            → 本地游标更新为 latest_cursor
-   - items=[]（零新事件）      → 本地游标保持不变（响应不含任何游标，切勿置空）
-3. 全程按 event.id 幂等去重；store_disappeared 事件 → 据内嵌 listing 摘要下架本地数据
-4. 游标丢失或落后过多（>7 天）→ 回到第 1 步重新全量
-```
+1. 首次从 cursor=start 进入升序消费，避免用倒序 offset 全量浏览作为同步断点。
+2. 按 event.id 幂等写入本页数据，和保存 resume_cursor 使用同一数据库事务。
+3. has_more=true 时继续当前流，false 时结束本轮，下一次从保存断点续拉。
+4. 每条过滤流独立保存断点，变更名单范围后回补新增绑定的历史；定期重叠扫描以覆盖延迟提交等情况。
 
-> 常见错误：把「保存 `next_cursor or latest_cursor`」当作通用规则。零新事件的追平响应两者**皆为 `null`**，照此实现游标会周期性丢失、轮询退化为反复全量重拉（浪费配额；`event.id` 幂等去重可保证不出数据错误）。正确做法是上表第三行的「空页保持原游标」。
+可运行实现见 [Python 下载示例](../app/static/api-examples/radar_sync.py)，包含分页、有限重试、SQLite 事务与重放去重。参数和实测结果见 [标准接入文档](OPEN_API_GUIDE.md)。
 
 ---
 
@@ -1156,127 +1093,31 @@ curl -s -H "X-API-Key: $KEY" -o snapshot.html -D - \
   "$BASE/api/v1/open/evidence/<evidence_id>/content"
 ```
 
-### 10.2 Python（httpx）
+### 10.2 Python（标准库批量同步）
 
-```python
-import httpx
+从“开放 API 管控”下载 radar_sync.py，先设置 RADAR_BASE、RADAR_API_KEY，然后执行：
 
-BASE = "http://127.0.0.1:8000"       # 或 open("logs/tunnel-url.txt").read().strip()
-KEY = "psr_…"                        # 签发时保存的明文 Key；不要写进代码库
-HEADERS = {"X-API-Key": KEY}
-
-
-def handle(event: dict) -> None:
-    if event["event_type"] == "store_disappeared":
-        ...  # 按 event["listing"] 下架本地数据（详情端点已 404）
-    ...      # 按 event["id"] 幂等入库
-
-
-def full_sync(client: httpx.Client) -> str | None:
-    """首次全量：offset 翻页（offset 模式没有 next_cursor，翻页只看 has_more）。"""
-    offset = 0
-    while True:
-        body = client.get(f"{BASE}/api/v1/open/events", headers=HEADERS,
-                          params={"limit": 500, "offset": offset}).json()
-        for event in body["items"]:
-            handle(event)
-        if not body["has_more"]:
-            return body["latest_cursor"]           # 数据集末尾游标 = 增量起点
-        offset += len(body["items"])
-
-
-def incremental_sync(client: httpx.Client, cursor: str) -> str:
-    """增量轮询。游标保存在调用方：只在拿到非空游标时更新，空页保持原游标。"""
-    body = client.get(f"{BASE}/api/v1/open/events", headers=HEADERS,
-                      params={"limit": 500, "cursor": cursor}).json()
-    for event in body["items"]:
-        handle(event)
-    if body["next_cursor"]:                        # 还有下一页：立即继续
-        return incremental_sync(client, body["next_cursor"])
-    if body["items"] and body["latest_cursor"]:    # 拿到事件且已追平：推进到末尾
-        return body["latest_cursor"]
-    return cursor                                  # 零新事件（items=[]）：保持原游标
-
-
-with httpx.Client(timeout=30) as client:
-    # 健康检查 + 配额观察
-    print(client.get(f"{BASE}/api/v1/ping").json())
-    r = client.get(f"{BASE}/api/v1/open/meta", headers=HEADERS)
-    print("quota:", r.headers["X-RateLimit-Remaining"], "/", r.headers["X-RateLimit-Limit"])
-
-    saved_cursor = full_sync(client)               # 首次全量
-    # 此后周期性增量（建议 ≥5 分钟一次）：
-    saved_cursor = incremental_sync(client, saved_cursor)
-
-    # 统一错误封装示例
-    r = client.get(f"{BASE}/api/v1/open/listings/not-exist", headers=HEADERS)
-    if r.status_code == 404:
-        print(r.json()["detail"]["code"])          # listing_not_found
+```bash
+python radar_sync.py --mode targeted-current --output targeted-current.json
+python radar_sync.py --mode targeted-updates --state radar-sync.sqlite3
+python radar_sync.py --mode source-updates --state radar-sync.sqlite3
+python radar_sync.py --mode discoveries --source lenovo --state radar-sync.sqlite3
 ```
 
-### 10.3 JavaScript（fetch）
+完整源代码：[radar_sync.py](../app/static/api-examples/radar_sync.py)。脚本支持重复 --entry-id、固定 --since/--until 和 --reset。不要再使用旧版“最后一页 latest_cursor”同步写法；当前已消费断点是 resume_cursor。
 
-> 本 API 不开 CORS，示例适用于 **Node.js 18+ 或其它服务端运行时**（服务器侧集成、同源后端），不适用于浏览器跨域直连。
+### 10.3 JavaScript（Node.js 18+）
 
-```javascript
-const BASE = "http://127.0.0.1:8000";        // 或 (await fs.readFile("logs/tunnel-url.txt","utf8")).trim()
-const KEY = process.env.RADAR_API_KEY;       // 从环境变量读取，不要硬编码
+从“开放 API 管控”下载 radar_query.mjs，使用相同环境变量：
 
-async function api(path, params) {
-  const url = new URL(path, BASE);
-  Object.entries(params ?? {}).forEach(([k, v]) => url.searchParams.set(k, v));
-  const resp = await fetch(url, { headers: { "X-API-Key": KEY } });
-  if (resp.status === 429) {                 // 按 Retry-After 退避后重试
-    const retryAfter = Number(resp.headers.get("Retry-After") ?? 60) * 1000;
-    await new Promise((r) => setTimeout(r, retryAfter));
-    return api(path, params);
-  }
-  if (!resp.ok) {
-    const body = await resp.json();          // 统一错误封装 {detail:{code,message}}
-    throw new Error(`${resp.status} ${body.detail.code}: ${body.detail.message}`);
-  }
-  return resp.json();
-}
-
-function handle(event) {
-  if (event.event_type === "store_disappeared") {
-    // event.listing 是该条目终态字段（详情端点已 404）
-  }
-  // 按 event.id 幂等入库
-}
-
-// 首次全量：offset 翻页（offset 模式没有 next_cursor，翻页只看 has_more）
-async function fullSync() {
-  let offset = 0;
-  for (;;) {
-    const page = await api("/api/v1/open/events", { limit: "500", offset: String(offset) });
-    page.items.forEach(handle);
-    if (!page.has_more) return page.latest_cursor;   // 数据集末尾游标 = 增量起点
-    offset += page.items.length;
-  }
-}
-
-// 增量轮询。游标保存在调用方：只在拿到非空游标时更新，空页（items=[]）保持原游标。
-async function incrementalSync(cursor) {
-  let saved = cursor;
-  for (;;) {
-    const page = await api("/api/v1/open/events", { limit: "500", cursor: saved });
-    page.items.forEach(handle);
-    if (page.next_cursor) { saved = page.next_cursor; continue; }
-    if (page.items.length > 0 && page.latest_cursor) return page.latest_cursor;
-    return saved;                            // 零新事件：保持原游标
-  }
-}
-
-// 首次全量 + 周期增量
-(async () => {
-  let cursor = await fullSync();
-  while (true) {
-    await new Promise((r) => setTimeout(r, 5 * 60 * 1000));  // ≥5 分钟
-    cursor = await incrementalSync(cursor);
-  }
-})();
+```bash
+node radar_query.mjs targeted-current
+node radar_query.mjs targeted-updates
+node radar_query.mjs source-updates qihoo360
+node radar_query.mjs discoveries lenovo
 ```
+
+完整源代码：[radar_query.mjs](../app/static/api-examples/radar_query.mjs)。示例只查询一页；处理完页面后可通过 RADAR_CURSOR 提供上次的 resume_cursor。需要自动全量、断点持久化和重试时使用 Python 示例。
 
 ---
 

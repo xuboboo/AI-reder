@@ -1,0 +1,1786 @@
+{
+  "verified_at": "2026-10-27T07:16:52.889559+00:00",
+  "base_url": "http://127.0.0.1:8000",
+  "temporary_key_revoked": true,
+  "notes": "真实 HTTP 响应，分页大小用于抽样；不包含 API Key；证据原文仅记录大小与校验和。",
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/api/v1/ping",
+      "query": {},
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-request-id": "ef3b407581254391abfeeb0fc71a1e1a"
+      },
+      "body": {
+        "pong": true,
+        "version": "6.0.2",
+        "generated_at": "2026-10-27T07:16:48.260881Z"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/meta",
+      "query": {},
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2999",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "79e23e261b734ba489edfd34219ccff1"
+      },
+      "body": {
+        "app_name": "PC Software Radar",
+        "app_version": "6.0.2",
+        "auth": "X-API-Key 或 Authorization: Bearer <psr_ 开头的 API Key>",
+        "rate_limit_per_hour": 1200,
+        "endpoints": [
+          "/api/v1/ping",
+          "/api/v1/open/meta",
+          "/api/v1/open/sources",
+          "/api/v1/open/listings",
+          "/api/v1/open/listings/{listing_id}",
+          "/api/v1/open/listings/{listing_id}/events",
+          "/api/v1/open/events",
+          "/api/v1/open/software",
+          "/api/v1/open/software/{software_id}",
+          "/api/v1/open/software/{software_id}/events",
+          "/api/v1/open/targeted/software",
+          "/api/v1/open/targeted/updates",
+          "/api/v1/open/targeted/summary",
+          "/api/v1/open/evidence/{evidence_id}",
+          "/api/v1/open/evidence/{evidence_id}/content",
+          "/api/v1/open/subscriptions",
+          "/api/v1/open/subscriptions/{subscription_id}",
+          "/api/v1/open/subscriptions/{subscription_id}/test"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/sources",
+      "query": {},
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2998",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "4654700ca4a340c8bc27e65707d9ecf5"
+      },
+      "body": [
+        {
+          "source": "tencent",
+          "name": "腾讯软件中心",
+          "short_name": "腾讯",
+          "health_status": "healthy",
+          "last_success_at": "2026-10-27T04:53:06.597430Z",
+          "consecutive_failures": 0
+        },
+        {
+          "source": "qihoo360",
+          "name": "360 软件开放平台",
+          "short_name": "360",
+          "health_status": "healthy",
+          "last_success_at": "2026-10-27T05:18:39.999003Z",
+          "consecutive_failures": 0
+        },
+        {
+          "source": "lenovo",
+          "name": "联想应用商店",
+          "short_name": "联想",
+          "health_status": "healthy",
+          "last_success_at": "2026-10-27T06:52:29.391024Z",
+          "consecutive_failures": 0
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/targeted/summary",
+      "query": {},
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2997",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "62af9265c30c4c96b6b4a2e5dbb70eec"
+      },
+      "body": {
+        "entries": 208,
+        "active_entries": 208,
+        "matched_listings": 247,
+        "unmatched_names": 89,
+        "updates_24h": 3,
+        "updates_7d": 17,
+        "updates_24h_by_source": {
+          "lenovo": 2,
+          "qihoo360": 1
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/targeted/software",
+      "query": {
+        "limit": 2
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2996",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "f006fe2e865e4d24a7469cd0f947e2df"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:48.508754Z",
+        "total": 208,
+        "limit": 2,
+        "offset": 0,
+        "next_cursor": null,
+        "latest_cursor": null,
+        "resume_cursor": null,
+        "has_more": true,
+        "items": [
+          {
+            "id": "089c2f57-cac4-40eb-9b1e-f9b52847b45a",
+            "name": "谷歌浏览器",
+            "aliases": [],
+            "created_at": "2026-10-20T13:07:56.157218Z",
+            "is_active": true,
+            "matches": [
+              {
+                "source": "lenovo",
+                "listing_id": "985c1f9e-2ce1-4124-843d-96bce0899dc1",
+                "software_id": "52ba4a6c-3ba2-42c0-a504-588a7f8407e5",
+                "store_item_id": "2661",
+                "name": "谷歌浏览器 稳定版",
+                "version_claimed": "153.0.8010.37",
+                "is_active": true,
+                "detail_url": "https://lestore.lenovo.com/detail/2661",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T06:54:34.956448Z"
+              },
+              {
+                "source": "lenovo",
+                "listing_id": "f2d0cb72-1a83-46ad-b78e-6f079cdcafba",
+                "software_id": "fb476017-9bdb-4b1b-81e8-43e7af908fd7",
+                "store_item_id": "21258",
+                "name": "谷歌浏览器 稳定版(64位)",
+                "version_claimed": "156.0.8078.48",
+                "is_active": true,
+                "detail_url": "https://lestore.lenovo.com/detail/21258",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T06:53:12.553212Z"
+              },
+              {
+                "source": "lenovo",
+                "listing_id": "22252c4e-935d-4001-beed-4fef77989503",
+                "software_id": "79dacb3e-9e5e-43e7-8ba9-da9705ce498f",
+                "store_item_id": "L123044",
+                "name": "谷歌浏览器(ARM64)",
+                "version_claimed": "155.0.8059.40",
+                "is_active": true,
+                "detail_url": "https://lestore.lenovo.com/detail/L123044",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T07:09:24.985141Z"
+              },
+              {
+                "source": "tencent",
+                "listing_id": "19aec941-da72-4213-b30d-e4b34aec2fb7",
+                "software_id": "52ba4a6c-3ba2-42c0-a504-588a7f8407e5",
+                "store_item_id": "21258",
+                "name": "谷歌浏览器 稳定版",
+                "version_claimed": "151.0.7922.109",
+                "is_active": true,
+                "detail_url": "https://pc.qq.com/detail/18/detail_21258.html",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T06:50:20.314824Z"
+              },
+              {
+                "source": "tencent",
+                "listing_id": "a418696d-fed0-4aa2-ad70-332dae882d6c",
+                "software_id": "52ba4a6c-3ba2-42c0-a504-588a7f8407e5",
+                "store_item_id": "2661",
+                "name": "谷歌浏览器 稳定版",
+                "version_claimed": "153.0.8010.37",
+                "is_active": true,
+                "detail_url": "https://pc.qq.com/detail/1/detail_2661.html",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T06:50:20.300787Z"
+              },
+              {
+                "source": "tencent",
+                "listing_id": "24353def-8250-43b2-bab3-a3113a6ab412",
+                "software_id": "52ba4a6c-3ba2-42c0-a504-588a7f8407e5",
+                "store_item_id": "30599",
+                "name": "谷歌浏览器 稳定版",
+                "version_claimed": "109.0.5414.120",
+                "is_active": true,
+                "detail_url": "https://pc.qq.com/detail/19/detail_30599.html",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T05:09:21.685872Z"
+              },
+              {
+                "source": "tencent",
+                "listing_id": "628f1fee-d34b-42b7-9ec8-bb23d2decf44",
+                "software_id": "52ba4a6c-3ba2-42c0-a504-588a7f8407e5",
+                "store_item_id": "30598",
+                "name": "谷歌浏览器 稳定版",
+                "version_claimed": "109.0.5414.120",
+                "is_active": false,
+                "detail_url": "https://pc.qq.com/detail/18/detail_30598.html",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T05:09:56.911734Z"
+              }
+            ],
+            "last_update_at": "2026-10-22T07:05:18.650424Z"
+          },
+          {
+            "id": "49dc339b-01b3-4cbd-aec6-08564822ba54",
+            "name": "抖音",
+            "aliases": [
+              "抖音电脑版"
+            ],
+            "created_at": "2026-10-20T13:07:56.158846Z",
+            "is_active": true,
+            "matches": [
+              {
+                "source": "lenovo",
+                "listing_id": "72967862-8c4d-4329-b315-0564ba2f333e",
+                "software_id": "5d6c6943-2901-4582-967d-81afe177c0df",
+                "store_item_id": "L106068",
+                "name": "抖音",
+                "version_claimed": "8.7.0",
+                "is_active": true,
+                "detail_url": "https://lestore.lenovo.com/detail/L106068",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T06:54:32.936755Z"
+              },
+              {
+                "source": "lenovo",
+                "listing_id": "ca968307-819b-4875-b999-7bfdbbe9b91e",
+                "software_id": "5d6c6943-2901-4582-967d-81afe177c0df",
+                "store_item_id": "L120228",
+                "name": "抖音",
+                "version_claimed": "6.5.203",
+                "is_active": true,
+                "detail_url": "https://lestore.lenovo.com/detail/L120228",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T07:09:27.993619Z"
+              },
+              {
+                "source": "qihoo360",
+                "listing_id": "299b8917-4378-4330-90a2-6e90716b2148",
+                "software_id": "5d6c6943-2901-4582-967d-81afe177c0df",
+                "store_item_id": "2000004651",
+                "name": "抖音",
+                "version_claimed": "8.7.0",
+                "is_active": true,
+                "detail_url": "https://baoku.360.cn/xtgj/2000004651.html",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T06:04:33.234668Z"
+              },
+              {
+                "source": "tencent",
+                "listing_id": "73ef73ff-f3af-4c8e-88cc-f3a15fccbec6",
+                "software_id": "5d6c6943-2901-4582-967d-81afe177c0df",
+                "store_item_id": "24239",
+                "name": "抖音",
+                "version_claimed": "8.7.0",
+                "is_active": true,
+                "detail_url": "https://pc.qq.com/detail/19/detail_24239.html",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T06:10:48.005334Z"
+              }
+            ],
+            "last_update_at": "2026-09-23T10:52:21.588417Z"
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/targeted/software",
+      "query": [
+        [
+          "entry_ids",
+          "089c2f57-cac4-40eb-9b1e-f9b52847b45a"
+        ],
+        [
+          "entry_ids",
+          "49dc339b-01b3-4cbd-aec6-08564822ba54"
+        ],
+        [
+          "limit",
+          500
+        ]
+      ],
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2995",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "c677a8fc7fc447f68d29addbe8a4dafe"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:48.533754Z",
+        "total": 2,
+        "limit": 500,
+        "offset": 0,
+        "next_cursor": null,
+        "latest_cursor": null,
+        "resume_cursor": null,
+        "has_more": false,
+        "items": [
+          {
+            "id": "089c2f57-cac4-40eb-9b1e-f9b52847b45a",
+            "name": "谷歌浏览器",
+            "aliases": [],
+            "created_at": "2026-10-20T13:07:56.157218Z",
+            "is_active": true,
+            "matches": [
+              {
+                "source": "lenovo",
+                "listing_id": "985c1f9e-2ce1-4124-843d-96bce0899dc1",
+                "software_id": "52ba4a6c-3ba2-42c0-a504-588a7f8407e5",
+                "store_item_id": "2661",
+                "name": "谷歌浏览器 稳定版",
+                "version_claimed": "153.0.8010.37",
+                "is_active": true,
+                "detail_url": "https://lestore.lenovo.com/detail/2661",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T06:54:34.956448Z"
+              },
+              {
+                "source": "lenovo",
+                "listing_id": "f2d0cb72-1a83-46ad-b78e-6f079cdcafba",
+                "software_id": "fb476017-9bdb-4b1b-81e8-43e7af908fd7",
+                "store_item_id": "21258",
+                "name": "谷歌浏览器 稳定版(64位)",
+                "version_claimed": "156.0.8078.48",
+                "is_active": true,
+                "detail_url": "https://lestore.lenovo.com/detail/21258",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T06:53:12.553212Z"
+              },
+              {
+                "source": "lenovo",
+                "listing_id": "22252c4e-935d-4001-beed-4fef77989503",
+                "software_id": "79dacb3e-9e5e-43e7-8ba9-da9705ce498f",
+                "store_item_id": "L123044",
+                "name": "谷歌浏览器(ARM64)",
+                "version_claimed": "155.0.8059.40",
+                "is_active": true,
+                "detail_url": "https://lestore.lenovo.com/detail/L123044",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T07:09:24.985141Z"
+              },
+              {
+                "source": "tencent",
+                "listing_id": "19aec941-da72-4213-b30d-e4b34aec2fb7",
+                "software_id": "52ba4a6c-3ba2-42c0-a504-588a7f8407e5",
+                "store_item_id": "21258",
+                "name": "谷歌浏览器 稳定版",
+                "version_claimed": "151.0.7922.109",
+                "is_active": true,
+                "detail_url": "https://pc.qq.com/detail/18/detail_21258.html",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T06:50:20.314824Z"
+              },
+              {
+                "source": "tencent",
+                "listing_id": "a418696d-fed0-4aa2-ad70-332dae882d6c",
+                "software_id": "52ba4a6c-3ba2-42c0-a504-588a7f8407e5",
+                "store_item_id": "2661",
+                "name": "谷歌浏览器 稳定版",
+                "version_claimed": "153.0.8010.37",
+                "is_active": true,
+                "detail_url": "https://pc.qq.com/detail/1/detail_2661.html",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T06:50:20.300787Z"
+              },
+              {
+                "source": "tencent",
+                "listing_id": "24353def-8250-43b2-bab3-a3113a6ab412",
+                "software_id": "52ba4a6c-3ba2-42c0-a504-588a7f8407e5",
+                "store_item_id": "30599",
+                "name": "谷歌浏览器 稳定版",
+                "version_claimed": "109.0.5414.120",
+                "is_active": true,
+                "detail_url": "https://pc.qq.com/detail/19/detail_30599.html",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T05:09:21.685872Z"
+              },
+              {
+                "source": "tencent",
+                "listing_id": "628f1fee-d34b-42b7-9ec8-bb23d2decf44",
+                "software_id": "52ba4a6c-3ba2-42c0-a504-588a7f8407e5",
+                "store_item_id": "30598",
+                "name": "谷歌浏览器 稳定版",
+                "version_claimed": "109.0.5414.120",
+                "is_active": false,
+                "detail_url": "https://pc.qq.com/detail/18/detail_30598.html",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T05:09:56.911734Z"
+              }
+            ],
+            "last_update_at": "2026-10-22T07:05:18.650424Z"
+          },
+          {
+            "id": "49dc339b-01b3-4cbd-aec6-08564822ba54",
+            "name": "抖音",
+            "aliases": [
+              "抖音电脑版"
+            ],
+            "created_at": "2026-10-20T13:07:56.158846Z",
+            "is_active": true,
+            "matches": [
+              {
+                "source": "lenovo",
+                "listing_id": "72967862-8c4d-4329-b315-0564ba2f333e",
+                "software_id": "5d6c6943-2901-4582-967d-81afe177c0df",
+                "store_item_id": "L106068",
+                "name": "抖音",
+                "version_claimed": "8.7.0",
+                "is_active": true,
+                "detail_url": "https://lestore.lenovo.com/detail/L106068",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T06:54:32.936755Z"
+              },
+              {
+                "source": "lenovo",
+                "listing_id": "ca968307-819b-4875-b999-7bfdbbe9b91e",
+                "software_id": "5d6c6943-2901-4582-967d-81afe177c0df",
+                "store_item_id": "L120228",
+                "name": "抖音",
+                "version_claimed": "6.5.203",
+                "is_active": true,
+                "detail_url": "https://lestore.lenovo.com/detail/L120228",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T07:09:27.993619Z"
+              },
+              {
+                "source": "qihoo360",
+                "listing_id": "299b8917-4378-4330-90a2-6e90716b2148",
+                "software_id": "5d6c6943-2901-4582-967d-81afe177c0df",
+                "store_item_id": "2000004651",
+                "name": "抖音",
+                "version_claimed": "8.7.0",
+                "is_active": true,
+                "detail_url": "https://baoku.360.cn/xtgj/2000004651.html",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T06:04:33.234668Z"
+              },
+              {
+                "source": "tencent",
+                "listing_id": "73ef73ff-f3af-4c8e-88cc-f3a15fccbec6",
+                "software_id": "5d6c6943-2901-4582-967d-81afe177c0df",
+                "store_item_id": "24239",
+                "name": "抖音",
+                "version_claimed": "8.7.0",
+                "is_active": true,
+                "detail_url": "https://pc.qq.com/detail/19/detail_24239.html",
+                "match_type": "exact",
+                "detail_verified_at": "2026-10-27T06:10:48.005334Z"
+              }
+            ],
+            "last_update_at": "2026-09-23T10:52:21.588417Z"
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/targeted/updates",
+      "query": {
+        "event_type": "store_version_changed",
+        "cursor": "start",
+        "limit": 1
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2994",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "662f52b4e2994880b9c6bb97bce0e0a2"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:48.567073Z",
+        "total": null,
+        "limit": 1,
+        "offset": null,
+        "next_cursor": "djE6MTc4ODU0MDAxMjM3MzExNzoyZDk5NzEzZS05ZmUzLTQ3N2YtOTNhOC0wOTZmNTBiMjRlMzY=",
+        "latest_cursor": "djE6MTc5MzA3NzQ1MjY4Njg1NDo5MTY1MjFlYi1hMTczLTQ4ODAtYjBkMS05NGJjYjkyNzJhZmU=",
+        "resume_cursor": "djE6MTc4ODU0MDAxMjM3MzExNzoyZDk5NzEzZS05ZmUzLTQ3N2YtOTNhOC0wOTZmNTBiMjRlMzY=",
+        "has_more": true,
+        "items": [
+          {
+            "id": "2d99713e-9fe3-477f-93a8-096f50b24e36",
+            "event_type": "store_version_changed",
+            "old_version": "1.20.0.202",
+            "new_version": "1.21.0.208",
+            "changed_fields": [
+              "version_claimed",
+              "store_date",
+              "description"
+            ],
+            "created_at": "2026-09-04T16:40:12.373117Z",
+            "evidence_id": "9c13fec6-53ef-454b-ae2e-097d46f7c7c4",
+            "listing": {
+              "id": "6a0a4f42-232b-4ac8-90ad-425bfc7f2d53",
+              "source": "lenovo",
+              "store_item_id": "L117002",
+              "name": "三角洲行动",
+              "publisher_claimed": null,
+              "version_claimed": "1.21.0.208",
+              "category": null,
+              "license_type": null,
+              "icon_url": "https://lsw-fast.lenovo.com.cn/appstore/normal/apps/5672-2025-11-06061316-1762423996055.png",
+              "detail_url": "https://lestore.lenovo.com/detail/L117002",
+              "software_id": "abb14099-2065-4ece-8d68-57f51e1bb9f0",
+              "first_seen_at": "2026-09-03T16:52:26.842652Z",
+              "last_seen_at": "2026-10-27T06:54:41.479664Z",
+              "detail_verified_at": "2026-10-27T06:54:41.479664Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/targeted/updates",
+      "query": [
+        [
+          "entry_ids",
+          "089c2f57-cac4-40eb-9b1e-f9b52847b45a"
+        ],
+        [
+          "entry_ids",
+          "49dc339b-01b3-4cbd-aec6-08564822ba54"
+        ],
+        [
+          "event_type",
+          "store_version_changed"
+        ],
+        [
+          "cursor",
+          "start"
+        ],
+        [
+          "limit",
+          1
+        ]
+      ],
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2993",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "78edeaafe6ba483594b9ff9d2fa555c9"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:48.595338Z",
+        "total": null,
+        "limit": 1,
+        "offset": null,
+        "next_cursor": "djE6MTc4ODU5NTY3NDM1MDc2MDo3YWE3ZDAzYS00NDU5LTQzMzAtYTk0YS03MGViNTY3N2ZjZmQ=",
+        "latest_cursor": "djE6MTc5MjY1MjcxODY1MDQyNDpjYTA5MWVlOS01MTIyLTRmNGUtYTg3NC1jZDQ5MTEzYzVkYjI=",
+        "resume_cursor": "djE6MTc4ODU5NTY3NDM1MDc2MDo3YWE3ZDAzYS00NDU5LTQzMzAtYTk0YS03MGViNTY3N2ZjZmQ=",
+        "has_more": true,
+        "items": [
+          {
+            "id": "7aa7d03a-4459-4330-a94a-70eb5677fcfd",
+            "event_type": "store_version_changed",
+            "old_version": "150.0.7871.187",
+            "new_version": "151.0.7922.109",
+            "changed_fields": [
+              "version_claimed"
+            ],
+            "created_at": "2026-09-05T08:07:54.350760Z",
+            "evidence_id": null,
+            "listing": {
+              "id": "19aec941-da72-4213-b30d-e4b34aec2fb7",
+              "source": "tencent",
+              "store_item_id": "21258",
+              "name": "谷歌浏览器 稳定版",
+              "publisher_claimed": null,
+              "version_claimed": "151.0.7922.109",
+              "category": "3",
+              "license_type": null,
+              "icon_url": "https://pc3.gtimg.com/softmgr/logo/48/21258_48_1450768968.png",
+              "detail_url": "https://pc.qq.com/detail/18/detail_21258.html",
+              "software_id": "52ba4a6c-3ba2-42c0-a504-588a7f8407e5",
+              "first_seen_at": "2026-08-26T06:05:14.663768Z",
+              "last_seen_at": "2026-10-27T06:50:20.314824Z",
+              "detail_verified_at": "2026-10-27T06:50:20.314824Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/events",
+      "query": {
+        "source": "tencent",
+        "event_type": "store_version_changed",
+        "limit": 1
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2992",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "d4a4dec722f5478ba23eb3bab555c256"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:48.635886Z",
+        "total": 68,
+        "limit": 1,
+        "offset": 0,
+        "next_cursor": null,
+        "latest_cursor": "djE6MTc5MzA0MTQyMzE2NjU5MTozM2NlYmFlNi00ZjhjLTRhNDktYTIxMS1jNTA4ZTJiY2Y5OGI=",
+        "resume_cursor": null,
+        "has_more": true,
+        "items": [
+          {
+            "id": "33cebae6-4f8c-4a49-a211-c508e2bcf98b",
+            "event_type": "store_version_changed",
+            "old_version": "2.4.2",
+            "new_version": "2.4.3",
+            "changed_fields": [
+              "version_claimed"
+            ],
+            "created_at": "2026-10-26T19:03:43.166591Z",
+            "evidence_id": "c79671a1-ea05-4f08-a833-3924152b1c9a",
+            "listing": {
+              "id": "87ab17ea-ab73-4d57-a043-60a78a222852",
+              "source": "tencent",
+              "store_item_id": "26432",
+              "name": "EV屏幕共享",
+              "publisher_claimed": null,
+              "version_claimed": "2.4.2",
+              "category": "18",
+              "license_type": null,
+              "icon_url": "https://pc3.gtimg.com/softmgr/logo/48/26432_48_1697005077.png",
+              "detail_url": "https://pc.qq.com/detail/12/detail_26432.html",
+              "software_id": "65b8f026-0689-49f6-a159-6f7ec2cfa254",
+              "first_seen_at": "2026-08-26T07:58:08.779671Z",
+              "last_seen_at": "2026-10-27T06:46:59.307442Z",
+              "detail_verified_at": "2026-10-27T05:09:55.900661Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/events",
+      "query": {
+        "source": "tencent",
+        "event_type": "store_first_seen",
+        "limit": 1
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2991",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "1999668816034ecab5145eef878d4906"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:48.761202Z",
+        "total": 71,
+        "limit": 1,
+        "offset": 0,
+        "next_cursor": null,
+        "latest_cursor": "djE6MTc5MjY5MTczMzU2NTI5NTpkZTdlNjcyNi1iMDRjLTRkNjQtYjNkZi02ODMxZDNhYzUyNDE=",
+        "resume_cursor": null,
+        "has_more": true,
+        "items": [
+          {
+            "id": "de7e6726-b04c-4d64-b3df-6831d3ac5241",
+            "event_type": "store_first_seen",
+            "old_version": null,
+            "new_version": "2.8.88.127",
+            "changed_fields": [
+              "name",
+              "publisher_claimed",
+              "version_claimed",
+              "category",
+              "license_type",
+              "store_date",
+              "detail_url",
+              "download_reference",
+              "os_claimed",
+              "description"
+            ],
+            "created_at": "2026-10-22T17:55:33.565295Z",
+            "evidence_id": "e9d40de2-cb45-42cb-9a7e-fcf097279888",
+            "listing": {
+              "id": "22f59417-a4b9-4843-b32f-78b7ed92d863",
+              "source": "tencent",
+              "store_item_id": "62838",
+              "name": "移车接木",
+              "publisher_claimed": null,
+              "version_claimed": "2.8.88.127",
+              "category": "16",
+              "license_type": null,
+              "icon_url": "https://pc3.gtimg.com/softmgr/logo/48/undefined_48_1792490872.png",
+              "detail_url": "https://pc.qq.com/detail/18/detail_62838.html",
+              "software_id": "42d889f4-033d-482d-8d60-a6d5726e8f08",
+              "first_seen_at": "2026-10-22T17:55:33.540178Z",
+              "last_seen_at": "2026-10-27T06:49:36.108621Z",
+              "detail_verified_at": "2026-10-27T04:48:21.188933Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/listings",
+      "query": {
+        "source": "tencent",
+        "limit": 1
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2990",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "86e76abc0fce4a189d99f1e2d5eeb6e6"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:48.861173Z",
+        "total": 38609,
+        "limit": 1,
+        "offset": 0,
+        "next_cursor": null,
+        "latest_cursor": null,
+        "resume_cursor": null,
+        "has_more": true,
+        "items": [
+          {
+            "id": "3a3335d9-980c-412f-a479-ed3d40f9b8da",
+            "source": "tencent",
+            "store_item_id": "55390",
+            "name": "奇光霸业",
+            "publisher_claimed": null,
+            "version_claimed": "2.8.88.127",
+            "category": "16",
+            "license_type": null,
+            "icon_url": "https://pc3.gtimg.com/softmgr/logo/48/undefined_48_1774265957.png",
+            "detail_url": "https://pc.qq.com/detail/10/detail_55390.html",
+            "software_id": "ebf40ea3-9bf3-492d-a938-0772905d537f",
+            "first_seen_at": "2026-08-26T08:02:16.478904Z",
+            "last_seen_at": "2026-10-27T07:16:48.530753Z",
+            "detail_verified_at": "2026-10-27T07:16:48.530753Z"
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/events",
+      "query": {
+        "source": "qihoo360",
+        "event_type": "store_version_changed",
+        "limit": 1
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2989",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "c4cb617245e44580ae76a6dcbf85ad6c"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:48.888326Z",
+        "total": 395,
+        "limit": 1,
+        "offset": 0,
+        "next_cursor": null,
+        "latest_cursor": "djE6MTc5MzA4MTk0ODg2MTQ3MTozOGVjNTdiNi1jMThjLTRiNmUtOWJhMi04NjM1OWNhN2RjZjE=",
+        "resume_cursor": null,
+        "has_more": true,
+        "items": [
+          {
+            "id": "38ec57b6-c18c-4b6e-9ba2-86359ca7dcf1",
+            "event_type": "store_version_changed",
+            "old_version": "16.37.300.2600",
+            "new_version": "20.3.0.0",
+            "changed_fields": [
+              "version_claimed"
+            ],
+            "created_at": "2026-10-27T06:19:08.861471Z",
+            "evidence_id": "9cc75bb5-8577-4c01-9431-d199036b8196",
+            "listing": {
+              "id": "f21e0ed6-b97d-4bc7-b8e2-72efd2386851",
+              "source": "qihoo360",
+              "store_item_id": "2000004605",
+              "name": "高能录屏大师",
+              "publisher_claimed": null,
+              "version_claimed": "20.3.0.0",
+              "category": "全部",
+              "license_type": null,
+              "icon_url": "//p1.ssl.qhimg.com//dr/72_72_100/t01f03628d9cabc78fb.png",
+              "detail_url": "https://baoku.360.cn/xtgj/2000004605.html",
+              "software_id": "044b4fed-d060-4c9d-99e8-0d807616e920",
+              "first_seen_at": "2026-09-04T15:39:54.176641Z",
+              "last_seen_at": "2026-10-27T06:51:19.152774Z",
+              "detail_verified_at": "2026-10-27T06:51:19.152774Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/events",
+      "query": {
+        "source": "qihoo360",
+        "event_type": "store_first_seen",
+        "limit": 1
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2988",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "245b1f35363a4ea68df2e627f4a98daf"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:48.976721Z",
+        "total": 4268,
+        "limit": 1,
+        "offset": 0,
+        "next_cursor": null,
+        "latest_cursor": "djE6MTc5MjM4OTk2NDYzNzkwODpmMDBhMzgxOS1iNzM2LTRjNDYtYmQ2OS0xY2I0YzdjOWJkNmQ=",
+        "resume_cursor": null,
+        "has_more": true,
+        "items": [
+          {
+            "id": "f00a3819-b736-4c46-bd69-1cb4c7c9bd6d",
+            "event_type": "store_first_seen",
+            "old_version": null,
+            "new_version": "1.9.1",
+            "changed_fields": [
+              "name",
+              "publisher_claimed",
+              "version_claimed",
+              "category",
+              "license_type",
+              "store_date",
+              "detail_url",
+              "download_reference",
+              "os_claimed",
+              "description"
+            ],
+            "created_at": "2026-10-19T06:06:04.637908Z",
+            "evidence_id": "18ab475d-c4ef-4725-9fcf-4d6f8b8dede6",
+            "listing": {
+              "id": "8931f0e0-2f45-4048-b8ed-4b6ff028ceb8",
+              "source": "qihoo360",
+              "store_item_id": "600033475",
+              "name": "CodexShift",
+              "publisher_claimed": null,
+              "version_claimed": "1.9.1",
+              "category": "网络软件",
+              "license_type": null,
+              "icon_url": null,
+              "detail_url": "https://baoku.360.cn/qtfl/600033475.html",
+              "software_id": "e701810a-8b86-492e-9459-6b73d8c9eb7c",
+              "first_seen_at": "2026-10-17T20:11:21.300243Z",
+              "last_seen_at": "2026-10-26T06:14:39.214313Z",
+              "detail_verified_at": "2026-10-26T06:14:39.214313Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/listings",
+      "query": {
+        "source": "qihoo360",
+        "limit": 1
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2987",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "a266be527d314b75accdde03b5741819"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:49.058097Z",
+        "total": 33572,
+        "limit": 1,
+        "offset": 0,
+        "next_cursor": null,
+        "latest_cursor": null,
+        "resume_cursor": null,
+        "has_more": true,
+        "items": [
+          {
+            "id": "f01b62c4-4a10-4dce-8522-4fbbbf23d901",
+            "source": "qihoo360",
+            "store_item_id": "600021493",
+            "name": "柯美 Konica Minolta bizhub C458 PCL6 3.9.212.0 32位/64位",
+            "publisher_claimed": null,
+            "version_claimed": "3.9.212.0",
+            "category": "系统工具",
+            "license_type": null,
+            "icon_url": "https://p1.ssl.qhimg.com//dm/72_72_100/t11098f6bcd697f6645c5c50e98.png",
+            "detail_url": "https://baoku.360.cn/xtgj/600021493.html",
+            "software_id": "6923d71b-79f6-4c19-b0e5-5f47a1005650",
+            "first_seen_at": "2026-09-04T15:38:50.646037Z",
+            "last_seen_at": "2026-10-27T07:16:47.271779Z",
+            "detail_verified_at": "2026-10-27T07:16:47.271779Z"
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/events",
+      "query": {
+        "source": "lenovo",
+        "event_type": "store_version_changed",
+        "limit": 1
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2986",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "6caf14cb99944653956503c324479e78"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:49.084845Z",
+        "total": 525,
+        "limit": 1,
+        "offset": 0,
+        "next_cursor": null,
+        "latest_cursor": "djE6MTc5MzA4NDA2Njg5OTc5OToxODU0NWY1Ny04NjMzLTRmY2EtYmY5Yi1iOWNiMTczZjM1OWM=",
+        "resume_cursor": null,
+        "has_more": true,
+        "items": [
+          {
+            "id": "18545f57-8633-4fca-bf9b-b9cb173f359c",
+            "event_type": "store_version_changed",
+            "old_version": "1.14.10",
+            "new_version": "1.14.15",
+            "changed_fields": [
+              "version_claimed"
+            ],
+            "created_at": "2026-10-27T06:54:26.899799Z",
+            "evidence_id": null,
+            "listing": {
+              "id": "2c3b3739-e12d-4ec9-8103-2cb3f297e2ee",
+              "source": "lenovo",
+              "store_item_id": "22855",
+              "name": "Typora",
+              "publisher_claimed": null,
+              "version_claimed": "1.14.15",
+              "category": null,
+              "license_type": null,
+              "icon_url": "https://lsw-fast.lenovo.com.cn/appstore/normal/apps/6555-2024-07-04024518-1720075518678.png",
+              "detail_url": "https://lestore.lenovo.com/detail/22855",
+              "software_id": "0534e86f-cbb7-4b84-93e1-b478ed564cff",
+              "first_seen_at": "2026-09-03T17:43:44.029090Z",
+              "last_seen_at": "2026-10-27T06:54:26.658491Z",
+              "detail_verified_at": "1970-01-01T00:00:00Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/events",
+      "query": {
+        "source": "lenovo",
+        "event_type": "store_first_seen",
+        "limit": 1
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2985",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "cf87799db1364dada012bb95abb6d184"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:49.109358Z",
+        "total": 608,
+        "limit": 1,
+        "offset": 0,
+        "next_cursor": null,
+        "latest_cursor": "djE6MTc5MzA2OTUwMzg2NTAwNTowNjExNTc2OS04NGIyLTQ3ZjUtOWE3MS01YjE0NDg3MmIxZTY=",
+        "resume_cursor": null,
+        "has_more": true,
+        "items": [
+          {
+            "id": "06115769-84b2-47f5-9a71-5b144872b1e6",
+            "event_type": "store_first_seen",
+            "old_version": null,
+            "new_version": "2.26.09.16",
+            "changed_fields": [
+              "name",
+              "publisher_claimed",
+              "version_claimed",
+              "category",
+              "license_type",
+              "store_date",
+              "detail_url",
+              "download_reference",
+              "os_claimed",
+              "description"
+            ],
+            "created_at": "2026-10-27T02:51:43.865005Z",
+            "evidence_id": "66188f14-1a19-44a8-a11c-0c85545ad6d1",
+            "listing": {
+              "id": "5fdcb0d9-0070-4c8c-a58f-b02648c3c319",
+              "source": "lenovo",
+              "store_item_id": "L122909",
+              "name": "富豪传奇:自由交易",
+              "publisher_claimed": null,
+              "version_claimed": "2.26.09.16",
+              "category": null,
+              "license_type": null,
+              "icon_url": "https://lsw-fast.lenovo.com.cn/appstore/apps/adp/logo/2019-2026-09-16022803-1789540083077.gif",
+              "detail_url": "https://lestore.lenovo.com/detail/L122909",
+              "software_id": "32069c4b-6de8-4a94-86dd-f712ddabb451",
+              "first_seen_at": "2026-10-27T02:51:43.823211Z",
+              "last_seen_at": "2026-10-27T06:26:40.090761Z",
+              "detail_verified_at": "2026-10-27T02:51:43.823211Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/listings",
+      "query": {
+        "source": "lenovo",
+        "limit": 1
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2984",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "6bc339175409458183e3ec4dae37bedb"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:49.129363Z",
+        "total": 5105,
+        "limit": 1,
+        "offset": 0,
+        "next_cursor": null,
+        "latest_cursor": null,
+        "resume_cursor": null,
+        "has_more": true,
+        "items": [
+          {
+            "id": "06d50dd1-56df-473d-81d8-ccf710a70331",
+            "source": "lenovo",
+            "store_item_id": "L100514",
+            "name": "ToDesk",
+            "publisher_claimed": null,
+            "version_claimed": "5.2.3.0",
+            "category": null,
+            "license_type": null,
+            "icon_url": "https://lsw-fast.lenovo.com.cn/appstore/normal/apps/1342-2021-04-07101111-1617761471332.png",
+            "detail_url": "https://lestore.lenovo.com/detail/L100514",
+            "software_id": "58aabf85-ccf5-474d-b56a-dd125c1b27f2",
+            "first_seen_at": "2026-09-03T17:38:50.733811Z",
+            "last_seen_at": "2026-10-27T07:10:06.200455Z",
+            "detail_verified_at": "2026-10-27T07:10:06.200455Z"
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/events",
+      "query": {
+        "event_type": "store_version_changed",
+        "cursor": "start",
+        "limit": 1
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2983",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "efc44ec03cc042ac8e2f9b7203e2702a"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:49.152113Z",
+        "total": null,
+        "limit": 1,
+        "offset": null,
+        "next_cursor": "djE6MTc4ODI4Nzg2Njg0ODM0Nzo5YThiN2M2ZC01ZTRmLTRhM2ItMmMxZC0wZTlmOGE3YjZjNWQ=",
+        "latest_cursor": "djE6MTc5MzA4NDA2Njg5OTc5OToxODU0NWY1Ny04NjMzLTRmY2EtYmY5Yi1iOWNiMTczZjM1OWM=",
+        "resume_cursor": "djE6MTc4ODI4Nzg2Njg0ODM0Nzo5YThiN2M2ZC01ZTRmLTRhM2ItMmMxZC0wZTlmOGE3YjZjNWQ=",
+        "has_more": true,
+        "items": [
+          {
+            "id": "9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+            "event_type": "store_version_changed",
+            "old_version": "2.1.1.8",
+            "new_version": "2.1.1.9",
+            "changed_fields": [
+              "version"
+            ],
+            "created_at": "2026-09-01T18:37:46.848347Z",
+            "evidence_id": null,
+            "listing": {
+              "id": "31257255-8e17-48ec-818f-9651a066c7b6",
+              "source": "tencent",
+              "store_item_id": "34454",
+              "name": "微信输入法",
+              "publisher_claimed": null,
+              "version_claimed": "3.0.0.34",
+              "category": "2",
+              "license_type": null,
+              "icon_url": "https://pc3.gtimg.com/softmgr/logo/48/34454_48_1699945390.png",
+              "detail_url": "https://pc.qq.com/detail/14/detail_34454.html",
+              "software_id": "b4ea4e7d-ea9b-4cd3-b26c-55e6dd8ec301",
+              "first_seen_at": "2026-08-26T06:08:05.325968Z",
+              "last_seen_at": "2026-10-27T06:50:20.857126Z",
+              "detail_verified_at": "2026-10-27T06:50:20.857126Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/events",
+      "query": {
+        "event_type": "store_version_changed",
+        "cursor": "djE6MTc4ODI4Nzg2Njg0ODM0Nzo5YThiN2M2ZC01ZTRmLTRhM2ItMmMxZC0wZTlmOGE3YjZjNWQ=",
+        "limit": 1
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2982",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "8ef335edbd9e47128d5b24be8c733a45"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:49.175504Z",
+        "total": null,
+        "limit": 1,
+        "offset": null,
+        "next_cursor": "djE6MTc4ODQyMzA3NjIyNzc0Njo2MDE1M2UwMS1hNjQwLTQ1MDctYTczMS04MDUxZjU1M2I1NzY=",
+        "latest_cursor": "djE6MTc5MzA4NDA2Njg5OTc5OToxODU0NWY1Ny04NjMzLTRmY2EtYmY5Yi1iOWNiMTczZjM1OWM=",
+        "resume_cursor": "djE6MTc4ODQyMzA3NjIyNzc0Njo2MDE1M2UwMS1hNjQwLTQ1MDctYTczMS04MDUxZjU1M2I1NzY=",
+        "has_more": true,
+        "items": [
+          {
+            "id": "60153e01-a640-4507-a731-8051f553b576",
+            "event_type": "store_version_changed",
+            "old_version": "2.1.1.8",
+            "new_version": "2.1.3.18",
+            "changed_fields": [
+              "version_claimed"
+            ],
+            "created_at": "2026-09-03T08:11:16.227746Z",
+            "evidence_id": null,
+            "listing": {
+              "id": "31257255-8e17-48ec-818f-9651a066c7b6",
+              "source": "tencent",
+              "store_item_id": "34454",
+              "name": "微信输入法",
+              "publisher_claimed": null,
+              "version_claimed": "3.0.0.34",
+              "category": "2",
+              "license_type": null,
+              "icon_url": "https://pc3.gtimg.com/softmgr/logo/48/34454_48_1699945390.png",
+              "detail_url": "https://pc.qq.com/detail/14/detail_34454.html",
+              "software_id": "b4ea4e7d-ea9b-4cd3-b26c-55e6dd8ec301",
+              "first_seen_at": "2026-08-26T06:08:05.325968Z",
+              "last_seen_at": "2026-10-27T06:50:20.857126Z",
+              "detail_verified_at": "2026-10-27T06:50:20.857126Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/listings/87ab17ea-ab73-4d57-a043-60a78a222852",
+      "query": {},
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "etag": "\"616aeff461828fde570359cd16464d2157027f2e397bffe67341236874ad1bc3\"",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2981",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "5989eaafaced41fe9d857b9772670b1e"
+      },
+      "body": {
+        "id": "87ab17ea-ab73-4d57-a043-60a78a222852",
+        "source": "tencent",
+        "store_item_id": "26432",
+        "name": "EV屏幕共享",
+        "publisher_claimed": null,
+        "version_claimed": "2.4.2",
+        "category": "18",
+        "license_type": null,
+        "icon_url": "https://pc3.gtimg.com/softmgr/logo/48/26432_48_1697005077.png",
+        "detail_url": "https://pc.qq.com/detail/12/detail_26432.html",
+        "software_id": "65b8f026-0689-49f6-a159-6f7ec2cfa254",
+        "first_seen_at": "2026-08-26T07:58:08.779671Z",
+        "last_seen_at": "2026-10-27T06:46:59.307442Z",
+        "detail_verified_at": "2026-10-27T05:09:55.900661Z",
+        "os_claimed": "win7/win8/win8_1/win10/win11",
+        "description": "EV屏幕共享是一款具有实时屏幕共享、安全传输文件、超低延迟等功能的屏幕共享软件。适用无纸会议、多媒体教学等多种场景。局域网内直连,可轻松实现多设备画面同步。手机电脑一键互联,实时共享屏幕;轻量级软件,操作简单。",
+        "store_date": "2026-10-26T00:00:00Z"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/listings/87ab17ea-ab73-4d57-a043-60a78a222852",
+      "query": {},
+      "status": 304,
+      "headers": {
+        "etag": "\"616aeff461828fde570359cd16464d2157027f2e397bffe67341236874ad1bc3\"",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2980",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "fd399cc7a8a6442bad76a9819b7ab5a4"
+      },
+      "body": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/listings/87ab17ea-ab73-4d57-a043-60a78a222852/events",
+      "query": {
+        "limit": 1
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2980",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "2c21c2b743db4404b6d5f91a41a39cc9"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:49.232620Z",
+        "total": 2,
+        "limit": 1,
+        "offset": 0,
+        "next_cursor": null,
+        "latest_cursor": "djE6MTc5MzA0MTQyMzE2NjU5MTozM2NlYmFlNi00ZjhjLTRhNDktYTIxMS1jNTA4ZTJiY2Y5OGI=",
+        "resume_cursor": null,
+        "has_more": true,
+        "items": [
+          {
+            "id": "33cebae6-4f8c-4a49-a211-c508e2bcf98b",
+            "event_type": "store_version_changed",
+            "old_version": "2.4.2",
+            "new_version": "2.4.3",
+            "changed_fields": [
+              "version_claimed"
+            ],
+            "created_at": "2026-10-26T19:03:43.166591Z",
+            "evidence_id": "c79671a1-ea05-4f08-a833-3924152b1c9a",
+            "listing": {
+              "id": "87ab17ea-ab73-4d57-a043-60a78a222852",
+              "source": "tencent",
+              "store_item_id": "26432",
+              "name": "EV屏幕共享",
+              "publisher_claimed": null,
+              "version_claimed": "2.4.2",
+              "category": "18",
+              "license_type": null,
+              "icon_url": "https://pc3.gtimg.com/softmgr/logo/48/26432_48_1697005077.png",
+              "detail_url": "https://pc.qq.com/detail/12/detail_26432.html",
+              "software_id": "65b8f026-0689-49f6-a159-6f7ec2cfa254",
+              "first_seen_at": "2026-08-26T07:58:08.779671Z",
+              "last_seen_at": "2026-10-27T06:46:59.307442Z",
+              "detail_verified_at": "2026-10-27T05:09:55.900661Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/evidence/c79671a1-ea05-4f08-a833-3924152b1c9a",
+      "query": {},
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "etag": "\"0e4cb58db82bdd56e356c02ef1db98675c95e49b2ac24a4f6a7695cf6c1b5d8a\"",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2979",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "5e7792a027454fc388fd889ae3a687a3"
+      },
+      "body": {
+        "id": "c79671a1-ea05-4f08-a833-3924152b1c9a",
+        "event_id": "33cebae6-4f8c-4a49-a211-c508e2bcf98b",
+        "source": "tencent",
+        "url": "https://pc.qq.com/detail/12/detail_26432.html",
+        "fetched_at": "2026-10-26T17:03:40.998527Z",
+        "http_status": 200,
+        "content_type": "text/html",
+        "sha256": "0e4cb58db82bdd56e356c02ef1db98675c95e49b2ac24a4f6a7695cf6c1b5d8a",
+        "size_bytes": 98626,
+        "available_until": "2026-11-25T17:03:40.998527Z"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/evidence/c79671a1-ea05-4f08-a833-3924152b1c9a/content",
+      "query": {},
+      "status": 200,
+      "body": {
+        "bytes": 98626,
+        "sha256": "0e4cb58db82bdd56e356c02ef1db98675c95e49b2ac24a4f6a7695cf6c1b5d8a"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/software/65b8f026-0689-49f6-a159-6f7ec2cfa254",
+      "query": {},
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "etag": "\"48f2ac72a070319a\"",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2977",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "1e7fc060d8e3461dadfc71a05039ad22"
+      },
+      "body": {
+        "id": "65b8f026-0689-49f6-a159-6f7ec2cfa254",
+        "canonical_name": "EV屏幕共享",
+        "publisher": null,
+        "verification_status": "candidate",
+        "confidence": 0.1,
+        "first_seen_at": "2026-08-26T07:58:08.785183Z",
+        "last_seen_at": "2026-09-04T15:39:04.366930Z",
+        "listing_count": 3,
+        "listings": [
+          {
+            "id": "87ab17ea-ab73-4d57-a043-60a78a222852",
+            "source": "tencent",
+            "store_item_id": "26432",
+            "name": "EV屏幕共享",
+            "publisher_claimed": null,
+            "version_claimed": "2.4.2",
+            "category": "18",
+            "license_type": null,
+            "icon_url": "https://pc3.gtimg.com/softmgr/logo/48/26432_48_1697005077.png",
+            "detail_url": "https://pc.qq.com/detail/12/detail_26432.html",
+            "software_id": "65b8f026-0689-49f6-a159-6f7ec2cfa254",
+            "first_seen_at": "2026-08-26T07:58:08.779671Z",
+            "last_seen_at": "2026-10-27T06:46:59.307442Z",
+            "detail_verified_at": "2026-10-27T05:09:55.900661Z"
+          },
+          {
+            "id": "bef7b5de-f51e-4bea-a9dc-5413be4031eb",
+            "source": "qihoo360",
+            "store_item_id": "2000002107",
+            "name": "EV屏幕共享",
+            "publisher_claimed": null,
+            "version_claimed": "2.4.3",
+            "category": "全部",
+            "license_type": null,
+            "icon_url": "//p0.ssl.qhimg.com//dm/72_72_100/t019c7be03eb158455c.png",
+            "detail_url": "https://baoku.360.cn/xtgj/2000002107.html",
+            "software_id": "65b8f026-0689-49f6-a159-6f7ec2cfa254",
+            "first_seen_at": "2026-09-04T15:39:04.364930Z",
+            "last_seen_at": "2026-10-27T06:40:05.245239Z",
+            "detail_verified_at": "2026-10-27T03:46:37.139471Z"
+          },
+          {
+            "id": "b399d11e-e769-481d-ba7f-2907ddd8e19a",
+            "source": "lenovo",
+            "store_item_id": "26432",
+            "name": "EV屏幕共享",
+            "publisher_claimed": null,
+            "version_claimed": "2.4.3",
+            "category": null,
+            "license_type": null,
+            "icon_url": "https://lsw-fast.lenovo.com.cn/appstore/adp/logo/8939-2021-04-161618559671540.png",
+            "detail_url": "https://lestore.lenovo.com/detail/26432",
+            "software_id": "65b8f026-0689-49f6-a159-6f7ec2cfa254",
+            "first_seen_at": "2026-09-03T18:04:42.063000Z",
+            "last_seen_at": "2026-10-27T06:26:50.190488Z",
+            "detail_verified_at": "2026-10-27T00:12:19.990275Z"
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/software/65b8f026-0689-49f6-a159-6f7ec2cfa254/events",
+      "query": {
+        "limit": 1
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2976",
+        "x-ratelimit-reset": "1793088000",
+        "x-request-id": "f6215cf11ee94716b8003e735c96cc12"
+      },
+      "body": {
+        "generated_at": "2026-10-27T07:16:49.331349Z",
+        "total": 8,
+        "limit": 1,
+        "offset": 0,
+        "next_cursor": null,
+        "latest_cursor": "djE6MTc5MzA0MTQyMzE2NjU5MTozM2NlYmFlNi00ZjhjLTRhNDktYTIxMS1jNTA4ZTJiY2Y5OGI=",
+        "resume_cursor": null,
+        "has_more": true,
+        "items": [
+          {
+            "id": "33cebae6-4f8c-4a49-a211-c508e2bcf98b",
+            "event_type": "store_version_changed",
+            "old_version": "2.4.2",
+            "new_version": "2.4.3",
+            "changed_fields": [
+              "version_claimed"
+            ],
+            "created_at": "2026-10-26T19:03:43.166591Z",
+            "evidence_id": "c79671a1-ea05-4f08-a833-3924152b1c9a",
+            "listing": {
+              "id": "87ab17ea-ab73-4d57-a043-60a78a222852",
+              "source": "tencent",
+              "store_item_id": "26432",
+              "name": "EV屏幕共享",
+              "publisher_claimed": null,
+              "version_claimed": "2.4.2",
+              "category": "18",
+              "license_type": null,
+              "icon_url": "https://pc3.gtimg.com/softmgr/logo/48/26432_48_1697005077.png",
+              "detail_url": "https://pc.qq.com/detail/12/detail_26432.html",
+              "software_id": "65b8f026-0689-49f6-a159-6f7ec2cfa254",
+              "first_seen_at": "2026-08-26T07:58:08.779671Z",
+              "last_seen_at": "2026-10-27T06:46:59.307442Z",
+              "detail_verified_at": "2026-10-27T05:09:55.900661Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/events",
+      "query": {
+        "source": "bad"
+      },
+      "status": 400,
+      "headers": {
+        "x-request-id": "a0dad00a1d4e49598fe05d51d99d6e96",
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2975",
+        "x-ratelimit-reset": "1793088000"
+      },
+      "body": {
+        "detail": {
+          "code": "unknown_source",
+          "message": "未知来源：bad，可用值见 /sources"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/events",
+      "query": {
+        "cursor": "broken"
+      },
+      "status": 400,
+      "headers": {
+        "x-request-id": "b4207ca12d9d4a40a3a4eee68b06bf5b",
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2974",
+        "x-ratelimit-reset": "1793088000"
+      },
+      "body": {
+        "detail": {
+          "code": "invalid_cursor",
+          "message": "游标无效，请使用响应返回的 next_cursor 或 latest_cursor"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/targeted/software",
+      "query": {
+        "entry_ids": "bad"
+      },
+      "status": 422,
+      "headers": {
+        "x-request-id": "e02eb8f7292e40c3974c30e537331d76",
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2973",
+        "x-ratelimit-reset": "1793088000"
+      },
+      "body": {
+        "detail": {
+          "code": "validation_error",
+          "message": "请求参数校验失败"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/listings/missing",
+      "query": {},
+      "status": 404,
+      "headers": {
+        "x-request-id": "680ed0ee86cb4483a5670983cfce77b7",
+        "content-type": "application/json",
+        "x-ratelimit-limit": "3000",
+        "x-ratelimit-remaining": "2972",
+        "x-ratelimit-reset": "1793088000"
+      },
+      "body": {
+        "detail": {
+          "code": "listing_not_found",
+          "message": "条目不存在或已下架"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/open/meta",
+      "query": {},
+      "status": 401,
+      "headers": {
+        "x-request-id": "44770a5357e5439199dd4b0fed3151e5",
+        "content-type": "application/json"
+      },
+      "body": {
+        "detail": {
+          "code": "unauthorized",
+          "message": "无效 API Key"
+        }
+      }
+    }
+  ],
+  "example_runs": [
+    {
+      "example": "radar_sync.py",
+      "args": [
+        "--mode",
+        "targeted-current",
+        "--output",
+        "targeted-current-live.json"
+      ],
+      "result": {
+        "entries": 208,
+        "output": "targeted-current-live.json"
+      }
+    },
+    {
+      "example": "radar_sync.py",
+      "args": [
+        "--mode",
+        "targeted-updates",
+        "--since",
+        "2026-10-26T07:16:49.970064+00:00"
+      ],
+      "result": {
+        "stream": "57278663bbecad0dc566fcf0db265dfa34df78c3fdd42ba0b5a81a66d8d57a75",
+        "received": 3,
+        "inserted": 3,
+        "pages": 1,
+        "cursor": "djE6MTc5MzA3NzQ1MjY4Njg1NDo5MTY1MjFlYi1hMTczLTQ4ODAtYjBkMS05NGJjYjkyNzJhZmU=",
+        "state": "api-guide-live.sqlite3"
+      }
+    },
+    {
+      "example": "radar_sync.py",
+      "args": [
+        "--mode",
+        "source-updates",
+        "--since",
+        "2026-10-26T07:16:49.970064+00:00"
+      ],
+      "result": {
+        "stream": "a555053bdca8a77018fa4dff611f04e202706a6baf3dfb61b2c58c0160a17b0a",
+        "received": 66,
+        "inserted": 66,
+        "pages": 1,
+        "cursor": "djE6MTc5MzA4NDA2Njg5OTc5OToxODU0NWY1Ny04NjMzLTRmY2EtYmY5Yi1iOWNiMTczZjM1OWM=",
+        "state": "api-guide-live.sqlite3"
+      }
+    },
+    {
+      "example": "radar_sync.py",
+      "args": [
+        "--mode",
+        "discoveries",
+        "--source",
+        "tencent",
+        "--since",
+        "2026-10-26T07:16:49.970064+00:00"
+      ],
+      "result": {
+        "stream": "8ed7f78459ad7a723f97c04e4498fe2db9ab45685de256feec7052e85f2256e0",
+        "received": 0,
+        "inserted": 0,
+        "pages": 1,
+        "cursor": "start",
+        "state": "api-guide-live.sqlite3"
+      }
+    },
+    {
+      "example": "radar_sync.py",
+      "args": [
+        "--mode",
+        "discoveries",
+        "--source",
+        "qihoo360",
+        "--since",
+        "2026-10-26T07:16:49.970064+00:00"
+      ],
+      "result": {
+        "stream": "5b9246c6214adc7d75a4ee13f2a689424876751bc769bf171c893479da764e23",
+        "received": 0,
+        "inserted": 0,
+        "pages": 1,
+        "cursor": "start",
+        "state": "api-guide-live.sqlite3"
+      }
+    },
+    {
+      "example": "radar_sync.py",
+      "args": [
+        "--mode",
+        "discoveries",
+        "--source",
+        "lenovo",
+        "--since",
+        "2026-10-26T07:16:49.970064+00:00"
+      ],
+      "result": {
+        "stream": "80bc284ab618b89f06f3e3d837d15bead0ced24e833364b30f24ec0bbd48cd07",
+        "received": 8,
+        "inserted": 8,
+        "pages": 1,
+        "cursor": "djE6MTc5MzA2OTUwMzg2NTAwNTowNjExNTc2OS04NGIyLTQ3ZjUtOWE3MS01YjE0NDg3MmIxZTY=",
+        "state": "api-guide-live.sqlite3"
+      }
+    },
+    {
+      "example": "radar_sync.py",
+      "args": [
+        "--mode",
+        "targeted-updates",
+        "--since",
+        "2026-10-26T07:16:49.970064+00:00"
+      ],
+      "result": {
+        "stream": "57278663bbecad0dc566fcf0db265dfa34df78c3fdd42ba0b5a81a66d8d57a75",
+        "received": 0,
+        "inserted": 0,
+        "pages": 1,
+        "cursor": "djE6MTc5MzA3NzQ1MjY4Njg1NDo5MTY1MjFlYi1hMTczLTQ4ODAtYjBkMS05NGJjYjkyNzJhZmU=",
+        "state": "api-guide-live.sqlite3"
+      }
+    },
+    {
+      "example": "radar_query.mjs",
+      "mode": "targeted-current",
+      "returned_items": 208,
+      "has_more": false
+    },
+    {
+      "example": "radar_query.mjs",
+      "mode": "targeted-updates",
+      "returned_items": 56,
+      "has_more": false
+    },
+    {
+      "example": "radar_query.mjs",
+      "mode": "source-updates",
+      "returned_items": 500,
+      "has_more": true
+    },
+    {
+      "example": "radar_query.mjs",
+      "mode": "discoveries",
+      "returned_items": 500,
+      "has_more": true
+    }
+  ],
+  "additional_full_sync_verification": {
+    "verified_at": "2026-10-27T07:29:52.434180+00:00",
+    "temporary_key_revoked": true,
+    "runs": [
+      {
+        "example": "radar_sync.py",
+        "args": [
+          "--mode",
+          "source-updates"
+        ],
+        "result": {
+          "stream": "b6092bd228c58c508c68692b859214e7deb6f7a51e8f9dbe05b6c2401f662727",
+          "received": 988,
+          "inserted": 988,
+          "pages": 2,
+          "cursor": "djE6MTc5MzA4NDA2Njg5OTc5OToxODU0NWY1Ny04NjMzLTRmY2EtYmY5Yi1iOWNiMTczZjM1OWM=",
+          "state": "api-guide-live.sqlite3"
+        }
+      },
+      {
+        "example": "radar_sync.py",
+        "args": [
+          "--mode",
+          "discoveries"
+        ],
+        "result": {
+          "stream": "028ec9009f9e283ad167e335974db2f2a2fb563f3d64be8239d183b0c767efb7",
+          "received": 4947,
+          "inserted": 4947,
+          "pages": 10,
+          "cursor": "djE6MTc5MzA2OTUwMzg2NTAwNTowNjExNTc2OS04NGIyLTQ3ZjUtOWE3MS01YjE0NDg3MmIxZTY=",
+          "state": "api-guide-live.sqlite3"
+        }
+      }
+    ]
+  }
+}

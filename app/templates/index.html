@@ -341,6 +341,13 @@
           <div class="page-heading compact"><div><span class="eyebrow">开放平台</span><h1>开放 API 管控</h1><p>管理外部调用者的 API Key、实时配额与调用日志；吊销立即生效并写入审计日志。</p></div><div class="heading-actions"><button class="button primary" id="open-api-console-key">创建 API Key</button><button class="button subtle" id="apiconsole-refresh">刷新</button></div></div>
           <div class="mini-metrics" id="apiconsole-metrics"></div>
           <div class="mini-metrics" id="apiconsole-health"></div>
+          <article class="card" id="api-integration-guide">
+            <div class="card-header"><div><h2>接口文档与批量调用</h2><p>查询定向名单当前版本、三个来源的版本升级与新软件发现；支持分页、断点续拉和证据溯源。</p></div><a class="button primary" href="/static/api-guide.html" target="_blank" rel="noopener">标准 API 文档</a></div>
+            <div class="quick-actions"><a class="button subtle" href="/docs" target="_blank" rel="noopener">Swagger 调试</a><a class="button subtle" href="/openapi.json" target="_blank" rel="noopener">OpenAPI JSON</a><a class="button subtle" href="/static/api-examples/radar_sync.py" download>Python 批量同步示例</a><a class="button subtle" href="/static/api-examples/radar_query.mjs" download>Node.js 示例</a><a class="button subtle" href="/static/api-live-examples.json" target="_blank" rel="noopener">真实调用记录</a></div>
+            <div class="filter-bar"><label>查询任务<select id="api-example-task"><option value="current">定向名单与当前版本</option><option value="targeted">定向软件版本升级</option><option value="updates">三个来源版本升级</option><option value="discoveries">新软件发现明细</option></select></label><label>数据来源<select id="api-example-source"><option value="all">全部三个来源</option></select></label><label>示例语言<select id="api-example-language"><option value="powershell">PowerShell</option><option value="curl">Bash / curl</option></select></label><button class="button subtle" type="button" id="api-example-copy">复制调用示例</button></div>
+            <pre class="api-example-code"><code id="api-example-code"></code></pre>
+            <p class="table-meta">先创建只读 Key 并设置 RADAR_API_KEY。当前版本按名单分页；事件从 cursor=start 开始，处理成功后保存 resume_cursor，按 has_more 继续。未匹配名单的 matches 为空，不等于没有更新。更多批量 ID、字段及重试说明见标准文档。</p>
+          </article>
           <article class="card"><div class="card-header"><div><h2>日志生命周期</h2><p>按工作区保留并自动分批清理；匿名请求按部署策略保留，部署所有者可手动清理可见记录。清理访问日志不会重置配额或删除操作审计。</p></div></div>
             <form id="api-log-policy-form" class="filter-bar"><label>保留天数<input id="api-log-retention" type="number" min="1" max="3650" placeholder="继承部署配置"></label><button class="button subtle" type="submit">保存保留策略</button><button class="button subtle" type="button" id="api-log-cleanup">预览并清理过期日志</button></form>
             <p class="table-meta" id="api-log-storage">正在读取保留策略…</p>

@@ -32,6 +32,7 @@ import gzip
 import hashlib
 import json
 import logging
+import html
 import secrets
 import time
 import uuid as uuid_module
@@ -43,7 +44,6 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import desc, func, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
@@ -162,6 +162,8 @@ def encode_event_cursor(created_at: datetime, event_id: str) -> str:
 
 
 def decode_event_cursor(cursor: str) -> tuple[datetime, str]:
+    if cursor == "start":
+        return _EPOCH, str(uuid_module.UUID(int=0))
     try:
         raw = base64.urlsafe_b64decode(cursor.encode("ascii")).decode("ascii")
         version, micros_text, event_id = raw.split(":", 2)
@@ -198,6 +200,7 @@ def cursor_page(
     limit: int,
     next_cursor: str | None,
     latest_cursor: str | None = None,
+    resume_cursor: str | None = None,
 ) -> dict:
     return {
         "generated_at": utcnow(),
@@ -206,6 +209,7 @@ def cursor_page(
         "offset": None,
         "next_cursor": next_cursor,
         "latest_cursor": latest_cursor,
+        "resume_cursor": resume_cursor,
         "has_more": next_cursor is not None,
         "items": items,
     }
@@ -266,6 +270,7 @@ async def event_stream_page(
             limit,
             encode_event_cursor(page_rows[-1].created_at, page_rows[-1].id) if has_more and page_rows else None,
             latest,
+            encode_event_cursor(page_rows[-1].created_at, page_rows[-1].id) if page_rows else cursor,
         )
 
     total = await session.scalar(
@@ -966,13 +971,17 @@ def _install_docs(app, settings: Settings) -> None:
     # swagger-ui/, v5.34.0): the global CSP forbids CDN scripts, which is why
     # the docs page was disabled historically.
     async def swagger_ui(request: Request) -> HTMLResponse:
-        return get_swagger_ui_html(
-            openapi_url=app.openapi_url,
-            title=f"{settings.app_name} 开放 API 文档",
-            swagger_js_url="/static/vendor/swagger-ui/swagger-ui-bundle.js",
-            swagger_css_url="/static/vendor/swagger-ui/swagger-ui.css",
-            swagger_favicon_url="/static/favicon.svg",
-            oauth2_redirect_url=None,
+        # FastAPI's default initializer is inline and blocked by script-src
+        # 'self'. Keep the same CSP and initialize from a local external file.
+        return HTMLResponse(
+            '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>'+html.escape(settings.app_name)+' 开放 API 文档</title>'
+            '<link rel="stylesheet" href="/static/vendor/swagger-ui/swagger-ui.css">'
+            '<link rel="icon" href="/static/favicon.svg"></head><body>'
+            '<div id="swagger-ui" data-openapi-url="'+html.escape(app.openapi_url,quote=True)+'"></div>'
+            '<script src="/static/vendor/swagger-ui/swagger-ui-bundle.js"></script>'
+            '<script src="/static/swagger-init.js"></script></body></html>'
         )
 
     app.add_route("/docs", swagger_ui, include_in_schema=False)

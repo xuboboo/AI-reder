@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import desc, func, select
@@ -71,6 +72,7 @@ router = APIRouter(prefix="/api/v1/open", tags=["open-data"])
 _PAGE_SESSION = Annotated[AsyncSession, Depends(get_session)]
 _KEY = Annotated[ApiKey, Depends(get_open_api_key)]
 _SETTINGS = Annotated[Settings, Depends(get_settings)]
+_ENTRY_IDS = Annotated[list[UUID] | None, Query(max_length=100, description="重复传入 entry_ids，最多 100 个名单 UUID；省略则查询全部；不属于当前工作区的 ID 不返回")]
 
 
 class OpenListingPage(OpenPage):
@@ -272,9 +274,12 @@ _TARGETED_UPDATE_TYPES = [EventType.STORE_VERSION_CHANGED, EventType.STORE_DISAP
 
 
 async def _targeted_entry_page(
-    session: AsyncSession, workspace_id: str, *, q: str | None, limit: int, offset: int
+    session: AsyncSession, workspace_id: str, *, q: str | None, limit: int, offset: int,
+    entry_ids: list[UUID] | None = None,
 ) -> tuple[int, list[TargetedWatchEntry]]:
     conditions = [TargetedWatchEntry.workspace_id == workspace_id]
+    if entry_ids is not None:
+        conditions.append(TargetedWatchEntry.id.in_([str(value) for value in entry_ids]))
     if q:
         needle = f"%{like_escape(q.strip())}%"
         conditions.append(
@@ -305,13 +310,14 @@ async def _targeted_entry_page(
 async def open_targeted_software(
     _key: _KEY,
     session: _PAGE_SESSION,
+    entry_ids: _ENTRY_IDS = None,
     q: Annotated[str | None, Query(max_length=200, description="按名单名称过滤")] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
     """定向库条目 + 每个绑定的实时当前版本（store_listings.version_claimed）。"""
     total, entries = await _targeted_entry_page(
-        session, _key.workspace_id, q=q, limit=limit, offset=offset
+        session, _key.workspace_id, q=q, limit=limit, offset=offset, entry_ids=entry_ids
     )
     if not entries:
         return offset_page([], total, limit, offset)
@@ -348,12 +354,15 @@ async def open_targeted_software(
         matches_by_entry[match.entry_id].append(
             OpenTargetedMatchOut(
                 source=match.source,
+                listing_id=listing.id,
+                software_id=listing.software_id,
                 store_item_id=match.store_item_id,
                 name=listing.name,
                 version_claimed=listing.version_claimed,
                 is_active=listing.is_active,
                 detail_url=listing.detail_url,
                 match_type=match.match_type,
+                detail_verified_at=listing.detail_verified_at,
             )
         )
         # 混合绑定下部分 listing 可能没有任何事件（ts=None）——直接 max(datetime, None)
@@ -381,6 +390,7 @@ async def open_targeted_software(
 async def open_targeted_updates(
     _key: _KEY,
     session: _PAGE_SESSION,
+    entry_ids: _ENTRY_IDS = None,
     event_type: EventType | None = None,
     source: str | None = None,
     q: Annotated[str | None, Query(max_length=200, description="按条目名称模糊匹配")] = None,
@@ -394,9 +404,11 @@ async def open_targeted_updates(
     下架（"更新"语义）；显式传 event_type 则精确过滤。since/until 按 UTC
     解释，支持 offset 与 cursor 两种翻页。"""
     _check_source(source)
-    listing_ids = await targeted_watch.matched_listing_ids(session, _key.workspace_id)
-    if not listing_ids:
-        return offset_page([], 0, limit, offset)
+    listing_ids = select(TargetedWatchMatch.listing_id).join(
+        TargetedWatchEntry, TargetedWatchEntry.id == TargetedWatchMatch.entry_id
+    ).where(TargetedWatchEntry.workspace_id == _key.workspace_id, TargetedWatchEntry.is_active.is_(True))
+    if entry_ids is not None:
+        listing_ids = listing_ids.where(TargetedWatchEntry.id.in_([str(value) for value in entry_ids]))
     conditions = [
         StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
         DiscoveryEvent.listing_id.in_(listing_ids),

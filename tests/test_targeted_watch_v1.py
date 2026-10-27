@@ -271,6 +271,40 @@ async def test_open_targeted_software_shows_live_versions(harness: Harness) -> N
     hit = wechat["matches"][0]
     assert hit["source"] == "tencent" and hit["version_claimed"] == "8.0.49"
     assert hit["detail_url"] is None and hit["match_type"] == "exact"
+    assert hit["listing_id"] == harness.listing_ids["wechat"]
+    assert "detail_verified_at" in hit
+
+
+@pytest.mark.asyncio
+async def test_bulk_targeted_ids_filter_versions_events_and_workspace(harness: Harness) -> None:
+    raw = await harness.seed_key(scopes=["catalog:read"], workspace_id=harness.workspace_id)
+    async with harness.maker() as session:
+        await import_targeted_names(session, harness.workspace_id, ["微信", "谷歌浏览器", "未知软件"])
+        entries = {e.name:e.id for e in (await session.scalars(select(TargetedWatchEntry))).all()}
+        other_ws = str(uuid4())
+        foreign_id = str(uuid4())
+        session.add(Workspace(id=other_ws, name="Other", slug="other-bulk"))
+        await session.flush()
+        session.add(TargetedWatchEntry(id=foreign_id,workspace_id=other_ws,name="Private",canonical_name="private"))
+        for lid in harness.listing_ids.values():
+            session.add(DiscoveryEvent(listing_id=lid,event_type=EventType.STORE_VERSION_CHANGED,old_version="1",new_version="2",created_at=T_EVENT))
+        await session.commit()
+    headers = {"X-API-Key":raw}
+    async with harness.client() as client:
+        params=[("entry_ids",entries["微信"]),("entry_ids",entries["未知软件"]),("entry_ids",foreign_id)]
+        result=await client.get(f"{OPEN}/targeted/software",params=params,headers=headers)
+        assert result.status_code==200
+        assert {r['id'] for r in result.json()['items']}=={entries['微信'],entries['未知软件']}
+        assert next(r for r in result.json()['items'] if r['id']==entries['未知软件'])['matches']==[]
+        events=(await client.get(f"{OPEN}/targeted/updates",params=params+[("cursor","start")],headers=headers)).json()
+        assert {r['listing']['id'] for r in events['items']}=={harness.listing_ids['wechat']}
+        assert events['resume_cursor']
+        empty=(await client.get(f"{OPEN}/targeted/updates",params=[('entry_ids',foreign_id),('cursor','start')],headers=headers)).json()
+        assert empty['items']==[] and empty['resume_cursor']=='start' and empty['offset'] is None
+        invalid=await client.get(f"{OPEN}/targeted/updates",params=[('entry_ids',foreign_id),('cursor','broken')],headers=headers)
+        assert invalid.status_code==400
+        for params in [[('entry_ids','not-a-uuid')],[('entry_ids',entries['微信'])]*101]:
+            assert (await client.get(f"{OPEN}/targeted/software",params=params,headers=headers)).status_code==422
 
 
 @pytest.mark.asyncio

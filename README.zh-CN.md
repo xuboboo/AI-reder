@@ -376,6 +376,8 @@ API_WORKERS=4
 
 ## 8. API 示例
 
+外部系统批量接入请使用 [开放 API 标准接入文档](docs/OPEN_API_GUIDE.md)：覆盖定向名单当前版本、版本升级、三来源新软件发现、分页断点和真实响应。登录管理后台的“开放 API 管控 → 接口文档与批量调用”可打开在线文档、Swagger、下载 Python/Node.js 示例并复制调用命令。
+
 OpenAPI：
 
 ```text

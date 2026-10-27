@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>开放 API 接入文档</title><link rel="stylesheet" href="/static/api-guide.css"></head><body><nav><a href="/#apiconsole">返回开放 API 管控</a> · <a href="/docs">Swagger</a> · <a href="/openapi.json">OpenAPI JSON</a> · <a href="/static/api-guide.md" download>下载 Markdown</a></nav><main><h1 id="api">开放 API 接入文档</h1>
+<p>适用版本：v1，2026-10-27。面向服务端批量同步软件目录、定向名单当前版本、版本更新和新软件发现。请求只读取已采集的数据，不会触发即时抓取；商店最新发布与本服务发现之间存在采集间隔。</p>
+<p><a href="/docs">Swagger 交互调试</a> · <a href="/openapi.json">OpenAPI JSON</a> · <a href="/static/api-examples/radar_sync.py">Python 同步示例</a> · <a href="/static/api-examples/radar_query.mjs">Node.js 示例</a> · <a href="/static/api-live-examples.json">真实调用记录</a></p>
+<div class="toc">
+<ul>
+<li><a href="#api">开放 API 接入文档</a><ul>
+<li><a href="#1">1. 先选查询方式</a></li>
+<li><a href="#2">2. 地址、认证和权限</a></li>
+<li><a href="#3">3. 批量取定向名单当前版本</a></li>
+<li><a href="#4">4. 定向监控版本更新</a></li>
+<li><a href="#5">5. 三来源版本更新和新软件发现</a></li>
+<li><a href="#6">6. 事件详情、当前目录与发现证据</a></li>
+<li><a href="#7">7. 分页与可靠增量消费</a></li>
+<li><a href="#8">8. 完整端点索引</a></li>
+<li><a href="#9">9. 错误、配额与缓存</a></li>
+<li><a href="#10">10. 本次实测与可复核证据</a><ul>
+<li><a href="#101">10.1 真实结果快照</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</div>
+<h2 id="1">1. 先选查询方式</h2>
+<table>
+<thead>
+<tr>
+<th>目的</th>
+<th>方法与路径</th>
+<th>关键参数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>批量取定向名单及各来源当前版本</td>
+<td>GET /api/v1/open/targeted/software</td>
+<td>limit=500；可重复传 entry_ids 选择最多 100 条</td>
+</tr>
+<tr>
+<td>只取定向名单的版本升级</td>
+<td>GET /api/v1/open/targeted/updates</td>
+<td>event_type=store_version_changed</td>
+</tr>
+<tr>
+<td>看定向名单规模与更新概况</td>
+<td>GET /api/v1/open/targeted/summary</td>
+<td>无</td>
+</tr>
+<tr>
+<td>三个来源的版本升级明细</td>
+<td>GET /api/v1/open/events</td>
+<td>event_type=store_version_changed；source 可省略或单选</td>
+</tr>
+<tr>
+<td>三个来源的新软件发现明细</td>
+<td>GET /api/v1/open/events</td>
+<td>event_type=store_first_seen；source 可省略或单选</td>
+</tr>
+<tr>
+<td>查询商店当前在架版本</td>
+<td>GET /api/v1/open/listings</td>
+<td>source、q、limit、offset</td>
+</tr>
+<tr>
+<td>获取描述、操作系统、发行者等详情</td>
+<td>GET /api/v1/open/listings/{listing_id}</td>
+<td>用 matches[].listing_id 或事件 listing.id</td>
+</tr>
+<tr>
+<td>获取发现证据与页面快照</td>
+<td>GET /api/v1/open/evidence/{evidence_id}</td>
+<td>用事件 evidence_id；再取 /content</td>
+</tr>
+</tbody>
+</table>
+<p>来源代码固定为 <code>tencent</code>（腾讯软件中心）、<code>qihoo360</code>（360 软件宝库）、<code>lenovo</code>（联想应用商店）。省略 source 表示三个来源合并；单选时每个来源独立保存增量游标。<code>360</code>、<code>qq</code> 等简称无效。以 GET /api/v1/open/sources 为权威来源清单。</p>
+<p>“新软件发现”表示本系统首次发现某个商店条目，不代表软件刚刚发布，也不代表全球首次出现。跨商店同一软件可能有多条发现。版本号按来源原样返回，不能用字符串大小比较来断定升级。</p>
+<h2 id="2">2. 地址、认证和权限</h2>
+<p>本机服务 Base URL：<code>http://127.0.0.1:8000</code>。公网使用部署方提供的 HTTPS 域名；控制台中的请求以当前页面所在站点为准。命令行的 RADAR_BASE 必须是根地址，不包含 /api/v1/open。</p>
+<p>在“开放 API 管控 → 创建 API Key”签发 <code>catalog:read</code> Key，妥善保存仅显示一次的明文。<code>catalog:webhook</code> 包含只读能力，另可管理本 Key 的 Webhook；<code>full</code> 仅供内部管理。Key 的工作区决定定向名单可见范围，普通目录为共享目录。</p>
+<p>二选一请求头，切勿把 Key 放入 URL 或示例文件：</p>
+<pre><code class="language-http">X-API-Key: &lt;创建时保存的完整密钥&gt;
+</code></pre>
+<pre><code class="language-http">Authorization: Bearer &lt;创建时保存的完整密钥&gt;
+</code></pre>
+<p>登录 Cookie 不能代替开放 API Key。请求均用 UTF-8 JSON。API 不开启跨域 CORS，应从自己的后端调用，避免将 Key 暴露给浏览器访问者。</p>
+<p>PowerShell 环境准备：</p>
+<pre><code class="language-powershell">$env:RADAR_BASE = 'http://127.0.0.1:8000'
+$env:RADAR_API_KEY = Read-Host '粘贴只读 API Key'
+$headers = @{ 'X-API-Key' = $env:RADAR_API_KEY }
+Invoke-RestMethod &quot;$env:RADAR_BASE/api/v1/open/sources&quot; -Headers $headers
+</code></pre>
+<p>Bash 环境准备：</p>
+<pre><code class="language-bash">export RADAR_BASE=http://127.0.0.1:8000
+read -rsp 'API Key: ' RADAR_API_KEY; export RADAR_API_KEY; echo
+curl --fail-with-body &quot;$RADAR_BASE/api/v1/open/sources&quot; -H &quot;X-API-Key: $RADAR_API_KEY&quot;
+</code></pre>
+<p>后续 curl 示例使用 Bash；Windows 请使用上面的 Invoke-RestMethod 或下载 Python 示例。</p>
+<h2 id="3">3. 批量取定向名单当前版本</h2>
+<pre><code class="language-bash">curl --fail-with-body --get &quot;$RADAR_BASE/api/v1/open/targeted/software&quot; \
+  -H &quot;X-API-Key: $RADAR_API_KEY&quot; --data-urlencode 'limit=500' --data-urlencode 'offset=0'
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>类型</th>
+<th>默认值与约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>entry_ids</td>
+<td>重复的 UUID 查询参数</td>
+<td>可省略；最多 100 个名单 ID；不同工作区、停用、不存在的 ID 不返回；重复 ID 不会重复返回</td>
+</tr>
+<tr>
+<td>q</td>
+<td>string</td>
+<td>可省略，最多 200 字符；按名单名/归一名模糊过滤，与 entry_ids 取交集</td>
+</tr>
+<tr>
+<td>limit</td>
+<td>integer</td>
+<td>50，范围 1–500</td>
+</tr>
+<tr>
+<td>offset</td>
+<td>integer</td>
+<td>0，不能小于 0</td>
+</tr>
+</tbody>
+</table>
+<p>从上述响应 items[].id 选择两条，再批量查询，不能用商店软件 ID 或名称代替名单 UUID：</p>
+<pre><code class="language-bash">curl --fail-with-body --get &quot;$RADAR_BASE/api/v1/open/targeted/software&quot; \
+  -H &quot;X-API-Key: $RADAR_API_KEY&quot; \
+  --data-urlencode &quot;entry_ids=$ENTRY_ID_1&quot; --data-urlencode &quot;entry_ids=$ENTRY_ID_2&quot; \
+  --data-urlencode 'limit=500'
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>响应字段</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>items[].id / name / aliases</td>
+<td>名单 ID、原名称、同软件别名</td>
+</tr>
+<tr>
+<td>items[].is_active / created_at</td>
+<td>名单启用状态及导入时间</td>
+</tr>
+<tr>
+<td>items[].matches</td>
+<td>已确认的商店绑定；空数组表示未匹配，不能理解为“无更新”</td>
+</tr>
+<tr>
+<td>matches[].listing_id</td>
+<td>本系统商店条目 UUID，用于详情和单条目事件接口</td>
+</tr>
+<tr>
+<td>matches[].software_id</td>
+<td>跨来源归一实体 ID，可能为空；不保证所有来源都已归一</td>
+</tr>
+<tr>
+<td>matches[].source / store_item_id</td>
+<td>来源和商店自身的 ID；不得混用不同来源的数字 ID</td>
+</tr>
+<tr>
+<td>matches[].name / version_claimed</td>
+<td>商店名称和当前采集版本；版本可能为空</td>
+</tr>
+<tr>
+<td>matches[].is_active</td>
+<td>商店条目是否仍在架；false 时当前版本只是历史末态</td>
+</tr>
+<tr>
+<td>matches[].detail_verified_at</td>
+<td>最近成功核验详情页的时间；null 表示未核验，不能声称实时最新</td>
+</tr>
+<tr>
+<td>matches[].detail_url / match_type</td>
+<td>原商店链接；绑定类型（含 manual 人工绑定）</td>
+</tr>
+<tr>
+<td>items[].last_update_at</td>
+<td>已记录的最近版本变化或疑似下架时间；不是详情页核验时间</td>
+</tr>
+</tbody>
+</table>
+<p>名单列表按 created_at、id 升序，按 has_more 翻 offset。一次请求可取 500 条名单，并非只返回 500 个商店绑定。名单被修改时 offset 全量页不是一致性快照，可定期重新拉取名单并以 ID 覆盖本地数据。</p>
+<h2 id="4">4. 定向监控版本更新</h2>
+<pre><code class="language-bash">curl --fail-with-body --get &quot;$RADAR_BASE/api/v1/open/targeted/updates&quot; \
+  -H &quot;X-API-Key: $RADAR_API_KEY&quot; \
+  --data-urlencode 'event_type=store_version_changed' --data-urlencode 'cursor=start' \
+  --data-urlencode 'limit=500'
+</code></pre>
+<p>省略 event_type 时返回“版本变化 + 疑似下架”，不是纯升级流。需要纯版本更新请显式指定 store_version_changed。显式指定其他合法类型时按该类型过滤。可重复传 entry_ids（与第 3 节相同），只拉选中的定向软件；省略则拉整个工作区当前活跃名单的绑定。</p>
+<p>名单新绑定条目可能已有历史事件，接口会返回该条目的已有历史，并不限于绑定之后。增量游标之前才补绑定的历史不会自动重新播放：名单范围变化时重置这条订阅的游标并按 event.id 去重，或对新增 listing_id 单独回补其 /events。</p>
+<p>GET /api/v1/open/targeted/summary 返回 entries、active_entries、matched_listings、unmatched_names、updates_24h、updates_7d、updates_24h_by_source。计数窗口是滚动 24 小时/7 天，“更新”包含版本变化与疑似下架；来源计数中缺失键按 0 处理。unmatched_names 是零绑定名单条目数，与商店条目数量不同。</p>
+<h2 id="5">5. 三来源版本更新和新软件发现</h2>
+<p>三来源一起查询升级，省略 source：</p>
+<pre><code class="language-bash">curl --fail-with-body --get &quot;$RADAR_BASE/api/v1/open/events&quot; \
+  -H &quot;X-API-Key: $RADAR_API_KEY&quot; --data-urlencode 'event_type=store_version_changed' \
+  --data-urlencode 'cursor=start' --data-urlencode 'limit=500'
+</code></pre>
+<p>按来源查询新软件发现：</p>
+<pre><code class="language-bash">for source in tencent qihoo360 lenovo; do
+  curl --fail-with-body --get &quot;$RADAR_BASE/api/v1/open/events&quot; \
+    -H &quot;X-API-Key: $RADAR_API_KEY&quot; --data-urlencode &quot;source=$source&quot; \
+    --data-urlencode 'event_type=store_first_seen' --data-urlencode 'cursor=start' \
+    --data-urlencode 'limit=500'
+done
+</code></pre>
+<p>按时间浏览最近版本变化（返回倒序，适合展示）：</p>
+<pre><code class="language-bash">curl --fail-with-body --get &quot;$RADAR_BASE/api/v1/open/events&quot; \
+  -H &quot;X-API-Key: $RADAR_API_KEY&quot; --data-urlencode 'source=tencent' \
+  --data-urlencode 'event_type=store_version_changed' \
+  --data-urlencode 'since=2026-10-26T00:00:00+08:00' \
+  --data-urlencode 'until=2026-10-27T00:00:00+08:00' --data-urlencode 'limit=500'
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>适用接口</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>source</td>
+<td>/events、/targeted/updates</td>
+<td>单个来源；省略为全部</td>
+</tr>
+<tr>
+<td>event_type</td>
+<td>所有事件接口</td>
+<td>store_first_seen、store_version_changed、store_metadata_changed、store_disappeared</td>
+</tr>
+<tr>
+<td>q</td>
+<td>/events、/targeted/updates</td>
+<td>商店当前名称模糊过滤，最多 200 字符</td>
+</tr>
+<tr>
+<td>since / until</td>
+<td>/events、/targeted/updates</td>
+<td>按事件 created_at 过滤，[since, until)；建议 RFC3339 明确时区；无时区按 UTC</td>
+</tr>
+<tr>
+<td>limit / offset</td>
+<td>所有事件接口</td>
+<td>50 / 0；limit 1–500，offset ≥ 0；offset 模式倒序</td>
+</tr>
+<tr>
+<td>cursor</td>
+<td>所有事件接口</td>
+<td>start 从头顺序消费，后续用 resume_cursor；有 cursor 时 offset 被忽略，total/offset 为 null</td>
+</tr>
+<tr>
+<td>entry_ids</td>
+<td>仅 /targeted/software、/targeted/updates</td>
+<td>重复传名单 UUID，最多 100 个</td>
+</tr>
+</tbody>
+</table>
+<h2 id="6">6. 事件详情、当前目录与发现证据</h2>
+<table>
+<thead>
+<tr>
+<th>事件响应字段</th>
+<th>类型与含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>id</td>
+<td>string，事件唯一 ID；按此幂等处理</td>
+</tr>
+<tr>
+<td>event_type</td>
+<td>string，事件类型</td>
+</tr>
+<tr>
+<td>old_version / new_version</td>
+<td>string 或 null，事件发生时的版本变化</td>
+</tr>
+<tr>
+<td>changed_fields</td>
+<td>string[]，变化字段名</td>
+</tr>
+<tr>
+<td>created_at</td>
+<td>UTC 时间，本系统发现/记录时间，不是厂商发布时间</td>
+</tr>
+<tr>
+<td>evidence_id</td>
+<td>string 或 null；快照元数据入口</td>
+</tr>
+<tr>
+<td>listing</td>
+<td>商店条目摘要，含 id、source、store_item_id、name、version_claimed、publisher_claimed、category、license_type、icon_url、detail_url、software_id、first_seen_at、last_seen_at、detail_verified_at</td>
+</tr>
+</tbody>
+</table>
+<p>listing 是查询时的目录状态，可能已发生后续更新；历史版本必须看事件 old_version/new_version。first_seen_at 是条目首次入库时间，last_seen_at 是最近目录观测时间，detail_verified_at 是详情页核验时间，三者不同。新发现事件的 new_version 也可能为 null，不能据此丢弃事件。</p>
+<p>取到事件后，按以下链路获取更多详情：</p>
+<pre><code class="language-bash">curl --fail-with-body &quot;$RADAR_BASE/api/v1/open/listings/$LISTING_ID&quot; -H &quot;X-API-Key: $RADAR_API_KEY&quot;
+curl --fail-with-body &quot;$RADAR_BASE/api/v1/open/listings/$LISTING_ID/events?limit=50&quot; -H &quot;X-API-Key: $RADAR_API_KEY&quot;
+curl --fail-with-body &quot;$RADAR_BASE/api/v1/open/evidence/$EVIDENCE_ID&quot; -H &quot;X-API-Key: $RADAR_API_KEY&quot;
+curl --fail-with-body &quot;$RADAR_BASE/api/v1/open/evidence/$EVIDENCE_ID/content&quot; -H &quot;X-API-Key: $RADAR_API_KEY&quot; -o evidence-page.html
+</code></pre>
+<p>LISTING_ID、EVIDENCE_ID 分别取 listing.id 和 evidence_id，仅 evidence_id 非空时请求证据。目录详情增加 os_claimed、description、store_date。证据元数据包含 id、event_id、source、url、fetched_at、http_status、content_type、sha256、size_bytes、available_until。原文端点返回文件内容而非 JSON；缺失或已过保留期会返回 410，不能假定快照永久可下载。下架事件仍保留在事件流，目录详情可能已返回 404。</p>
+<h2 id="7">7. 分页与可靠增量消费</h2>
+<p>列表/事件统一分页外壳：generated_at、total、limit、offset、has_more、next_cursor、latest_cursor、resume_cursor、items。来源接口直接返回数组，summary/meta/详情返回对象，不使用分页壳。</p>
+<table>
+<thead>
+<tr>
+<th>模式</th>
+<th>用法与顺序</th>
+<th>断点处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>offset 浏览</td>
+<td>不传 cursor；total/offset 有值；事件按 created_at、id 倒序</td>
+<td>has_more=true 时 offset += items.length</td>
+</tr>
+<tr>
+<td>cursor 同步</td>
+<td>首次 cursor=start；按 created_at、id 升序；total/offset 为 null</td>
+<td>成功处理整页后保存 resume_cursor；has_more=true 立即继续，否则稍后轮询</td>
+</tr>
+<tr>
+<td>从此刻开始</td>
+<td>首次浏览接口获取 latest_cursor，主动放弃已有历史</td>
+<td>只适合明确不需要历史的场景；无事件时使用 start</td>
+</tr>
+</tbody>
+</table>
+<p><code>latest_cursor</code> 是查询时数据集末尾，不一定是本页最后交付的事件，不能在未处理完分页时把它作为消费断点。同步统一保存 <code>resume_cursor</code>，即已交付页末尾；空页保持原游标。next_cursor 只在还有更多页时非空。不要解析或自行拼装不透明游标。</p>
+<p>游标与查询条件一起保存：路径、source、event_type、q、entry_ids、since/until 任一变化就建立新的订阅断点。滚动 since + 旧 cursor 不宜混用，容易人为漏过事件。不要用“上一轮本地时间”代替游标；同一微秒的多条事件依赖 id 排序。</p>
+<p>本服务以事件时间和 ID 排序，不是数据库提交序号。极端并发事务延后提交、历史回灌、事后名单绑定或 q 依赖的名称变化可能使旧事件落在游标之前。需要严格完整的同步时，定期用固定时间重叠窗口（例如近 24 小时，按自己的写入延迟调整）从 start 回补并按 event.id 去重；批量历史导入后重跑相应历史范围。空页只表示该过滤下暂时追平，不表示采集器已核验所有软件。</p>
+<p>下载 Python 示例可直接全量分页、保存原始事件到 SQLite 并持久化断点，写事件和更新断点在同一事务；崩溃后可重放去重。默认只同步所选流，不触发采集或通知：</p>
+<pre><code class="language-bash">python radar_sync.py --mode targeted-current --output targeted-current.json
+python radar_sync.py --mode targeted-updates --state radar-sync.sqlite3
+python radar_sync.py --mode source-updates --source all --state radar-sync.sqlite3
+python radar_sync.py --mode discoveries --source tencent --state radar-sync.sqlite3
+</code></pre>
+<p>脚本只需 Python 3.10+ 标准库。读取 RADAR_BASE、RADAR_API_KEY。--source all 合并三个来源，或选单一来源；重复 --entry-id 选择定向名单。首次从 start 拉完现有历史，下次从已保存断点继续。无数据也会建立 start 断点；事件数大时首次拉取可能消耗较多配额。脚本运行一次后退出，生产周期由调用方调度。<code>--reset</code> 重置该流断点重新扫描，已有事件仍按 ID 去重；<code>--since</code> 可用于固定时间窗口回补，该过滤有独立断点。不同 Base URL、过滤条件、Key 指纹各自独立保存断点，避免切换工作区后误用旧游标；Key 轮换后会新建流并重新同步。</p>
+<p>Node.js 18+ 示例（只查询一页，响应完整打印，不自动持久化）：</p>
+<pre><code class="language-bash">node radar_query.mjs targeted-current
+node radar_query.mjs targeted-updates
+node radar_query.mjs source-updates qihoo360
+node radar_query.mjs discoveries lenovo
+</code></pre>
+<h2 id="8">8. 完整端点索引</h2>
+<p>所有路径除 /ping 外均以 /api/v1/open 为前缀。字段精确类型、枚举及请求模型以本实例 /openapi.json 为准。</p>
+<table>
+<thead>
+<tr>
+<th>方法与相对路径</th>
+<th>请求参数</th>
+<th>返回与权限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET /api/v1/ping（完整路径）</td>
+<td>无</td>
+<td>pong/version/generated_at；免认证，不代表数据库或采集健康</td>
+</tr>
+<tr>
+<td>GET /meta</td>
+<td>无</td>
+<td>app_name/app_version/auth/rate_limit_per_hour/endpoints；配额字段为部署默认，Key 实际配额看响应头</td>
+</tr>
+<tr>
+<td>GET /sources</td>
+<td>无</td>
+<td>来源数组，含 health_status/last_success_at/consecutive_failures</td>
+</tr>
+<tr>
+<td>GET /listings</td>
+<td>q/source/category/publisher/limit/offset</td>
+<td>在架商店摘要分页；分类和发行者精确匹配</td>
+</tr>
+<tr>
+<td>GET /listings/{listing_id}</td>
+<td>If-None-Match 可选</td>
+<td>商店完整详情，支持 ETag/304</td>
+</tr>
+<tr>
+<td>GET /listings/{listing_id}/events</td>
+<td>event_type/limit/offset/cursor</td>
+<td>单条目事件分页；要求当前目录可见</td>
+</tr>
+<tr>
+<td>GET /events</td>
+<td>见第 5 节</td>
+<td>历史事件分页，保留下架事件</td>
+</tr>
+<tr>
+<td>GET /targeted/software</td>
+<td>见第 3 节</td>
+<td>当前 Key 工作区活跃名单及商店绑定</td>
+</tr>
+<tr>
+<td>GET /targeted/updates</td>
+<td>见第 4、5 节</td>
+<td>当前 Key 工作区名单对应历史事件</td>
+</tr>
+<tr>
+<td>GET /targeted/summary</td>
+<td>无</td>
+<td>定向库规模、匹配数、滚动更新计数</td>
+</tr>
+<tr>
+<td>GET /software</td>
+<td>q/verification_status/limit/offset</td>
+<td>跨来源实体分页，含 canonical_name/publisher/confidence/listing_count</td>
+</tr>
+<tr>
+<td>GET /software/{software_id}</td>
+<td>If-None-Match 可选</td>
+<td>实体 + 在架 listings，支持 ETag/304</td>
+</tr>
+<tr>
+<td>GET /software/{software_id}/events</td>
+<td>event_type/limit/offset/cursor</td>
+<td>一个实体跨来源事件分页</td>
+</tr>
+<tr>
+<td>GET /evidence/{evidence_id}</td>
+<td>无</td>
+<td>证据元数据</td>
+</tr>
+<tr>
+<td>GET /evidence/{evidence_id}/content</td>
+<td>If-None-Match 可选</td>
+<td>原文文件流，支持 ETag/304</td>
+</tr>
+<tr>
+<td>GET /subscriptions</td>
+<td>无</td>
+<td>本 Key 的订阅数组</td>
+</tr>
+<tr>
+<td>POST /subscriptions</td>
+<td>JSON：name/url/event_types/sources/categories/keywords</td>
+<td>需要 catalog:webhook；返回订阅 + 仅一次 signing_secret</td>
+</tr>
+<tr>
+<td>DELETE /subscriptions/{subscription_id}</td>
+<td>无</td>
+<td>本 Key 订阅停用，规则/渠道行保留，仍占订阅配额</td>
+</tr>
+<tr>
+<td>POST /subscriptions/{subscription_id}/test</td>
+<td>无</td>
+<td>本 Key 订阅测试结果，会向订阅地址发真实测试通知</td>
+</tr>
+</tbody>
+</table>
+<p>订阅 url 须 HTTPS 且通过公网地址检查，空的筛选数组表示该维度不限；keywords 最多 50 项。Key 到期/停用/降权后不再发送；重新启用 Key 不会自动启用已停用订阅。签名规范和 Webhook 详细接入见 <a href="/static/api-extended-reference.md">历史扩展参考</a> §5.11–5.12；拉取上述三类数据只需只读 Key，无需订阅。</p>
+<h2 id="9">9. 错误、配额与缓存</h2>
+<pre><code class="language-json">{&quot;detail&quot;:{&quot;code&quot;:&quot;unknown_source&quot;,&quot;message&quot;:&quot;未知来源：bad，可用值见 /sources&quot;}}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>HTTP 状态</th>
+<th>常见 code</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>400</td>
+<td>unknown_source / invalid_cursor / invalid_request</td>
+<td>修正来源/游标/请求；不要原样重试</td>
+</tr>
+<tr>
+<td>401</td>
+<td>unauthorized</td>
+<td>缺少或无效 Key，或已到期/吊销；重新配置有效 Key</td>
+</tr>
+<tr>
+<td>403</td>
+<td>forbidden</td>
+<td>权限或工作区不可用；检查 scope 和所属工作区</td>
+</tr>
+<tr>
+<td>404</td>
+<td>listing_not_found / software_not_found / evidence_not_found / not_found</td>
+<td>检查资源；下架时从事件流保留的 listing 摘要读取末态</td>
+</tr>
+<tr>
+<td>410</td>
+<td>evidence_expired</td>
+<td>快照已缺失或过期；保留元数据，停止重复下载</td>
+</tr>
+<tr>
+<td>422</td>
+<td>validation_error</td>
+<td>检查 limit、UUID、时间、枚举等类型与范围</td>
+</tr>
+<tr>
+<td>429</td>
+<td>rate_limited</td>
+<td>按 Retry-After 秒数等待；限流头给出 UTC 整点配额</td>
+</tr>
+<tr>
+<td>500 / 503</td>
+<td>internal_error / service_unavailable</td>
+<td>记录 X-Request-ID，有限次数退避重试；503 可能是配额存储不可用</td>
+</tr>
+</tbody>
+</table>
+<p>错误返回 detail.code、detail.message，响应头含 X-Request-ID。正确识别 Key 后，响应包含 X-RateLimit-Limit、X-RateLimit-Remaining、X-RateLimit-Reset（Unix 秒）。每小时配额使用 UTC 整点窗口，不是滑动一小时；每页请求算一次。401 等未识别 Key 的请求不一定带配额头。304 没有响应体且不扣配额；收到 304 使用本地缓存，不调用 JSON 解析。不要对 400/401/403/404/410/422 自动循环重试。</p>
+<p>详情支持 If-None-Match，列表/事件不使用 ETag。不要把 null 版本/核验时间当成字符串“null”，也不要把 total=null 的游标响应当作零条数据。</p>
+<h2 id="10">10. 本次实测与可复核证据</h2>
+<p>真实 HTTP 调用响应保存在“真实调用记录”中：包含验证时间、方法、路径、参数、状态码、请求 ID、配额和响应体，完整 Key 不会写入文档。各来源的空结果也如实记录，不用伪造事件补样例。</p>
+<p>证据链：真实响应 → 可核对的字段/分页行为 → 上述任务示例与参数表。批量过滤、工作区隔离、空名单、参数错误、从 start 遍历和消费断点由自动化回归覆盖；真实调用验证实际运行实例加载了当前代码。接口读取数据库目录，不承诺每个软件在任何时刻都已拿到厂商最新版本。</p>
+<h3 id="101">10.1 真实结果快照</h3>
+<p>实测时间：2026-10-27 15:16（Asia/Shanghai）。以下为当时响应，并非实时计数。</p>
+<table>
+<thead>
+<tr>
+<th>来源</th>
+<th>全历史版本变化事件</th>
+<th>全历史新发现事件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>tencent</td>
+<td>68</td>
+<td>71</td>
+</tr>
+<tr>
+<td>qihoo360</td>
+<td>395</td>
+<td>4268</td>
+</tr>
+<tr>
+<td>lenovo</td>
+<td>525</td>
+<td>608</td>
+</tr>
+</tbody>
+</table>
+<p>定向概览原始响应（GET /api/v1/open/targeted/summary，HTTP 200）：</p>
+<pre><code class="language-json">{
+  &quot;entries&quot;: 208,
+  &quot;active_entries&quot;: 208,
+  &quot;matched_listings&quot;: 247,
+  &quot;unmatched_names&quot;: 89,
+  &quot;updates_24h&quot;: 3,
+  &quot;updates_7d&quot;: 17,
+  &quot;updates_24h_by_source&quot;: {
+    &quot;lenovo&quot;: 2,
+    &quot;qihoo360&quot;: 1
+  }
+}
+</code></pre>
+<p>当前版本响应摘录，仅展示第一条名单；保留真实 ID/版本/核验时间，完整响应见调用记录：</p>
+<pre><code class="language-json">{
+  &quot;total&quot;: 208,
+  &quot;limit&quot;: 2,
+  &quot;item_excerpt&quot;: {
+    &quot;id&quot;: &quot;089c2f57-cac4-40eb-9b1e-f9b52847b45a&quot;,
+    &quot;name&quot;: &quot;谷歌浏览器&quot;,
+    &quot;aliases&quot;: [],
+    &quot;created_at&quot;: &quot;2026-10-20T13:07:56.157218Z&quot;,
+    &quot;is_active&quot;: true,
+    &quot;matches&quot;: [
+      {
+        &quot;source&quot;: &quot;lenovo&quot;,
+        &quot;listing_id&quot;: &quot;985c1f9e-2ce1-4124-843d-96bce0899dc1&quot;,
+        &quot;software_id&quot;: &quot;52ba4a6c-3ba2-42c0-a504-588a7f8407e5&quot;,
+        &quot;store_item_id&quot;: &quot;2661&quot;,
+        &quot;name&quot;: &quot;谷歌浏览器 稳定版&quot;,
+        &quot;version_claimed&quot;: &quot;153.0.8010.37&quot;,
+        &quot;is_active&quot;: true,
+        &quot;detail_url&quot;: &quot;https://lestore.lenovo.com/detail/2661&quot;,
+        &quot;match_type&quot;: &quot;exact&quot;,
+        &quot;detail_verified_at&quot;: &quot;2026-10-27T06:54:34.956448Z&quot;
+      },
+      {
+        &quot;source&quot;: &quot;lenovo&quot;,
+        &quot;listing_id&quot;: &quot;f2d0cb72-1a83-46ad-b78e-6f079cdcafba&quot;,
+        &quot;software_id&quot;: &quot;fb476017-9bdb-4b1b-81e8-43e7af908fd7&quot;,
+        &quot;store_item_id&quot;: &quot;21258&quot;,
+        &quot;name&quot;: &quot;谷歌浏览器 稳定版(64位)&quot;,
+        &quot;version_claimed&quot;: &quot;156.0.8078.48&quot;,
+        &quot;is_active&quot;: true,
+        &quot;detail_url&quot;: &quot;https://lestore.lenovo.com/detail/21258&quot;,
+        &quot;match_type&quot;: &quot;exact&quot;,
+        &quot;detail_verified_at&quot;: &quot;2026-10-27T06:53:12.553212Z&quot;
+      },
+      {
+        &quot;source&quot;: &quot;lenovo&quot;,
+        &quot;listing_id&quot;: &quot;22252c4e-935d-4001-beed-4fef77989503&quot;,
+        &quot;software_id&quot;: &quot;79dacb3e-9e5e-43e7-8ba9-da9705ce498f&quot;,
+        &quot;store_item_id&quot;: &quot;L123044&quot;,
+        &quot;name&quot;: &quot;谷歌浏览器(ARM64)&quot;,
+        &quot;version_claimed&quot;: &quot;155.0.8059.40&quot;,
+        &quot;is_active&quot;: true,
+        &quot;detail_url&quot;: &quot;https://lestore.lenovo.com/detail/L123044&quot;,
+        &quot;match_type&quot;: &quot;exact&quot;,
+        &quot;detail_verified_at&quot;: &quot;2026-10-27T07:09:24.985141Z&quot;
+      },
+      {
+        &quot;source&quot;: &quot;tencent&quot;,
+        &quot;listing_id&quot;: &quot;19aec941-da72-4213-b30d-e4b34aec2fb7&quot;,
+        &quot;software_id&quot;: &quot;52ba4a6c-3ba2-42c0-a504-588a7f8407e5&quot;,
+        &quot;store_item_id&quot;: &quot;21258&quot;,
+        &quot;name&quot;: &quot;谷歌浏览器 稳定版&quot;,
+        &quot;version_claimed&quot;: &quot;151.0.7922.109&quot;,
+        &quot;is_active&quot;: true,
+        &quot;detail_url&quot;: &quot;https://pc.qq.com/detail/18/detail_21258.html&quot;,
+        &quot;match_type&quot;: &quot;exact&quot;,
+        &quot;detail_verified_at&quot;: &quot;2026-10-27T06:50:20.314824Z&quot;
+      },
+      {
+        &quot;source&quot;: &quot;tencent&quot;,
+        &quot;listing_id&quot;: &quot;a418696d-fed0-4aa2-ad70-332dae882d6c&quot;,
+        &quot;software_id&quot;: &quot;52ba4a6c-3ba2-42c0-a504-588a7f8407e5&quot;,
+        &quot;store_item_id&quot;: &quot;2661&quot;,
+        &quot;name&quot;: &quot;谷歌浏览器 稳定版&quot;,
+        &quot;version_claimed&quot;: &quot;153.0.8010.37&quot;,
+        &quot;is_active&quot;: true,
+        &quot;detail_url&quot;: &quot;https://pc.qq.com/detail/1/detail_2661.html&quot;,
+        &quot;match_type&quot;: &quot;exact&quot;,
+        &quot;detail_verified_at&quot;: &quot;2026-10-27T06:50:20.300787Z&quot;
+      },
+      {
+        &quot;source&quot;: &quot;tencent&quot;,
+        &quot;listing_id&quot;: &quot;24353def-8250-43b2-bab3-a3113a6ab412&quot;,
+        &quot;software_id&quot;: &quot;52ba4a6c-3ba2-42c0-a504-588a7f8407e5&quot;,
+        &quot;store_item_id&quot;: &quot;30599&quot;,
+        &quot;name&quot;: &quot;谷歌浏览器 稳定版&quot;,
+        &quot;version_claimed&quot;: &quot;109.0.5414.120&quot;,
+        &quot;is_active&quot;: true,
+        &quot;detail_url&quot;: &quot;https://pc.qq.com/detail/19/detail_30599.html&quot;,
+        &quot;match_type&quot;: &quot;exact&quot;,
+        &quot;detail_verified_at&quot;: &quot;2026-10-27T05:09:21.685872Z&quot;
+      },
+      {
+        &quot;source&quot;: &quot;tencent&quot;,
+        &quot;listing_id&quot;: &quot;628f1fee-d34b-42b7-9ec8-bb23d2decf44&quot;,
+        &quot;software_id&quot;: &quot;52ba4a6c-3ba2-42c0-a504-588a7f8407e5&quot;,
+        &quot;store_item_id&quot;: &quot;30598&quot;,
+        &quot;name&quot;: &quot;谷歌浏览器 稳定版&quot;,
+        &quot;version_claimed&quot;: &quot;109.0.5414.120&quot;,
+        &quot;is_active&quot;: false,
+        &quot;detail_url&quot;: &quot;https://pc.qq.com/detail/18/detail_30598.html&quot;,
+        &quot;match_type&quot;: &quot;exact&quot;,
+        &quot;detail_verified_at&quot;: &quot;2026-10-27T05:09:56.911734Z&quot;
+      }
+    ],
+    &quot;last_update_at&quot;: &quot;2026-10-22T07:05:18.650424Z&quot;
+  }
+}
+</code></pre>
+<p>新软件发现事件原文（联想来源的一条真实事件）：</p>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;06115769-84b2-47f5-9a71-5b144872b1e6&quot;,
+  &quot;event_type&quot;: &quot;store_first_seen&quot;,
+  &quot;old_version&quot;: null,
+  &quot;new_version&quot;: &quot;2.26.09.16&quot;,
+  &quot;changed_fields&quot;: [
+    &quot;name&quot;,
+    &quot;publisher_claimed&quot;,
+    &quot;version_claimed&quot;,
+    &quot;category&quot;,
+    &quot;license_type&quot;,
+    &quot;store_date&quot;,
+    &quot;detail_url&quot;,
+    &quot;download_reference&quot;,
+    &quot;os_claimed&quot;,
+    &quot;description&quot;
+  ],
+  &quot;created_at&quot;: &quot;2026-10-27T02:51:43.865005Z&quot;,
+  &quot;evidence_id&quot;: &quot;66188f14-1a19-44a8-a11c-0c85545ad6d1&quot;,
+  &quot;listing&quot;: {
+    &quot;id&quot;: &quot;5fdcb0d9-0070-4c8c-a58f-b02648c3c319&quot;,
+    &quot;source&quot;: &quot;lenovo&quot;,
+    &quot;store_item_id&quot;: &quot;L122909&quot;,
+    &quot;name&quot;: &quot;富豪传奇:自由交易&quot;,
+    &quot;publisher_claimed&quot;: null,
+    &quot;version_claimed&quot;: &quot;2.26.09.16&quot;,
+    &quot;category&quot;: null,
+    &quot;license_type&quot;: null,
+    &quot;icon_url&quot;: &quot;https://lsw-fast.lenovo.com.cn/appstore/apps/adp/logo/2019-2026-09-16022803-1789540083077.gif&quot;,
+    &quot;detail_url&quot;: &quot;https://lestore.lenovo.com/detail/L122909&quot;,
+    &quot;software_id&quot;: &quot;32069c4b-6de8-4a94-86dd-f712ddabb451&quot;,
+    &quot;first_seen_at&quot;: &quot;2026-10-27T02:51:43.823211Z&quot;,
+    &quot;last_seen_at&quot;: &quot;2026-10-27T06:26:40.090761Z&quot;,
+    &quot;detail_verified_at&quot;: &quot;2026-10-27T02:51:43.823211Z&quot;
+  }
+}
+</code></pre>
+<p>Python 同步近 24 小时数据实测：定向升级 3 条，三源合并升级 66 条；腾讯新发现 0 条、360 新发现 0 条、联想新发现 8 条。再次拉取同一定向升级流返回 0 条，断点不变。这里的近 24 小时结果与上表全历史计数口径不同。</p>
+<p>补充真实全量分页验证（2026-10-27）：Python 示例按三源合并流拉取全历史版本变化 <strong>988 条 / 2 页</strong>，新软件发现 <strong>4947 条 / 10 页</strong>，全部写入调用方 SQLite 并保存页末断点。完整运行结果保存在真实调用记录的 additional_full_sync_verification 字段。</p></main></body></html>

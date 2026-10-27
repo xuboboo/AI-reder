@@ -518,6 +518,34 @@ async def test_listings_envelope_has_generated_at_and_has_more(
 # ---------------------------------------------------------------------------
 
 
+async def test_start_cursor_drains_all_pages_and_resumes_from_consumed_not_high_water(harness: Harness, client: httpx.AsyncClient, monkeypatch):
+    from app import external_api
+    raw=await harness.seed_key(scopes=["catalog:read"])
+    headers=make_key_scoped_headers(raw)
+    # Simulate the high-water moving beyond the selected page. Consumers must
+    # resume after the delivered last event, even on a final page.
+    future=encode_event_cursor(T3+timedelta(days=100),str(uuid4()))
+    async def moved_high_water(*args,**kwargs): return future
+    monkeypatch.setattr(external_api,'_latest_event_cursor',moved_high_water)
+    cursor='start'
+    seen=[]
+    while True:
+        r=await client.get(f"{OPEN}/events",params={'cursor':cursor,'limit':2},headers=headers)
+        assert r.status_code==200
+        body=r.json()
+        assert body['latest_cursor']==future
+        assert body['resume_cursor']!=future
+        for item in body['items']:
+            assert item['id'] not in seen
+            seen.append(item['id'])
+        cursor=body['resume_cursor']
+        if not body['has_more']: break
+    baseline=(await client.get(f"{OPEN}/events",params={'limit':500},headers=headers)).json()
+    assert set(seen)=={item['id'] for item in baseline['items']}
+    caught=(await client.get(f"{OPEN}/events",params={'cursor':cursor},headers=headers)).json()
+    assert caught['items']==[] and caught['resume_cursor']==cursor
+
+
 async def test_tombstone_event_visible_but_detail_hidden(harness: Harness, client: httpx.AsyncClient):
     raw = await harness.seed_key(scopes=["catalog:read"])
     headers = make_key_scoped_headers(raw)
@@ -1179,6 +1207,12 @@ async def test_docs_page_served_from_vendored_assets(client: httpx.AsyncClient):
     response = await client.get("/docs")
     assert response.status_code == 200
     assert "/static/vendor/swagger-ui/swagger-ui-bundle.js" in response.text
+    from bs4 import BeautifulSoup
+    scripts=BeautifulSoup(response.text,"html.parser").find_all("script")
+    assert scripts and all(script.get("src") for script in scripts), "No inline script may bypass script-src self"
+    assert '/static/swagger-init.js' in response.text
+    initializer=await client.get('/static/swagger-init.js')
+    assert initializer.status_code==200 and 'SwaggerUIBundle' in initializer.text
     assert "unpkg.com" not in response.text and "cdn" not in response.text.lower()
     asset = await client.get("/static/vendor/swagger-ui/swagger-ui-bundle.js")
     assert asset.status_code == 200
