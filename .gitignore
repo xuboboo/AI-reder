@@ -35,6 +35,14 @@ data/hot_software.txt
 # locally downloaded nats binary next to diagnostic probes
 tools/nats-server/
 
+# python packaging build output & metadata
+build/
+*.egg-info/
+
+# local audit / ops data snapshots (live operational data, not source)
+data/audit_*
+data/targeted_watch_*
+
 # operator-curated store workbooks (live operational data, not source)
 data/*.xlsx*
 data/*.xlsm*
