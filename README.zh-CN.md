@@ -270,7 +270,7 @@ docker compose logs -f api task-dispatcher resolver-worker artifact-worker notif
 
 ## 4. Excel/CSV 导入
 
-后台进入“自定义监控库”，点击“导入软件库”或先下载模板。
+后台进入“批量导入”，点击“上传文件”或先下载模板；“自定义监控库”页提供导出与全库检查。
 
 最小文件只需要一列：
 

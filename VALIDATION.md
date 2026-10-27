@@ -142,3 +142,8 @@ CreateWorkflow 编排的上线的全面审计完成：4 道确定性门禁（JS�
 10. 移动端 390px 顶栏右侧溢出 56px → ≤640px 隐藏全局刷新按钮、搜索可收缩、seg 按钮收窄，实测 actionsRight=380、横向溢出=0。
 
 验证：node --check ×3、CSS 括号配平、UI/文档回归 exit 0、全量后端测试 exit 0 零失败、浏览器逐项实测通过、0 页面错误。
+
+
+## 上线终审收尾（2026-10-27）
+
+终审工作流（五路审计+复核+修复+回归+验收+推送，7724c8f）后，剩余 7 项低优先级发现逐条核实：5 项真实且廉价，本轮修复并浏览器实测；2 项无需处理（api.err.log 历史 10048 残留属已知、页脚无链接为现状非缺陷）。修复：①index.html meta theme-color 仍为旧深色 #0b1020（login 已改 index 漏改）→ 改 #f5f5f7 并加 id，applyThemeMode/theme-init.js 按当前主题动态更新（实测 light=#f5f5f7 / dark=#070b14）；②主题分段控件 localStorage.setItem 无保护（隐私模式点按钮主题不切换）→ 先应用后持久化 + try/catch，与其他两处一致；③theme-init.js 缓存指纹误用 app.js 的 → main.py 新增 theme_version=asset_version("theme-init.js")；④热度页「登录态失效」纯文本无警示色 → 查询状态改语义徽章（succeeded 绿/failed 红/running 琥珀/unknown 灰），实测 badge failed；⑤README 导入入口指引与实际 UI 不一致 → 更正为「批量导入」页。另：终审工作流修复的 loadSettings 不加载渠道导致上线检查恒「待处理」问题，本轮浏览器端到端复验通过——上线检查 6/6 全部「已通过」。验证：node --check ×3、CSS 配平、theme_version 落地、全量后端测试 exit 0 零失败、浏览器逐项实测 0 页面错误。

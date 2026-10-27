@@ -179,6 +179,7 @@ async def dashboard(request: Request):
             # CSS/JS changes even when APP_VERSION is pinned by the runtime env.
             "css_version": asset_version("styles.css"),
             "js_version": asset_version("app.js"),
+            "theme_version": asset_version("theme-init.js"),
         },
     )
 

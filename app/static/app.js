@@ -310,6 +310,8 @@ let themeMode = 'light';
 function applyThemeMode(mode) {
   const effective = mode === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : mode;
   document.documentElement.dataset.theme = effective;
+  const metaTheme = document.querySelector('#meta-theme-color');
+  if (metaTheme) metaTheme.setAttribute('content', effective === 'dark' ? '#070b14' : '#f5f5f7');
   $$('#theme-seg [data-theme-option]').forEach(button => button.classList.toggle('active', button.dataset.themeOption === mode));
   // ECharts 画布颜色不随 CSS 变量走，切换主题后用新调色板重绘当前数据
   if (state.page === 'overview') {
@@ -1335,13 +1337,15 @@ function renderHeat(){
   const items = rank.items || [];
   const settings = state.heatSettings || {};
   const running = !!settings.running;
+  const statusValue = running ? '查询进行中' : heatStatusLabel(run);
+  const statusCls = running ? 'running' : !run ? 'unknown' : run.status === 'succeeded' ? 'succeeded' : 'failed';
   const metrics = [
     {label:'软件实体', value:run ? run.total_keywords : 0, foot:'本次查询的关键词数（全量）'},
     {label:'有搜索数据', value:run ? run.with_data : 0, foot:'月均搜索量大于 0 的软件'},
     {label:'数据时间', value:run ? formatDate(run.finished_at || run.started_at) : '—', foot: run?.finished_at ? '' : '等待首次查询'},
-    {label:'查询状态', value:running ? '查询进行中' : heatStatusLabel(run), foot: run?.message || (settings.cookie_set ? '已启用' : '请先在系统设置启用并配置')}
+    {label:'查询状态', badge:`<span class="badge ${statusCls}">${escapeHtml(statusValue)}</span>`, value:statusValue, foot: run?.message || (settings.cookie_set ? '已启用' : '请先在系统设置启用并配置')}
   ];
-  $('#heat-metrics').innerHTML = metrics.map(x => `<div class="mini-metric"><span>${x.label}</span><strong>${escapeHtml(String(x.value))}</strong><small>${escapeHtml(x.foot)}</small></div>`).join('');
+  $('#heat-metrics').innerHTML = metrics.map(x => `<div class="mini-metric"><span>${x.label}</span><strong>${x.badge || escapeHtml(String(x.value))}</strong><small>${escapeHtml(x.foot)}</small></div>`).join('');
   const sortType = $('#heat-sort')?.value || 'pv';
   const order = $('#heat-order')?.value === 'asc' ? 1 : -1;
   const sorted = [...items];
@@ -1543,8 +1547,8 @@ function wireEvents(){
   systemDark.addEventListener('change', () => { if (themeMode === 'system') applyThemeMode('system'); });
   $$('#theme-seg [data-theme-option]').forEach(button => button.addEventListener('click', () => {
     themeMode = button.dataset.themeOption;
-    localStorage.setItem('radar-theme', themeMode);
     applyThemeMode(themeMode);
+    try { localStorage.setItem('radar-theme', themeMode); } catch { /* 隐私模式忽略 */ }
   }));
   // 导航分组手风琴：同一时间最多展开一个分组，开合持久化
   $$('.nav-group-toggle').forEach(toggle => toggle.addEventListener('click', () => {
