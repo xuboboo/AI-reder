@@ -1,10 +1,16 @@
 # PC Software Radar 6.0.2 · 自托管软件监控与通知平台
 
-当前审计与验收：[docs/AUDIT_20261011.md](docs/AUDIT_20261011.md)、[VALIDATION.md](VALIDATION.md)。
+**[部署手册](docs/DEPLOYMENT.md) · [运维手册](docs/OPERATIONS.md) · [完整文档导航](docs/README.md) · [English](README.md)**
+
+云主机或 Linux 服务器从零上线请直接阅读[服务器部署完整步骤](docs/SERVER_DEPLOYMENT.md)。
+
+本文根据 2026-10-27 当前仓库整理。版本以 `app/version.py` 为准；[验证记录](VALIDATION.md)及文件名带日期的审计、部署报告保留各自时间和范围，不能当作当前实例在线或验收通过的保证。
 
 PC Software Radar 是一套面向 Windows/PC 软件的**新软件发现、版本更新监控、证据溯源与通知平台**。它持续扫描腾讯、360 和联想的 active 软件目录，通过 Windows 节点 WinGet 查询版本，也能导入你自己的 Excel/CSV 软件清单，按计划或手工检查每款软件的最新版本。
 
 本项目专注监控与通知，不包含支付、计费、套餐或订单逻辑。
+
+项目支持工作区及 Owner/Admin/Viewer 权限，定位单租户自托管；账号由 Owner 创建，没有公开注册流程。除商店发现和自定义监控库外，还支持定向名单匹配、人工绑定、热度分析、邮件报表，以及按权限开放业务 API；外部接入见[标准接入](docs/OPEN_API_GUIDE.md)和[业务操作](docs/BUSINESS_API_OPERATIONS.md)。
 
 本项目将微软应用商店定义为**已下线来源（retired）**：采集器代码和历史数据保留，实时来源列表、调度、来源健康、通知和默认目录查询均只使用腾讯、360、联想。历史列表、事件、软件和运行记录可通过 `include_retired=true` 显式读取；这不会重新启用采集。
 
@@ -181,8 +187,12 @@ Excel / CSV            HTTP/GitHub/Appcast       WinGet
 - `monitor-scheduler`
 - `source-health-worker`
 - `collector-scheduler`
+- `heat-worker`（热度分析）
 - `notifier`
+- `report-worker`（邮件报表）
 - `maintenance-worker`
+
+Compose 另有只读 `deployment-preflight`，在 PostgreSQL/NATS 启动前校验基础凭据。Windows Worker 不在默认 Compose 中。
 
 PostgreSQL 是任务和业务状态的权威来源；JetStream 负责持久化投递、显式确认和横向扩容。任务使用租约、心跳、幂等键与维护进程恢复，避免 Worker 异常退出后永久卡住。
 
@@ -191,17 +201,14 @@ PostgreSQL 是任务和业务状态的权威来源；JetStream 负责持久化�
 ### 3.1 复制配置
 
 ```bash
-unzip pc-software-radar-ultimate-v6.zip
-cd pc-software-radar-ultimate-v6
+# 在仓库根目录执行；已有 .env 时不要覆盖。
 cp .env.example .env
 ```
 
 生成独立随机值：
 
 ```bash
-python -c "import secrets; print(secrets.token_urlsafe(48))"
-python -c "import secrets; print(secrets.token_urlsafe(48))"
-python -c "import secrets; print(secrets.token_urlsafe(32))"
+python -c "import secrets; [print(secrets.token_urlsafe(48)) for _ in range(6)]"
 ```
 
 至少替换（CHANGE_ME 占位值会被启动自检直接拒绝）：
@@ -215,7 +222,7 @@ NATS_WORKER_PASSWORD=第五段随机值（必须与第四段不同）
 NATS_URL=nats://radar_system:与NATS_PASSWORD一致@nats:4222
 NATS_WORKER_URL=nats://radar_worker:与NATS_WORKER_PASSWORD一致@nats:4222
 BOOTSTRAP_ADMIN_EMAIL=你的邮箱
-BOOTSTRAP_ADMIN_PASSWORD=高强度密码
+BOOTSTRAP_ADMIN_PASSWORD=第六段独立随机值
 TRUSTED_HOSTS=["你的域名","127.0.0.1","localhost"]
 ```
 
@@ -234,13 +241,16 @@ ENVIRONMENT=production
 COOKIE_SECURE=true
 DASHBOARD_BASE_URL=https://radar.example.com
 RADAR_DOMAIN=radar.example.com
-TRUSTED_HOSTS=["radar.example.com"]
+TRUSTED_HOSTS=["radar.example.com","localhost","127.0.0.1"]
 ```
 
 ### 3.2 启动
 
 ```bash
+docker compose config --quiet
 docker compose up -d --build
+docker compose ps -a
+curl --fail http://127.0.0.1:8000/api/v1/ready
 ```
 
 启用 Prometheus：
@@ -267,6 +277,8 @@ http://127.0.0.1:8000
 docker compose ps
 docker compose logs -f api task-dispatcher resolver-worker artifact-worker notifier
 ```
+
+首次登录使用 `.env` 的管理员邮箱和密码；bootstrap 只创建不存在的用户，不会重置已有用户密码。依次确认服务心跳、来源首次巡检、少量软件检查任务和证据，再配置通知规则与 API Key。完整配置、原生 Windows 安装、首次业务验收及失败排查见[部署手册](docs/DEPLOYMENT.md)。
 
 ## 4. Excel/CSV 导入
 
@@ -313,7 +325,7 @@ docker compose logs -f api task-dispatcher resolver-worker artifact-worker notif
 | `catalog` | 可留空 | 使用已经采集的软件目录 |
 | `manual` | 可留空 | 只保存人工版本，不自动联网 |
 
-WinGet 任务只会发往 Windows 专用主题，Linux Worker 不会误领。
+`auto` 和 `winget` 的监控、搜索任务都会发往 Windows 专用主题（`app/routing.py`），Linux Worker 不会领取。没有 Windows 节点时这些任务会积压；明确的 GitHub/Appcast/JSON/HTML/目录来源可由通用 Worker 处理。
 
 ## 6. Windows WinGet 节点
 
@@ -322,8 +334,8 @@ WinGet 任务只会发往 Windows 专用主题，Linux Worker 不会误领。
 在 Windows 节点：
 
 ```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\scripts\setup-windows.ps1
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.lock.txt
 ```
 
 编辑 `.env`，使用主服务的 PostgreSQL 和 NATS 地址：
@@ -344,7 +356,7 @@ MICROSOFT_ENABLED=false
 .\scripts\start-windows-node.ps1
 ```
 
-NATS 4222 应只通过内网、VPN 或安全组开放，不要直接暴露到公网。系统设置页会显示 Windows Worker 心跳。
+专用节点无需运行数据库迁移或创建初始账号。主服务的 PostgreSQL 和 NATS 必须可从节点私网访问；Compose 默认不发布 PostgreSQL 端口，NATS 默认只绑定回环地址，需要另行配置私网入口和访问控制。NATS 4222 不要直接暴露到公网。运行监控页会显示 Windows 监控、搜索和制品三个 Worker 的心跳。详细网络要求见[部署手册](docs/DEPLOYMENT.md)。
 
 ## 7. 横向扩容
 
@@ -454,6 +466,9 @@ GET  /api/v1/quality/artifacts
 
 ## 12. 文档索引
 
+- [按任务阅读全部文档](docs/README.md)
+- [部署手册：Docker、原生 Windows 与专用节点](docs/DEPLOYMENT.md)
+- [公网 HTTPS 部署](docs/PUBLIC_DEPLOYMENT.md)
 - [架构设计](docs/ARCHITECTURE.md)
 - [算法说明](docs/ALGORITHMS.md)
 - [Excel 导入](docs/EXCEL_IMPORT.md)
@@ -467,3 +482,46 @@ GET  /api/v1/quality/artifacts
 - [Webhook 安全](docs/WEBHOOK_SECURITY.md)
 - [验证报告](VALIDATION.md)
 - [更新日志](docs/CHANGELOG.md)
+
+## 13. 项目结构与开发
+
+Python 3.12、FastAPI、SQLAlchemy async、Alembic、PostgreSQL 16 和 NATS JetStream 构成后端；前端为服务端模板与原生 JavaScript/CSS，无需 npm 构建。
+
+| 路径 | 职责 |
+|---|---|
+| `app/main.py`、`app/config.py` | 应用装配、配置、启动校验 |
+| `app/*api.py`、`app/external_api.py` | 管理端、开放数据与业务接口 |
+| `app/models.py`、`alembic/` | 模型与数据库迁移 |
+| `app/collectors/`、`app/scheduler.py` | 三来源采集与巡检 |
+| `app/resolvers/`、`app/algorithms/` | 解析、身份与版本判断、证据融合、风险评分 |
+| `app/workers/`、`app/tasks.py`、`app/messaging.py` | 消息投递、后台执行、租约与恢复 |
+| `app/services/` | 定向名单、通知、制品、报表、来源健康与运行监控 |
+| `app/templates/`、`app/static/` | 页面、静态资源、内置文档和 API 示例 |
+| `deploy/`、`docker-compose.yml` | NATS 权限、Caddy、Prometheus 与容器编排 |
+| `scripts/` | 启停、验证、备份和专项维护；不要批量执行未知修复脚本 |
+| `tests/`、`docs/` | 回归与文档；原生数据及日志分别位于 `data/`、`logs/` |
+
+Windows PowerShell 开发环境（仓库根目录）：
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip check
+```
+
+准备独立开发 `.env` 与 PostgreSQL 后：
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m app.cli bootstrap
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+此命令只启动 API，异步业务仍需要 NATS、Dispatcher 和对应 Worker；`scripts/run.ps1`、`scripts/run.sh` 同样只启动 API。完整本机栈按部署手册启动，不要同时再运行第二个开发 API。
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+git diff --check
+```
+
+`tests/conftest.py` 禁用测试中的真实 `.env` 加载。历史全量测试及平台差异见 [VALIDATION.md](VALIDATION.md)。运行依赖锁定在 `requirements.lock.txt`，测试入口为 `requirements-dev.txt`；Docker 不安装 pytest。升级时移除旧 `APP_VERSION` 覆盖值，版本唯一来源为 `app/version.py`。

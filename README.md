@@ -1,6 +1,6 @@
 # PC Software Radar 6.0.2
 
-Current audit and verification: [docs/AUDIT_20261011.md](docs/AUDIT_20261011.md), [VALIDATION.md](VALIDATION.md).
+Documentation checked against the repository on 2026-10-27. Start with the [Chinese project guide](README.zh-CN.md), [deployment guide](docs/DEPLOYMENT.md), [operations manual](docs/OPERATIONS.md) or [documentation index](docs/README.md). Dated reports describe historical verification, not live service status.
 
 External integration: [Open API guide (Chinese)](docs/OPEN_API_GUIDE.md), with tested batch queries, event checkpoints, real responses, and downloadable Python/Node.js examples. The same guide and Swagger UI are available under the Open API console.
 
@@ -24,11 +24,19 @@ Start here: [README.zh-CN.md](README.zh-CN.md)
 
 ```bash
 cp .env.example .env
-# Replace every CHANGE_ME value
+python -c "import secrets; [print(secrets.token_urlsafe(48)) for _ in range(6)]"
+# Edit .env before starting; see the deployment guide for the six independent secrets.
+docker compose config --quiet
 docker compose up -d --build
+docker compose ps -a
+curl --fail http://127.0.0.1:8000/api/v1/ready
 ```
 
 Open `http://127.0.0.1:8000`.
+
+For a fresh Linux server, follow the [server deployment walkthrough (Chinese)](docs/SERVER_DEPLOYMENT.md): Docker installation, cloud firewall, DNS, HTTPS, backups and restart acceptance.
+
+Sign in with the configured bootstrap owner. API startup creates the initial workspace and account; changing bootstrap settings does not reset an existing password. Both `auto` and `winget` monitoring/search tasks require the separate Windows worker, which is not included in the default Compose stack. Follow the [deployment guide](docs/DEPLOYMENT.md) for native Windows, networking, HTTPS and first-run acceptance.
 
 New V6 documentation:
 

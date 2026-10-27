@@ -1,6 +1,6 @@
 # 系统架构
 
-当前版本与部署验收见 [AUDIT_20261011.md](AUDIT_20261011.md)。来源生命周期由 `app/source_registry.py` 统一定义。
+按 2026-10-27 当前源码整理。部署步骤见[部署手册](DEPLOYMENT.md)，历史验收见 [VALIDATION.md](../VALIDATION.md)。来源生命周期由 `app/source_registry.py` 统一定义。
 
 ## 1. 架构目标
 
@@ -47,7 +47,11 @@ radar.task.monitor.default
 radar.task.monitor.windows
 radar.task.search.default
 radar.task.search.windows
+radar.task.artifact.default
+radar.task.artifact.windows
 ```
+
+`auto` 与 `winget` 的监控、搜索均由 `app/routing.py` 路由到 Windows lane；明确的其他来源走 default lane。Windows Worker 同时消费监控、搜索、制品三类任务。默认 Compose 不包含该节点。
 
 ### Dispatcher
 
@@ -60,6 +64,10 @@ radar.task.search.windows
 - Resolver Worker：HTTP/GitHub/Appcast/JSON/HTML/目录解析。
 - Search Worker：名称搜索和证据融合。
 - Windows Worker：WinGet 解析和搜索。
+- Artifact Worker：通用制品哈希/静态元数据；Windows 制品任务由 Windows Worker 完成签名与资源信息验证，不执行安装包。
+- Source Health Worker：来源状态探测、冷却与恢复。
+- Heat Worker：软件热度分析。
+- Report Worker：邮件报表调度与生成，独立于通知 Outbox 发送循环。
 - Notifier：Outbox 通知发送。
 - Maintenance Worker：恢复过期租约、清理历史任务和导入文件。
 
