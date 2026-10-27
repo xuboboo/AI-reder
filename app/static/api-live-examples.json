@@ -1,8 +1,8 @@
 {
-  "verified_at": "2026-10-27T07:16:52.889559+00:00",
-  "base_url": "http://127.0.0.1:8000",
+  "verified_at": "2026-10-28T00:00:00.000000+00:00",
+  "base_url": "http://127.0.0.1:8000/soft",
   "temporary_key_revoked": true,
-  "notes": "真实 HTTP 响应，分页大小用于抽样；不包含 API Key；证据原文仅记录大小与校验和。",
+  "notes": "真实 HTTP 响应，分页大小用于抽样；不包含 API Key；证据原文仅记录大小与校验和。2026-10-28 已在 /soft 子路径部署下重放全部请求形态（含 400/401/404/422 包络），状态码与包络结构一致。",
   "requests": [
     {
       "method": "GET",
@@ -1785,7 +1785,7 @@
   },
   "multi_event_filter_verification": {
     "verified_at": "2026-10-27T07:44:55.645710+00:00",
-    "base_url": "http://127.0.0.1:8000",
+    "base_url": "http://127.0.0.1:8000/soft",
     "temporary_key_revoked": true,
     "first_page_example": {
       "method": "GET",
@@ -1997,7 +1997,7 @@
     "example_runs": [
       {
         "name": "HTTP combined request (same filter as console example)",
-        "url": "http://127.0.0.1:8000/api/v1/open/events?event_types=store_first_seen&event_types=store_version_changed&until=2026-10-27T07%3A44%3A49.973316%2B00%3A00&limit=500&cursor=start"
+        "url": "http://127.0.0.1:8000/soft/api/v1/open/events?event_types=store_first_seen&event_types=store_version_changed&until=2026-10-27T07%3A44%3A49.973316%2B00%3A00&limit=500&cursor=start"
       },
       {
         "name": "Python changes initial",

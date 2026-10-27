@@ -60,11 +60,14 @@ Get-Content .\logs\tunnel-url.txt
 
 ```dotenv
 ENVIRONMENT=production
+APP_ROOT_PATH=/soft
 COOKIE_SECURE=true
 TRUSTED_HOSTS=["radar.ydsdoa.cn","localhost","127.0.0.1"]
 DASHBOARD_BASE_URL=https://radar.ydsdoa.cn/soft
 RADAR_DOMAIN=radar.ydsdoa.cn
 ```
+
+`APP_ROOT_PATH=/soft` 是 `.env.example` 的默认值（`.env` 缺省时同样生效）；反向代理必须原样保留该前缀，详见[子路径部署说明](SUBPATH_DEPLOYMENT.md)。
 
 域名为本项目正式域名。应用、字段加密、数据库、NATS 和管理员秘密按[部署手册](DEPLOYMENT.md)配置；已有数据库不要重新生成字段加密密钥，否则既有渠道密文将无法解密。
 

@@ -17,6 +17,12 @@ async def test_prefixed_page_docs_and_open_api():
         assert 'content="/soft"' in login.text
         assert 'src="/soft/static/login.js"' in login.text
         assert (await client.get('/soft/static/login.js')).status_code == 200
+        # Uptime probes use HEAD; page entry routes must not 405 on it.
+        # Anonymous semantics mirror GET: prefix hop 307, dashboard 302 to
+        # login, login page itself 200.
+        assert (await client.head('/soft')).status_code == 307
+        assert (await client.head('/soft/')).status_code == 302
+        assert (await client.head('/soft/login')).status_code == 200
         docs = await client.get('/soft/docs')
         assert 'data-openapi-url="/soft/openapi.json"' in docs.text
         assert 'href="/soft/static/vendor/swagger-ui/swagger-ui.css"' in docs.text

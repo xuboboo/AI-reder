@@ -3414,7 +3414,7 @@
     }
   ],
   "outbound_effects": "SMTP, webhook transport, source probe, collector and heat query mocked in isolated audit server",
-  "verified_at": "2026-10-27T16:43:22.161170+00:00",
+  "verified_at": "2026-10-27T17:18:55.585815+00:00",
   "coverage": {
     "required": 264,
     "covered": 264,

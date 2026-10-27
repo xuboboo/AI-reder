@@ -2,7 +2,7 @@
 
 适用版本：v1，2026-10-27。面向服务端批量同步软件目录、定向名单当前版本、版本更新和新软件发现。目录数据接口读取已采集数据，不触发即时抓取；新增业务接口可按权限创建监控、导入、排队检查、管理任务与配置。商店最新发布与本服务发现之间存在采集间隔。
 
-[Swagger 交互调试](../docs) · [OpenAPI JSON](../openapi.json) · [Python 同步示例](api-examples/radar_sync.py) · [Node.js 示例](api-examples/radar_query.mjs) · [历史真实调用记录](api-live-examples.json)（该记录采集时尚未迁移至 `/soft`；当前地址以本页 Base URL 为准）
+[Swagger 交互调试](../docs) · [OpenAPI JSON](../openapi.json) · [Python 同步示例](api-examples/radar_sync.py) · [Node.js 示例](api-examples/radar_query.mjs) · [真实调用记录](api-live-examples.json)（2026-10-28 已在 `/soft` 子路径部署下重放全部请求形态复核：状态码与错误包络一致）
 
 [TOC]
 

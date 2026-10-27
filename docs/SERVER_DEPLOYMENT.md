@@ -98,12 +98,15 @@ nano .env
 
 ```dotenv
 ENVIRONMENT=production
+APP_ROOT_PATH=/soft
 COOKIE_SECURE=true
 TRUSTED_HOSTS=["radar.ydsdoa.cn","localhost","127.0.0.1"]
 DASHBOARD_BASE_URL=https://radar.ydsdoa.cn/soft
 RADAR_DOMAIN=radar.ydsdoa.cn
 APP_PORT=8000
 ```
+
+`APP_ROOT_PATH=/soft` 是 `.env.example` 的默认值（`.env` 缺省时同样生效）；反向代理必须原样保留该前缀。改用其他前缀或根路径部署时同步调整此值与代理配置，详见[子路径部署说明](SUBPATH_DEPLOYMENT.md)。
 
 Compose 自动注入 `DATABASE_URL`、`NATS_URL`、`NATS_WORKER_URL` 的容器内地址；不要把容器连接改为 `127.0.0.1`。保留本机 Host 是为内部健康探针服务。`API_DOCS_ENABLED` 独立控制 API 文档，生产模式不会自动关闭它。
 

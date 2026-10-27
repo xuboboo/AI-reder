@@ -172,7 +172,7 @@ async def _has_valid_login_cookie(request: Request) -> bool:
     return True
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def dashboard(request: Request):
     if not await _has_valid_login_cookie(request):
         return RedirectResponse(request.scope.get("root_path", "") + "/login", status_code=302)
@@ -191,7 +191,7 @@ async def dashboard(request: Request):
     )
 
 
-@app.get("/login", response_class=HTMLResponse)
+@app.api_route("/login", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def login_page(request: Request):
     if await _has_valid_login_cookie(request):
         return RedirectResponse(request.scope.get("root_path", "") + "/", status_code=302)
@@ -202,7 +202,7 @@ async def login_page(request: Request):
     )
 
 
-@app.get("/favicon.ico", include_in_schema=False)
+@app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
 async def favicon():
     # Browsers often request /favicon.ico directly; serve the same brand mark.
     return Response(

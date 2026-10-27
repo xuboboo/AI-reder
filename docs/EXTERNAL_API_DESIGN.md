@@ -449,3 +449,14 @@ item schema = 现有 `OpenListingOut`（`app/schemas.py:444-457`）：`id, sourc
   - **schema 裁剪**：`/openapi.json` 的 `paths` 不含任何 `/api/v1/open`、`/api/v1/ping`、`/docs` 之外的路径。
 - schema 一致性按 `tests/test_schema_parity_v11.py` 模式跑迁移链对比（迁移 0019 落地后必须绿）。
 - 上线验收：第 2 节隧道前置清单逐项通过（含**未带凭据 `GET /metrics` 返回 401/404**——修订前实测 200）→ 受控重启 → `GET /openapi.json` 200 且 `securitySchemes` 含 ApiKeyHeader、`GET /api/v1/open/meta` 200、`GET /api/v1/ping` 200、签发测试 Key 走通一轮增量同步。
+
+---
+
+## 后记（2026-10-28，/soft 子路径部署后）
+
+本设计稿为历史契约文档；现行接入文档以 [OPEN_API_GUIDE.md](OPEN_API_GUIDE.md) 为准。正文中的行号与本机地址均为成文时快照，现状差异：
+
+- 应用现以 `app.entrypoint:app` 挂载在 `APP_ROOT_PATH`（默认 `/soft`）前缀下：本机为 `http://127.0.0.1:8000/soft/`，生产为 `https://radar.ydsdoa.cn/soft/`。正文出现的 `/metrics`、`/openapi.json`、`/docs` 等根路径在实际部署中分别为 `/soft/metrics`、`/soft/openapi.json`、`/soft/docs`。
+- `/metrics` 已按第 2 节改造为 fail-closed：未配置 `ADMIN_API_KEY` 时直接 404，配置后需 `Authorization: Bearer <key>`；`deploy/nginx-soft.conf` 与 `deploy/Caddyfile` 还在公网层拦截 `/soft/metrics`。
+- `/soft/openapi.json` 通过 FastAPI 的 `root_path` 机制自动注入 `servers: [{url: "/soft"}]`，Swagger「Try it out」在前缀下开箱即用；schema 仅裁剪保留 `/api/v1/open` 与 `/api/v1/ping` 路径。
+- 页面路由（`/soft/`、`/soft/login`、`/soft/favicon.ico`、`/soft` 跳转）已支持 HEAD，可供 uptime 探测器使用。

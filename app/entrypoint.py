@@ -9,7 +9,7 @@ prefix = get_settings().app_root_path
 if prefix:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=application.router.lifespan_context)
 
-    @app.get(prefix, include_in_schema=False)
+    @app.api_route(prefix, methods=["GET", "HEAD"], include_in_schema=False)
     async def prefix_redirect(request: Request):
         target = prefix + "/"
         if request.url.query:
