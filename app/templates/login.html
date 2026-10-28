@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f5f5f7">
+  <meta name="theme-color" content="#eef0fc">
   <title>登录 · {{ app_name }}</title>
   <link rel="icon" href="{{ request.scope.get('root_path', '') }}/static/favicon.svg" type="image/svg+xml">
   <link rel="shortcut icon" href="{{ request.scope.get('root_path', '') }}/favicon.ico">
@@ -17,19 +17,45 @@
   <main class="login-shell">
     <section class="login-visual">
       <div class="login-brand"><div class="brand-mark"><span></span><span></span><span></span></div><strong>{{ app_name }}</strong></div>
-      <div class="radar-visual" aria-hidden="true"><div class="radar-ring r1"></div><div class="radar-ring r2"></div><div class="radar-ring r3"></div><div class="radar-sweep"></div><i class="dot d1"></i><i class="dot d2"></i><i class="dot d3"></i></div>
-      <div class="login-copy"><span class="eyebrow">官方软件更新追踪</span><h1>不错过任何一款<br>新软件和版本更新。</h1><p>跨软件商店发现、增量对比、证据留存与可靠通知，一套系统完成。</p></div>
-      <div class="feature-pills"><span>新软件发现</span><span>版本变化</span><span>可靠通知</span><span>审计追踪</span></div>
+      <div class="login-hero">
+        <h1>软件更新<span class="accent">雷达</span><svg class="sparkle" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c.8 5.6 4.4 9.2 10 10-5.6.8-9.2 4.4-10 10-.8-5.6-4.4-9.2-10-10 5.6-.8 9.2-4.4 10-10z"/></svg></h1>
+        <p>不错过任何一款新软件和版本更新。</p>
+      </div>
+      <div class="feature-cards">
+        <article>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
+          <h3>新软件发现</h3><p>跨软件商店持续巡检，第一时间收录新上架应用。</p>
+        </article>
+        <article>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+          <h3>版本变化追踪</h3><p>增量对比与证据留存，每个版本变化都可追溯。</p>
+        </article>
+        <article>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 10-12 0c0 7-2 8-2 8h16s-2-1-2-8"/><path d="M10.3 21a2 2 0 003.4 0"/></svg>
+          <h3>可靠通知</h3><p>多渠道推送变更提醒，重要更新不漏接。</p>
+        </article>
+        <article>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z"/><path d="M9.5 12l2 2 3.5-3.5"/></svg>
+          <h3>审计追踪</h3><p>全流程审计留痕，健康与巡检状态可回查。</p>
+        </article>
+      </div>
+      <footer>Copyright©2026 华军软件园. All Rights Reserved</footer>
     </section>
     <section class="login-panel">
       <form class="login-card" id="login-form">
-        <div><span class="eyebrow">欢迎回来</span><h2>登录工作区</h2><p>使用管理员账号进入软件雷达。</p></div>
-        <label>邮箱<input type="email" name="email" value="{{ default_email }}" autocomplete="username" required></label>
-        <label>密码<div class="password-field"><input type="password" name="password" autocomplete="current-password" required minlength="8"><button type="button" id="toggle-password">显示</button></div></label>
+        <h2 class="login-welcome">欢迎来到{{ app_name }}</h2>
+        <div class="login-tabs"><span class="active">账号登录</span></div>
+        <input type="email" name="email" value="{{ default_email }}" placeholder="请输入邮箱" aria-label="邮箱" autocomplete="username" required>
+        <div class="password-field">
+          <input type="password" name="password" placeholder="请输入登录密码" aria-label="密码" autocomplete="current-password" required minlength="8">
+          <button type="button" id="toggle-password" aria-label="显示密码">
+            <svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg>
+            <svg class="eye-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 4l16 16"/></svg>
+          </button>
+        </div>
         <div class="login-error" id="login-error" hidden></div>
         <button class="button primary login-submit" type="submit"><span>登录</span><i></i></button>
       </form>
-      <footer>Copyright©2026 华军软件园. All Rights Reserved</footer>
     </section>
   </main>
   <script src="{{ request.scope.get('root_path', '') }}/static/login.js"></script>

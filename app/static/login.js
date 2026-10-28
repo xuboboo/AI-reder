@@ -5,10 +5,12 @@ const errorBox = document.querySelector('#login-error');
 const submit = form.querySelector('button[type="submit"]');
 const password = form.querySelector('input[name="password"]');
 
-document.querySelector('#toggle-password').addEventListener('click', event => {
+const toggleBtn = document.querySelector('#toggle-password');
+toggleBtn.addEventListener('click', () => {
   const visible = password.type === 'text';
   password.type = visible ? 'password' : 'text';
-  event.currentTarget.textContent = visible ? '显示' : '隐藏';
+  toggleBtn.classList.toggle('showing', !visible);
+  toggleBtn.setAttribute('aria-label', visible ? '显示密码' : '隐藏密码');
 });
 
 form.addEventListener('submit', async event => {
