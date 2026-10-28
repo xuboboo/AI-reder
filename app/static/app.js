@@ -336,9 +336,7 @@ async function loadMe() {
   $('#greeting-name').textContent = user.display_name;
   $('#user-role').textContent = ROLE_NAMES[user.role] || user.role;
   $('#user-avatar').textContent = initials(user.display_name);
-  $('#workspace-name').textContent = workspace.name;
-  $('#workspace-plan').textContent = '自托管 · 免费';
-  $('#workspace-avatar').textContent = initials(workspace.name);
+  $('.collection-monitor').title = `${workspace.name} · 查看数据源与采集状态`;
   const admin = ['owner','admin'].includes(user.role);
   $$('.admin-only').forEach(el => el.hidden = !admin);
   $$('.owner-only').forEach(el => el.hidden = user.role !== 'owner');
@@ -360,31 +358,6 @@ function applyThemeMode(mode) {
   }
 }
 
-const NAV_GROUP_KEY = 'nav-open-group';
-
-function setNavGroup(groupId, open, persist = true) {
-  const toggle = $(`.nav-group-toggle[data-group="${groupId}"]`);
-  const sub = $(`#nav-sub-${groupId}`);
-  if (!toggle || !sub) return;
-  toggle.setAttribute('aria-expanded', String(open));
-  sub.classList.toggle('open', open);
-  if (persist) { try { localStorage.setItem(NAV_GROUP_KEY, open ? groupId : ''); } catch { /* 隐私模式忽略 */ } }
-}
-
-/** 页面切换后同步导航分组：当前页所在组自动展开并收起其他组（与参考实现的手风琴语义一致）；
- *  同时维护 has-active-child 折叠态蓝点指示器（CSS 只在分组收起时显示该点）。 */
-function syncNavGroups(page) {
-  $$('.nav-group-toggle').forEach(t => {
-    const contains = !!$(`#nav-sub-${t.dataset.group}`)?.querySelector(`.nav-item[data-page="${page}"]`);
-    t.classList.toggle('has-active-child', contains);
-  });
-  const activeToggle = Array.from($$('.nav-group-toggle')).find(t => $(`#nav-sub-${t.dataset.group}`)?.querySelector(`.nav-item[data-page="${page}"]`));
-  if (activeToggle) {
-    $$('.nav-group-toggle').forEach(t => setNavGroup(t.dataset.group, t === activeToggle, false));
-    try { localStorage.setItem(NAV_GROUP_KEY, activeToggle.dataset.group); } catch { /* 忽略 */ }
-  }
-}
-
 function setPage(page, updateHash = true) {
   if (!$(`[data-page-panel="${page}"]`)) page = 'overview';
   if (page === 'monitoring' && !['owner','admin'].includes(state.me?.user?.role)) page = 'overview';
@@ -394,7 +367,7 @@ function setPage(page, updateHash = true) {
   state.page = page;
   $$('.page').forEach(panel => panel.classList.toggle('is-active', panel.dataset.pagePanel === page));
   $$('.nav-item').forEach(item => item.classList.toggle('is-active', item.dataset.page === page));
-  syncNavGroups(page);
+
   document.body.classList.remove('sidebar-open');
   if (updateHash) history.replaceState(null, '', `#${page}`);
   loadPage(page).catch(error => toast('加载失败', error.message, 'error'));
@@ -1316,6 +1289,30 @@ async function submitImport(event){if(isCancelDialogSubmit(event))return;event.p
 
 const TASKS_PAGE_SIZE = 50;
 let tasksOffset = 0;
+let collectionMonitorBusy = false;
+async function loadCollectionMonitor() {
+  if (collectionMonitorBusy || !state.me) return;
+  collectionMonitorBusy = true;
+  try {
+    const [data, tasks] = await Promise.all([api('/discovery/status'), api('/tasks/summary')]);
+    const enabled = data.sources.filter(row => row.status !== 'paused');
+    const fresh = enabled.filter(row => row.status === 'fresh').length;
+    const running = enabled.filter(row => row.latest_run_status === 'running').length;
+    const percent = enabled.length ? Math.round(fresh / enabled.length * 100) : 0;
+    $('#collection-status').textContent = running ? '正在采集' : enabled.length ? '持续监控' : '已暂停';
+    $('#collection-fill').style.width = `${percent}%`;
+    $('#collection-meter').setAttribute('aria-valuenow', String(percent));
+    $('#collection-caption').textContent = enabled.length ? `${fresh} / ${enabled.length} 来源巡检正常` : '暂无启用的数据源';
+    $('#collection-running').textContent = running;
+    $('#collection-new').textContent = compactNumber(data.new_24h || 0);
+    $('#collection-tasks').textContent = compactNumber(tasks.active || 0);
+    $('#collection-updated').textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN', {hour12:false, hour:'2-digit', minute:'2-digit'})}`;
+  } catch {
+    $('#collection-status').textContent = '同步失败';
+    $('#collection-updated').textContent = '同步失败，稍后重试';
+  } finally { collectionMonitorBusy = false; }
+}
+
 async function loadTasks(){
   const params=new URLSearchParams({limit:String(TASKS_PAGE_SIZE+1),offset:String(tasksOffset)});
   if($('#tasks-type').value)params.set('task_type',$('#tasks-type').value);
@@ -1833,13 +1830,6 @@ function wireEvents(){
     applyThemeMode(themeMode);
     try { localStorage.setItem('radar-theme', themeMode); } catch { /* 隐私模式忽略 */ }
   }));
-  // 导航分组手风琴：同一时间最多展开一个分组，开合持久化
-  $$('.nav-group-toggle').forEach(toggle => toggle.addEventListener('click', () => {
-    const id = toggle.dataset.group;
-    const open = toggle.getAttribute('aria-expanded') !== 'true';
-    $$('.nav-group-toggle').forEach(other => { if (other !== toggle) setNavGroup(other.dataset.group, false, false); });
-    setNavGroup(id, open);
-  }));
   // 顶栏时钟：每秒更新，仅重绘文本节点
   const clock = $('#topbar-clock');
   if (clock) {
@@ -1849,7 +1839,7 @@ function wireEvents(){
   $('#user-menu-button').addEventListener('click',()=>$('#user-menu').hidden=!$('#user-menu').hidden);
   document.addEventListener('click',event=>{if(!event.target.closest('.user-menu-wrap'))$('#user-menu').hidden=true;if(!event.target.closest('.global-search'))$('#search-results').hidden=true;});
   document.addEventListener('error',event=>{if(event.target.matches?.('.software-icon img'))event.target.remove();},true);
-  const logout=async()=>{try{await api('/auth/logout',{method:'POST'});}finally{location.replace(appUrl('/login'));}}; $('#logout').addEventListener('click',logout); $('#logout-menu').addEventListener('click',logout);
+  const logout=async()=>{try{await api('/auth/logout',{method:'POST'});}finally{location.replace(appUrl('/login'));}}; $('#logout-menu').addEventListener('click',logout);
   $('#refresh-current').addEventListener('click',event=>{setLoading(event.currentTarget,true);loadPage(state.page).then(()=>toast('数据已刷新','','success')).catch(e=>toast('刷新失败',e.message,'error')).finally(()=>setLoading(event.currentTarget,false));});
   $('#quick-crawl').addEventListener('click',event=>crawlAll(event.currentTarget)); $('#crawl-all').addEventListener('click',event=>crawlAll(event.currentTarget));
   $('#probe-all').addEventListener('click',event=>probeAll(event.currentTarget)); $('#source-health-filter').addEventListener('change',event=>loadSourceHealthHistory(event.target.value).catch(e=>toast('加载失败',e.message,'error')));
@@ -1992,15 +1982,14 @@ async function init(){
   themeMode = localStorage.getItem('radar-theme') || 'light';
   if (!['light', 'system', 'dark'].includes(themeMode)) themeMode = 'light';
   applyThemeMode(themeMode);
-  const savedGroup = localStorage.getItem(NAV_GROUP_KEY);
-  // 白名单校验：该值会拼入 querySelector，损坏的键（引号/方括号等）不得让 init 中断在 wireEvents 之前
-  if (savedGroup && /^[a-z][a-z-]*$/.test(savedGroup) && $(`.nav-group-toggle[data-group="${savedGroup}"]`)) setNavGroup(savedGroup, true, false);
   wireEvents();
   window.addEventListener('hashchange', () => {
     const page = (location.hash || '#overview').slice(1) || 'overview';
     if (page && page !== state.page) setPage(page, false);
   });
   try{await loadMe();applyRoleVisibility();await refreshCatalogSources();const params=new URLSearchParams(location.search);const page=params.get('page')||location.hash.slice(1)||'overview';setPage(page,false);const reviewId=params.get('review');if(page==='quality'&&reviewId){await loadQuality();await openReview(reviewId);}}catch(error){console.error(error);}
+  void loadCollectionMonitor();
+  setInterval(() => { if (document.visibilityState === 'visible') void loadCollectionMonitor(); }, 15000);
   setInterval(()=>{if(document.visibilityState!=='visible')return;if(state.page==='events'){void loadDiscoveryStatus();return;}if(['overview','notifications','sources','apiconsole','targeted'].includes(state.page))loadPage(state.page).catch(()=>{});},60000);
 }
 
