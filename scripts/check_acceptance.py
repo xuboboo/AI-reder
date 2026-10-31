@@ -76,7 +76,7 @@ def run_gate(root: Path, node: str) -> tuple[int, Path]:
             raise ValueError("Node executable missing; provide --node PATH")
         environment = dict(os.environ)
         environment.pop("PYTEST_ADDOPTS", None)
-        pytest = [sys.executable, "-m", "pytest", "tests", "-o", "addopts=", "-q", "-p", "no:cacheprovider"]
+        pytest = [sys.executable, "-m", "pytest", "tests", "-o", "addopts=", "-q", "-p", "no:cacheprovider", "-W", "error"]
         checks = [
             ("dependencies", [sys.executable, "-m", "pip", "check"]),
             ("frontend", [node_path, "tests/test_yingyongbao_import_ui.mjs"]),

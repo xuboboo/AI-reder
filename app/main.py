@@ -174,7 +174,8 @@ async def _has_valid_login_cookie(request: Request) -> bool:
     return True
 
 
-@app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
+@app.get("/", response_class=HTMLResponse)
+@app.head("/", response_class=HTMLResponse, include_in_schema=False)
 async def dashboard(request: Request):
     if not await _has_valid_login_cookie(request):
         return RedirectResponse(request.scope.get("root_path", "") + "/login", status_code=302)
@@ -193,7 +194,8 @@ async def dashboard(request: Request):
     )
 
 
-@app.api_route("/login", methods=["GET", "HEAD"], response_class=HTMLResponse)
+@app.get("/login", response_class=HTMLResponse)
+@app.head("/login", response_class=HTMLResponse, include_in_schema=False)
 async def login_page(request: Request):
     if await _has_valid_login_cookie(request):
         return RedirectResponse(request.scope.get("root_path", "") + "/", status_code=302)

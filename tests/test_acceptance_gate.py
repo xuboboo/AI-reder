@@ -47,6 +47,7 @@ def test_gate_requires_fresh_complete_results_and_removes_selection_options(proj
     assert summary(destination)['full_suite']['tests'] == 1
     assert len(calls) == 4 and all('PYTEST_ADDOPTS' not in env for _, env in calls)
     assert all('tests' in command and 'addopts=' in command for command, _ in calls[2:])
+    assert all(command[command.index('-W') + 1] == 'error' for command, _ in calls[2:])
     # A new run cannot inherit a former successful JUnit report.
     runner(monkeypatch, junit=None)
     second_code, second = gate.run_gate(project, 'node')

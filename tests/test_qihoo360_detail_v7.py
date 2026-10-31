@@ -6,6 +6,8 @@
 # appids fall back to list data instead of minting junk rows.
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from app.collectors.base import CollectedItem, CollectorError
@@ -24,7 +26,7 @@ def _parse(html: str):
 
 
 def test_real_fixture_parses_version_and_date() -> None:
-    html = open("tests/fixtures/qihoo360_detail.html", encoding="utf-8").read()
+    html = Path("tests/fixtures/qihoo360_detail.html").read_text(encoding="utf-8")
     item = _parse(html)
     assert item.version_claimed == "5.3.5"
     assert item.store_date is not None and item.store_date.year == 2026

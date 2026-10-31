@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import logging
 import secrets
+from contextlib import aclosing
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
@@ -44,8 +45,11 @@ API_KEY_PREFIX = "psr_"
 async def _get_session_dependency():
     from app.db import get_session
 
-    async for session in get_session():
-        yield session
+    # Closing an outer async generator does not await closure of an inner
+    # async-for iterator. Release the DB session before request teardown ends.
+    async with aclosing(get_session()) as sessions:
+        async for session in sessions:
+            yield session
 
 
 def hash_password(password: str) -> str:

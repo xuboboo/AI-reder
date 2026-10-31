@@ -8,7 +8,10 @@ from app.main import app as application
 
 
 @pytest.mark.asyncio
+@pytest.mark.filterwarnings("error:Duplicate Operation ID:UserWarning")
 async def test_prefixed_page_docs_and_open_api():
+    # Regenerate the schema even if another test already populated the cache.
+    application.openapi_schema = None
     parent = FastAPI()
     parent.mount('/soft', application)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=parent), base_url='http://testserver') as client:

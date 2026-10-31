@@ -34,6 +34,7 @@ def test_kernel_lock_releases_after_owner_crash(tmp_path):
         if owner.poll() is None:
             owner.kill()
             owner.wait(timeout=10)
+        owner.stdout.close()
 
 
 def test_rotation_retains_utf8_messages_without_null_holes(tmp_path):
