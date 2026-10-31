@@ -249,8 +249,9 @@ html[data-theme="dark"] .nav-item.is-active svg, html[data-theme="dark"] .nav-it
   display: grid; place-items: center; background: var(--red); color: #fff;
   font-size: 10px; font-style: normal; font-weight: 650; letter-spacing: 0;
 }
-.nav-item.is-active em { background: rgba(255, 255, 255, .28); }
-html[data-theme="dark"] .nav-item.is-active em { background: color-mix(in srgb, var(--primary) 30%, transparent); }
+/* 激活态徽标用实色主色，白字/深字才不会浮在浅色底上。 */
+.nav-item.is-active em { background: var(--primary); color: #fff; }
+html[data-theme="dark"] .nav-item.is-active em { background: var(--primary); color: var(--panel); }
 /* 分组固定展开，标题不参与点击和键盘焦点。 */
 .nav > * { flex-shrink: 0; }
 .nav-group-label {
@@ -385,6 +386,8 @@ html[data-theme="dark"] .global-search input { box-shadow: none; }
 .page-heading h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.02em; line-height: 1.25; }
 .page-heading p { margin: 6px 0 0; font-size: 14px; color: var(--muted); max-width: 72ch; }
 .page-heading.compact { margin-bottom: 18px; }
+/* 标题下方紧跟的说明行贴紧标题，不叠加浏览器默认外边距。 */
+.page-heading + .data-note { margin: -10px 0 16px; }
 .eyebrow {
   display: inline-block; font-size: 11.5px; font-weight: 650; letter-spacing: .08em;
   text-transform: uppercase; color: var(--primary); margin-bottom: 4px;
@@ -517,8 +520,8 @@ html[data-theme="dark"] .button.warning { color: #332102; background: linear-gra
 .text-button span { transition: transform .15s; display: inline-block; }
 .text-button:hover span { transform: translateX(2px); }
 .row-action {
-  width: 26px; height: 26px; border-radius: 7px; border: 0; background: transparent;
-  color: var(--muted); display: inline-grid; place-items: center; font-size: 13px;
+  min-width: 26px; height: 26px; padding: 0 7px; border-radius: 7px; border: 0; background: transparent;
+  color: var(--muted); display: inline-grid; place-items: center; font-size: 13px; white-space: nowrap;
   transition: .12s; vertical-align: middle;
 }
 .row-action:hover { background: var(--primary-soft); color: var(--primary); }
@@ -640,9 +643,11 @@ label small { display: block; font-weight: 420; color: var(--muted); margin-top:
 .status-dot.failed { background: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
 .source-logo {
   width: 24px; height: 24px; border-radius: 7px; flex: none; display: inline-grid; place-items: center;
-  font-size: 10.5px; font-weight: 700; color: #fff; letter-spacing: 0;
+  font-size: 10.5px; font-weight: 700; color: #fff; letter-spacing: 0; white-space: nowrap; overflow: hidden;
 }
 .source-logo.tencent { background: linear-gradient(150deg, #4a8fe0, #2b6bc4); }
+/* 应用宝是三字简称：芯片放宽一点防换行，配色与其余来源一致。 */
+.source-logo.yingyongbao { width: auto; min-width: 24px; padding: 0 4px; background: linear-gradient(150deg, #22b8d4, #0e7f9e); }
 .source-logo.qihoo360 { background: linear-gradient(150deg, #34c77b, #0f9d58); }
 .source-logo.lenovo { background: linear-gradient(150deg, #f0554a, #d92d20); }
 .source-logo.custom_library { background: linear-gradient(150deg, #8b5cf6, #6d28d9); }
@@ -678,6 +683,11 @@ tbody td strong { color: var(--text); font-weight: 600; }
 .table-pager .button { height: 28px; padding: 0 11px; font-size: 12px; }
 .table-pager span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 52px; text-align: center; }
 .wrap-table td, .wrap-table th { white-space: normal; word-break: break-word; }
+/* 列头（如 HTTP、解析条目）不允许断字换行；正文仍按 wrap-table 允许换行。 */
+.wrap-table th { white-space: nowrap; word-break: normal; }
+/* 第 2 列（检测类型 / 状态变化徽标对）与第 5 列（耗时）不折行；状态变化表只有 3 列不受影响。 */
+.wrap-table td:nth-child(2), .wrap-table td:nth-child(5) { white-space: nowrap; }
+.source-health-result { white-space: nowrap; }
 /* 时间/相关 ID 列不折行：日期拆行（「10月18 / 日 22:48」）与长 request_id 撑宽列都属可读性回归 */
 #source-health-events-table td:first-child { white-space: nowrap; }
 #apilogs-table .table-sub { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -807,6 +817,8 @@ html[data-theme="dark"] .mini-metric { box-shadow: none; }
 .discovery-card { margin-bottom: 14px; }
 .discovery-note { padding: 0 18px 14px; margin: 10px 0 0; font-size: 12px; color: var(--muted); line-height: 1.6; }
 .discovery-pagination { margin: 14px 0; justify-content: center; }
+/* 保留天数输入框要装下「继承部署配置」占位符，默认宽度会裁字。 */
+#api-log-retention { width: 120px; }
 .targeted-updates .table-wrap { max-height: 24rem; overflow: auto; }
 .tw-match { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
 .muted { color: var(--muted); font-size: 12.5px; }
@@ -823,6 +835,10 @@ html[data-theme="dark"] .runtime-status-banner { box-shadow: none; }
 .runtime-status-orb { width: 11px; height: 11px; border-radius: 50%; background: var(--amber); flex: none; animation: pulse-dot 2s infinite; }
 .runtime-status-banner.ok .runtime-status-orb { background: var(--green); }
 .runtime-status-banner.bad .runtime-status-orb { background: var(--red); }
+/* overall_status 原样进 className（healthy/warning/critical），三种状态都要有对应圆点色。 */
+.runtime-status-banner.healthy .runtime-status-orb { background: var(--green); }
+.runtime-status-banner.warning .runtime-status-orb { background: var(--amber); }
+.runtime-status-banner.critical .runtime-status-orb { background: var(--red); }
 .runtime-status-banner strong { font-size: 13.5px; font-weight: 650; }
 .runtime-status-banner p { margin: 1px 0 0; font-size: 12px; color: var(--muted); }
 .runtime-status-banner small { margin-left: auto; font-size: 11.5px; color: var(--muted-2); font-variant-numeric: tabular-nums; flex: none; }
@@ -1046,6 +1062,7 @@ html[data-theme="dark"] .import-guide > div { box-shadow: none; }
 .readiness-icon.warn { background: var(--amber-soft); color: var(--amber); }
 .readiness-icon.bad { background: var(--red-soft); color: var(--red); }
 .readiness-item small { margin-left: auto; font-size: 12px; color: var(--muted); text-align: right; }
+.readiness-item strong { margin-right: 7px; }
 .report-form { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 14px; padding: 14px 18px 4px; }
 .report-check { display: flex; align-items: center; gap: 8px; padding-top: 20px; font-size: 12.5px; }
 .report-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 550; color: var(--text-2); cursor: pointer; }

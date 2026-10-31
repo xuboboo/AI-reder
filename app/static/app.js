@@ -334,6 +334,12 @@ async function loadMe() {
   const {user, workspace} = data;
   $('#user-name').textContent = user.display_name;
   $('#greeting-name').textContent = user.display_name;
+  // 问候语按本机时段切换，避免凌晨还显示「早上好」。
+  const greetingWord = $('#greeting-word');
+  if (greetingWord) {
+    const hour = new Date().getHours();
+    greetingWord.textContent = hour < 5 ? '夜深了' : hour < 9 ? '早上好' : hour < 12 ? '上午好' : hour < 18 ? '下午好' : '晚上好';
+  }
   $('#user-role').textContent = ROLE_NAMES[user.role] || user.role;
   $('#user-avatar').textContent = initials(user.display_name);
   $('.collection-monitor').title = `${workspace.name} · 查看数据源与采集状态`;
@@ -729,7 +735,8 @@ function dedupeListings(rows) {
 const TENCENT_CATEGORY_NAMES = {"1":"聊天","2":"输入法","3":"浏览器","4":"下载","5":"视频","6":"音乐","7":"图片","8":"安全","9":"解压刻录","10":"系统","11":"驱动","12":"办公","13":"编程","14":"股票网银","15":"剪辑","16":"游戏","17":"网络","18":"桌面","99":"腾讯专区"};
 function categoryDisplay(item) {
   const c = (item.category || "").trim();
-  if (!c) return "—";
+  // 360 聚合位的 category 存的是「全部」，不是真实分类，按未知显示。
+  if (!c || c === "全部") return "—";
   if (item.source === "tencent" && TENCENT_CATEGORY_NAMES[c]) return TENCENT_CATEGORY_NAMES[c];
   return c;
 }
