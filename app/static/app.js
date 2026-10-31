@@ -362,6 +362,8 @@ function applyThemeMode(mode) {
     if (window._lastTrendData) renderTrend(window._lastTrendData);
     if (window._lastDonutRows) renderDonut(window._lastDonutRows);
   }
+  // 运行监控的自绘 SVG 折线/悬停点同样使用主题调色板，切换时立即重绘
+  if (state.page === 'monitoring' && state.runtimeTimeline) renderRuntimeChart(state.runtimeTimeline.points || []);
 }
 
 function setPage(page, updateHash = true) {
@@ -1528,7 +1530,9 @@ function renderMonitoring(){
 }
 function renderRuntimeChart(points){
   const el=$('#runtime-task-chart'); if(!el)return;
-  const chips=[['tasks_created','#007AFF','创建'],['tasks_succeeded','#34C759','成功'],['tasks_failed','#FF3B30','失败']];
+  // 调色板随主题切换，与 styles.css 中 .legend-*/.rline 的深色覆盖保持一致。
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const chips=[['tasks_created', dark?'#0a84ff':'#007AFF','创建'],['tasks_succeeded', dark?'#30d158':'#34C759','成功'],['tasks_failed', dark?'#ff453a':'#FF3B30','失败']];
   const total=k=>points.reduce((sum,p)=>sum+(Number(p?.[k])||0),0);
   $('#legend-created-value').textContent=total('tasks_created');
   $('#legend-success-value').textContent=total('tasks_succeeded');

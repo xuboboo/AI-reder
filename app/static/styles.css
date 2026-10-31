@@ -427,6 +427,8 @@ html[data-theme="dark"] .card { box-shadow: none; }
 .card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 18px 0; flex-wrap: wrap; }
 .card-header h2 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
 .card-header p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); }
+/* 卡头里的「查看已隐藏」复选标签保持行内，避免 label 的块级默认把旁边的刷新按钮挤到第二行。 */
+.card-header label { display: inline-flex; align-items: center; gap: 7px; }
 .dashboard-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 14px; }
 .dashboard-grid > .span-2 { grid-column: span 2; }
 .lower-grid { margin-bottom: 0; }
@@ -894,6 +896,8 @@ html[data-theme="dark"] .runtime-svg .rline.success { stroke: #30d158; }
 html[data-theme="dark"] .runtime-svg .rline.failed { stroke: #ff453a; }
 .runtime-svg #hover-ref { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 3 3; }
 .runtime-svg .pt-dot { stroke: var(--surface); stroke-width: 1.5; }
+/* 悬停数据点跟随表面色描边（app.js 里写死的 #fff 只属于浅色主题）。 */
+#hover-dots circle { stroke: var(--surface); stroke-width: 1.5; }
 .mac-tip {
   position: absolute; z-index: 5; pointer-events: none; min-width: 128px;
   background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
@@ -919,6 +923,11 @@ html[data-theme="dark"] .runtime-svg .rline.failed { stroke: #ff453a; }
 .heat-delta.up { color: var(--red); }
 .heat-delta.down { color: var(--green); }
 .heat-delta.flat { color: var(--muted-2); }
+/* app.js 热度表在非 badge 元素上也用这些类（strong.heat-pv / .heat-rank.top），
+   补齐裸类样式，否则前三名与紫色调 PV 数值永远不生效。 */
+.heat-rank.top { color: var(--orange); }
+.heat-pv { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--violet); }
+.heat-zero { font-variant-numeric: tabular-nums; color: var(--muted-2); }
 
 /* ==========================================================================
    搜索实验室 / 证据
@@ -1323,6 +1332,12 @@ html[data-theme="dark"] .feature-cards article { box-shadow: 0 1px 2px rgba(0, 0
   .brand-collapse { display: none; }
 }
 
+/* ≤760px 时趋势图由 ECharts 内置图例接管（app.js trendLegendShown），
+   卡头 HTML 图例必须同步隐藏，否则窄屏出现两行重复图例。 */
+@media (max-width: 760px) {
+  .trend-header .legend { display: none; }
+}
+
 /* 动效降级 */
 .api-example-code { margin: 16px 0; padding: 18px; border-radius: 10px; background: var(--bg); color: var(--text); overflow: auto; white-space: pre; font: 13px/1.7 Consolas, monospace; }
 #api-integration-guide .filter-bar label { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 180px; }
@@ -1335,7 +1350,11 @@ html[data-theme="dark"] .feature-cards article { box-shadow: 0 1px 2px rgba(0, 0
   .nav-sub { transition: none; }
 }
 
-.source-logo.yingyongbao { color: #11885c; background: #e5f6ed; }
+/* 应用宝是三字简称：小尺寸容器（如总览数据源健康列表）里也保持自适应宽度，
+   否则 20px 定宽会把「应用宝」裁成「应用」。 */
+.source-logo.yingyongbao { width: auto; min-width: 24px; padding: 0 4px; color: #11885c; background: #e5f6ed; }
+/* 深色主题下改用令牌化的暗色绿芯片，浅薄荷底只属于浅色主题。 */
+html[data-theme="dark"] .source-logo.yingyongbao { color: var(--green); background: var(--green-soft); }
 
 /* 侧栏常驻状态：与导航融合，数字优先。 */
 .sidebar-footer { flex-shrink: 0; }
