@@ -60,6 +60,8 @@ class YingyongbaoCollector(BaseCollector):
         return self._robots_parser.can_fetch(self.settings.user_agent, url)
 
     async def _request(self, method, url, **kwargs):
+        if self.settings.yingyongbao_manual_import_only:
+            raise CollectorError("Yingyongbao automatic inspection paused: manual import only")
         parsed = urlsplit(url)
         if method != "GET" or parsed.scheme != "https" or parsed.netloc != "sj.qq.com" or not re.fullmatch(r"/appdetail/[A-Za-z0-9_.]+", parsed.path) or parsed.query or parsed.fragment:
             raise CollectorError("Request outside curated application detail scope")
@@ -156,6 +158,8 @@ class YingyongbaoCollector(BaseCollector):
         return [item async for item in self.collect_iter()]
 
     async def collect_iter(self):
+        if self.settings.yingyongbao_manual_import_only:
+            return
         apps = self.load_manifest()
         by_id = {app["store_item_id"]: app for app in apps}
         # Import the fixed universe without issuing a request for every new ID.

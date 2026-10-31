@@ -552,6 +552,8 @@ async def prepare_source_run(
     if locked is not None:
         state = locked
     now = utcnow()
+    if source == "yingyongbao" and settings.yingyongbao_manual_import_only:
+        return state, SourceRunPermit(False, "manual import only", None, {})
     if not _source_enabled(settings, source) and not state.manually_overridden:
         if state.health_status != SourceHealthStatus.DISABLED:
             await transition_source(session, state, SourceHealthStatus.DISABLED, "来源在环境配置中被关闭", settings=settings)
@@ -763,6 +765,8 @@ async def run_source_probe(source: str, *, manual: bool = False) -> ProbeResult:
     settings = get_settings()
     if source not in COLLECTOR_TYPES:
         raise ValueError(f"unknown source: {source}")
+    if source == "yingyongbao" and settings.yingyongbao_manual_import_only:
+        return ProbeResult(source, False, "disabled", None, None, 0, "manual import only", None)
     owner = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
     async with SessionLocal() as session:
         state = await ensure_source_state(session, source, settings)

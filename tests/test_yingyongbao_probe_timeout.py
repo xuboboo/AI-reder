@@ -24,7 +24,7 @@ async def test_probe_can_finish_after_the_old_deadline_and_releases_lease(db_ses
     from app import db
     from app.models import SourceState
     from app.services import source_health
-    settings = Settings(_env_file=None, yingyongbao_enabled=True, notifications_enabled=False,
+    settings = Settings(_env_file=None, yingyongbao_enabled=True, yingyongbao_manual_import_only=False, notifications_enabled=False,
                         source_health_probe_timeout_seconds=0.01)
     @asynccontextmanager
     async def sessions():

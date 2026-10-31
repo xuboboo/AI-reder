@@ -287,6 +287,8 @@ class Settings(BaseSettings):
     # parser/backfill tests only; source_registry.py controls runtime lifecycle.
     # Fixed application universe; activation waits for the shared request budget.
     yingyongbao_enabled: bool = False
+    # Keep automatic observations isolated from operator daily snapshots.
+    yingyongbao_manual_import_only: bool = True
     yingyongbao_checks_per_run: int = Field(default=60, ge=1, le=60)
     yingyongbao_daily_request_limit: int = Field(default=2000, ge=1, le=2000)
     yingyongbao_interval_minutes: int = Field(default=60, ge=60)

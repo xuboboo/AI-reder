@@ -3153,6 +3153,9 @@ async def _upsert_item(
     collector: object | None = None,
     crawl_run_id: str | None = None,
 ) -> UpsertOutcome:
+    # Final write barrier also drops observations fetched before a pause.
+    if item.source == "yingyongbao" and settings.yingyongbao_manual_import_only:
+        return UpsertOutcome("unchanged")
     now = utcnow()
     payload = _item_payload(item)
     # Display-bracket hygiene: adopt the clean list-API spelling before

@@ -121,9 +121,14 @@ async def test_tied_event_times_and_new_arrivals_keep_pages_stable(db_session):
     assert [e['id'] for e in second]==['a']
 
 
-async def test_curated_source_reports_baseline_coverage_without_new_discoveries(db_session):
+async def test_curated_source_reports_baseline_coverage_without_new_discoveries(db_session, monkeypatch):
     from app.collectors.base import CollectedItem
+    from app.services import collector_runner
     from app.services.collector_runner import _upsert_item
+    # Seed legacy automatic inventory explicitly; the default manual-only
+    # status view must still report its historical baseline coverage.
+    monkeypatch.setattr(collector_runner, "settings", collector_runner.settings.model_copy(
+        update={"yingyongbao_manual_import_only": False}))
     await _upsert_item(db_session, CollectedItem(source="yingyongbao", store_item_id="com.example.app", name="app", version_claimed="1.0.0", raw_metadata={"detail_verified": True}), notify=False)
     await db_session.commit()
     data = await discovery_status(db_session, Settings(_env_file=None))

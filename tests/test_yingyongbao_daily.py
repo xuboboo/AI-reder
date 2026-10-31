@@ -4,6 +4,8 @@ from uuid import uuid4
 
 import httpx
 import pytest
+
+
 from fastapi import FastAPI
 from sqlalchemy import func, select
 
@@ -182,3 +184,11 @@ async def test_dedicated_http_api_latest_history_filters_pinned_pagination_and_a
         assert old["total"] == 1 and old["items"][0]["version"] == "2.0"
         assert (await client.get("/api/v1/open/yingyongbao", params={"package_name":"missing"})).json()["total"] == 0
         assert (await client.get("/api/v1/open/yingyongbao", params={"status":"wrong"})).status_code == 422
+
+
+@pytest.fixture(autouse=True)
+def enable_legacy_automatic_unit_paths(monkeypatch):
+    """Exercise the dormant automatic algorithm explicitly; production defaults to manual only."""
+    from app.services import collector_runner
+    monkeypatch.setattr(collector_runner, "settings", collector_runner.settings.model_copy(
+        update={"yingyongbao_manual_import_only": False}))

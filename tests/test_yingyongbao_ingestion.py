@@ -1,4 +1,6 @@
 import pytest
+
+
 from sqlalchemy import select
 from app.collectors.base import CollectedItem
 from app.models import DiscoveryEvent, StoreListing
@@ -30,3 +32,11 @@ async def test_only_confirmed_version_upgrade_creates_event(db_session, monkeypa
     assert events[0].new_version == "2.0.0"
     row = await db_session.scalar(select(StoreListing))
     assert row.huajun_mappings[0]["huajun_id"] == "123"
+
+
+@pytest.fixture(autouse=True)
+def enable_legacy_automatic_unit_paths(monkeypatch):
+    """Exercise the dormant automatic algorithm explicitly; production defaults to manual only."""
+    from app.services import collector_runner
+    monkeypatch.setattr(collector_runner, "settings", collector_runner.settings.model_copy(
+        update={"yingyongbao_manual_import_only": False}))

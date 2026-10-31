@@ -5,6 +5,8 @@ import struct
 from datetime import timedelta
 
 import pytest
+
+
 from sqlalchemy import select
 from test_open_api_v1 import auth_header, client, harness  # noqa: F401
 from test_yingyongbao_daily import DAY, record, seed, workbook
@@ -157,3 +159,11 @@ async def test_extreme_date_query_must_not_raise_server_error(harness, client, c
     key = await harness.seed_key(scopes=['catalog:read'])
     response = await client.get('/api/v1/open/yingyongbao',params={'check_date':check_date},headers=auth_header(key))
     assert response.status_code in {200,422}
+
+
+@pytest.fixture(autouse=True)
+def enable_legacy_automatic_unit_paths(monkeypatch):
+    """Exercise the dormant automatic algorithm explicitly; production defaults to manual only."""
+    from app.services import collector_runner
+    monkeypatch.setattr(collector_runner, "settings", collector_runner.settings.model_copy(
+        update={"yingyongbao_manual_import_only": False}))

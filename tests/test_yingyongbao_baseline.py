@@ -1,4 +1,6 @@
 import pytest
+
+
 from sqlalchemy import select
 from app.collectors.base import CollectedItem
 from app.models import StoreListing, DiscoveryEvent
@@ -31,3 +33,11 @@ async def test_import_is_silent_preserves_observed_versions_and_compares_manual_
     assert len(events)==1
     assert events[0].old_version=="1.0.0"
     assert events[0].new_version=="2.0.0"
+
+
+@pytest.fixture(autouse=True)
+def enable_legacy_automatic_unit_paths(monkeypatch):
+    """Exercise the dormant automatic algorithm explicitly; production defaults to manual only."""
+    from app.services import collector_runner
+    monkeypatch.setattr(collector_runner, "settings", collector_runner.settings.model_copy(
+        update={"yingyongbao_manual_import_only": False}))
