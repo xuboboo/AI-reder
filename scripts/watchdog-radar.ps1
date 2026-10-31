@@ -54,6 +54,21 @@ try {
             Write-RadarGuardLog $root "$name recovery failed: $($_.Exception.Message)"
         }
     }
+    # Public quick tunnel: a live cloudflared process is not proof that the URL
+    # works - Cloudflare can revoke a quick tunnel while the process keeps
+    # running. ensure-tunnel.ps1 probes the edge registration and rebuilds when
+    # needed, writing a fresh URL to logs\tunnel-url.txt.
+    try {
+        $tunnelGuard = Join-Path $PSScriptRoot 'ensure-tunnel.ps1'
+        if (Test-Path -LiteralPath $tunnelGuard) {
+            # Do not pipe: cloudflared inherits the handle and the pipe never closes.
+            $guardProc = Start-Process -FilePath 'powershell.exe' `
+                -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tunnelGuard) `
+                -WindowStyle Hidden -PassThru
+            if (-not $guardProc.WaitForExit(540000)) { Write-RadarGuardLog $root 'tunnel guard did not finish within 540s' }
+        }
+    } catch { Write-RadarGuardLog $root "tunnel guard failed: $($_.Exception.Message)" }
+
     Write-RadarGuardLog $root "guard completed; heartbeat_database=$($snapshot.available) failed=$failed"
     if ($failed) { exit 1 }
 } finally {

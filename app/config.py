@@ -285,6 +285,14 @@ class Settings(BaseSettings):
     # add/remove apps.
     # Retired collector compatibility settings. These values are retained for
     # parser/backfill tests only; source_registry.py controls runtime lifecycle.
+    # Fixed application universe; activation waits for the shared request budget.
+    yingyongbao_enabled: bool = False
+    yingyongbao_checks_per_run: int = Field(default=60, ge=1, le=60)
+    yingyongbao_daily_request_limit: int = Field(default=2000, ge=1, le=2000)
+    yingyongbao_interval_minutes: int = Field(default=60, ge=60)
+    yingyongbao_manifest_file: Path = Path(__file__).parent / "resources" / "yingyongbao_curated_20261028.json.gz"
+    yingyongbao_request_delay_seconds: float = Field(default=30.0, ge=30.0)
+
     microsoft_enabled: bool = False
     microsoft_interval_minutes: int = 120
     microsoft_list_file: Path = Path("./data/microsoft_store_list.xlsx")
@@ -624,6 +632,8 @@ class Settings(BaseSettings):
         real ceiling — the two are easy to drift apart, which is what
         `detail_poll_budget_warnings()` watches for.
         """
+        if source == "yingyongbao":
+            return max(1, min(60, self.yingyongbao_checks_per_run))
         if source == "tencent":
             return max(200, self.tencent_sitemap_detail_budget)
         if source == "qihoo360":

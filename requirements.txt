@@ -17,6 +17,7 @@ argon2-cffi>=23,<26
 cryptography>=48.0.1,<51
 python-multipart>=0.0.20,<1
 openpyxl>=3.1,<4
+defusedxml>=0.7.1,<1
 packaging>=24,<27
 nats-py>=2.10,<3
 prometheus-client>=0.22,<1

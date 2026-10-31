@@ -25,6 +25,7 @@ from app.heat_api import router as heat_router
 from app.library_api import router as library_router
 from app.monitoring_api import router as monitoring_router
 from app.open_api import router as open_router
+from app.yingyongbao_api import router as yingyongbao_router
 from app.quality_api import router as quality_router
 from app.config import get_settings
 from app.db import SessionLocal, init_db
@@ -111,6 +112,7 @@ app.include_router(library_router)
 app.include_router(monitoring_router)
 app.include_router(quality_router)
 app.include_router(open_router)
+app.include_router(yingyongbao_router)
 from app.business_api import build_business_router
 app.include_router(build_business_router())
 setup_external_api(app)  # /api/v1/ping, subscriptions, evidence, error envelope, schema trim

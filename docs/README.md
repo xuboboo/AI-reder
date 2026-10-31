@@ -9,6 +9,8 @@
 | 了解项目与开发入口 | [项目说明](../README.zh-CN.md) | [English](../README.md)、[架构](ARCHITECTURE.md) |
 | 从零安装 Docker / Windows | [部署手册](DEPLOYMENT.md) | [公网 HTTPS](PUBLIC_DEPLOYMENT.md) |
 | 从空白 Linux 云服务器上线 | [服务器部署完整步骤](SERVER_DEPLOYMENT.md) | [运维备份与回滚](OPERATIONS.md) |
+| 上线应用宝每日Excel导入 | [应用宝部署与使用](YINGYONGBAO_DEPLOYMENT.md) | [独立接口与原表格式](YINGYONGBAO_DAILY_API.md) |
+| 给同事接入应用宝数据 | [可直接转发的接口说明](YINGYONGBAO_API_CLIENT.md) | 调用示例、返回字段、分页和错误处理 |
 | 备份恢复、升级与值守 | [运维手册](OPERATIONS.md) | [运行监控](RUNTIME_MONITORING.md)、[来源健康](SOURCE_HEALTH.md) |
 | 导入自定义软件清单 | [Excel/CSV 导入](EXCEL_IMPORT.md) | [API 示例](API_EXAMPLES.md) |
 | 外部查询与事件消费 | [开放 API 标准接入](OPEN_API_GUIDE.md) | [接口契约](EXTERNAL_API.md)、[业务操作](BUSINESS_API_OPERATIONS.md) |
@@ -41,3 +43,5 @@
 | API 文档与指标 | `app/main.py`、`app/external_api.py` |
 
 新增功能同步修改相应通用手册；实际部署、测试或修复另写日期、结果和证据，保留历史结论的适用范围。
+
+- [应用宝固定名单版本监控](YINGYONGBAO_CURATED.md)：2026-10-28，名单、华军映射接口、请求预算与轮转限制。

@@ -168,3 +168,8 @@ CreateWorkflow 编排的上线的全面审计完成：4 道确定性门禁（JS�
 2026-10-27 最终完整回归：991 passed / 0 failed / 0 skipped，595.42 秒，13 条既有 Alembic 配置弃用警告。证据见 docs/management-audit-20261027/final-full.log 与 final-verification.json。
 
 2026-10-27 上线链路补测：Windows 全量 1044 passed / 0 failed / 0 skipped（678.983 秒）；Linux 全量 1031 passed / 0 failed / 13 平台或工具专用 skipped（418.481 秒）；新增 35 项和独立 PostgreSQL 5 项全部通过。源码与 wheel 一致；本轮结果与未部署限制见 docs/PRELAUNCH_CHAIN_20261027.md。
+
+
+## 2026-10-30 当前工作树元数据校正
+
+直接读取当前代码得到：Alembic head 为 `20261030_0025`，共 26 个迁移、43 张ORM表；active 来源为 `tencent, qihoo360, lenovo, yingyongbao`。这里只校正当前schema/source元数据，不将历史测试、镜像或生产验收记录改写为本日测量。新审计证据另见 `2026-10-30_yingyongbao-deep-audit-report.md`。

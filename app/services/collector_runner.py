@@ -45,6 +45,7 @@ from app.algorithms.versions import (
     _truncation_equivalent,
     clean_version,
     version_is_newer,
+    versions_equal,
 )
 from app.services.entity_resolution import resolve_or_create_software
 from app.services.normalization import clean_text, has_cjk, normalize_name, stable_fingerprint, strip_display_brackets
@@ -113,6 +114,10 @@ VERSION_BUMP_WINDOW = timedelta(days=14)
 FIRST_SEEN_INIT_TAIL_WINDOW = timedelta(hours=48)
 FIRST_SEEN_CONTROL_KEYS = (
     "first_seen_announced",
+    "manual_version_baseline",
+    "manual_daily_check",
+    "manual_daily_version_baseline",
+    "manual_huajun_mappings",
     "first_seen_hold",
     "first_seen_baseline",
     "first_seen_window_deferred",
@@ -164,6 +169,9 @@ def _detail_poll_query(
         )
         .outerjoin(update_counts, update_counts.c.listing_id == StoreListing.id)
     )
+    if source == "yingyongbao":
+        stmt = stmt.where(or_(StoreListing.raw_metadata["monitor_mode"].as_string().is_(None),
+                             StoreListing.raw_metadata["monitor_mode"].as_string() != "manual_import"))
     if excluded_ids:
         stmt = stmt.where(StoreListing.store_item_id.not_in(excluded_ids))
     # Full crawls can hold the source lease for an entire watch interval.
@@ -220,10 +228,13 @@ def _poll_rotation_ordering(source: str, update_counts):
     boolean's NULLS FIRST sort, so two fixed classes consumed ~99% of the
     budget and the tail rotated on a ~2-week cadence.)
     """
+    if source == "yingyongbao":
+        return (StoreListing.version_claimed.is_(None).desc(), StoreListing.detail_verified_at.asc().nullsfirst(), StoreListing.id.asc())
     if (
         (source == "tencent" and settings.tencent_poll_strict_fifo)
         or (source == "qihoo360" and settings.qihoo360_poll_strict_fifo)
         or (source == "microsoft" and settings.microsoft_poll_strict_fifo)
+        or source == "yingyongbao"
     ):
         return (
             StoreListing.detail_verified_at.asc().nullsfirst(),
@@ -1560,6 +1571,7 @@ async def run_collector(source: str) -> CrawlRun:
                     "qihoo360": settings.qihoo360_detail_poll_budget,
                     "lenovo": settings.lenovo_detail_poll_budget,
                     "microsoft": settings.microsoft_detail_poll_budget,
+                    "yingyongbao": min(60, settings.yingyongbao_checks_per_run),
                 }.get(source, 200),
                 include_unlinked_ids=(snapshot_missing_url_ids if source == "qihoo360" else set()),
             )
@@ -2306,6 +2318,8 @@ async def _collapse_superseded_chain(
                         DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
                         DiscoveryEvent.created_at >= cutoff,
                         DiscoveryEvent.new_version.is_not(None),
+                        # Operator snapshots are immutable dated observations.
+                        DiscoveryEvent.manual_import_id.is_(None),
                     )
                     .order_by(DiscoveryEvent.created_at.desc())
                 )
@@ -2376,6 +2390,12 @@ def _first_build_reveal(item: CollectedItem, listing: StoreListing) -> bool:
     return bool(
         item.raw_metadata.get("detail_verified")
         and listing.detail_verified_at is None
+        and not (listing.source == "yingyongbao" and (
+            (listing.raw_metadata or {}).get("manual_version_baseline")
+            or (listing.raw_metadata or {}).get("manual_daily_version_baseline")
+            or ((listing.raw_metadata or {}).get("manual_daily_check", {}).get("status") in {"updated", "unchanged"}
+                and versions_equal((listing.raw_metadata or {}).get("manual_daily_check", {}).get("version"), listing.version_claimed))
+        ))
         and not listing.pending_version_bump
         and bool(listing.version_claimed)
     )
@@ -2579,6 +2599,8 @@ async def _deferred_first_seen(
     newly emitted (callers surface status "new"); 0 notifications means no
     channels matched, which must still count as a created event.
     """
+    if listing.source == "yingyongbao":
+        return False, 0
     meta = dict(listing.raw_metadata or {})
     if meta.get("first_seen_announced"):
         return False, 0
@@ -3263,6 +3285,10 @@ async def _upsert_item(
                 )
             # Baseline rows seed trusted inventory only; they do not announce
             # historical release changes or become candidate notifications.
+        if item.source == "yingyongbao":
+            listing.raw_metadata = {**listing.raw_metadata, "first_seen_announced": True}
+            await session.flush()
+            return UpsertOutcome("new")
         if not notify:
             # 审计 D6（2026-10-09）：baseline 未闭合期间的建行同样要打 hold——
             # 旧代码在这里裸 return，行不在追补机制的考虑人口里，闭合后永远
@@ -3922,6 +3948,10 @@ async def _upsert_item(
         # the legacy two-sighting bump a second time.
         listing.pending_version_bump = None
     if not notify:
+        await session.flush()
+        return UpsertOutcome("changed")
+    if item.source == "yingyongbao" and not version_changed:
+        # Curated inventory: first version and metadata changes stay silent.
         await session.flush()
         return UpsertOutcome("changed")
     # Cross-listing dedup: WorkBuddy-style multi-sid rows would otherwise

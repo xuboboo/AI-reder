@@ -658,10 +658,13 @@ async def list_events(
                 "old_version": row.old_version,
                 "new_version": row.new_version,
                 "changed_fields": row.changed_fields,
+                "manual_import_id": row.manual_import_id,
                 "created_at": row.created_at,
                 "listing": {
                     "id": row.listing.id,
                     "name": row.listing.name,
+                    "store_item_id": row.listing.store_item_id,
+                    "huajun_mappings": row.listing.huajun_mappings,
                     "publisher_claimed": row.listing.publisher_claimed,
                     "version_claimed": row.listing.version_claimed,
                     "source": row.listing.source,

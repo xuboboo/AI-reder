@@ -235,6 +235,7 @@ def event_out(row: DiscoveryEvent, listing_summary: OpenListingOut | None = None
         changed_fields=row.changed_fields or [],
         created_at=row.created_at,
         evidence_id=row.evidence_snapshot_id,
+        manual_import_id=row.manual_import_id,
         listing=listing_summary or OpenListingOut.model_validate(row.listing),
     )
 

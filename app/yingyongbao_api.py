@@ -1,0 +1,192 @@
+"""Operator upload and the dedicated API-key protected daily snapshot API."""
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import desc, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import Settings, get_settings
+from app.db import get_session
+from app.external_api import offset_page
+from app.models import ApiKey, User, UserRole, YingyongbaoCheck, YingyongbaoImport
+from app.security import get_open_api_key, require_role_csrf
+from app.services.api_access import can_manage_shared_runtime
+from app.services.audit import write_audit
+from app.services.yingyongbao_daily import (
+    MAX_BYTES,
+    archive_daily_workbook,
+    import_daily_workbook,
+    parse_daily_workbook,
+)
+
+# Include bounded multipart framing overhead. The file itself still has the
+# stricter MAX_BYTES bound after parsing; neither guard relies on a proxy.
+MAX_MULTIPART_BYTES = MAX_BYTES + 256 * 1024
+
+
+class BoundedUploadRoute(APIRoute):
+    def get_route_handler(self):
+        original = super().get_route_handler()
+
+        async def bounded(request: Request):
+            if request.method != "POST":
+                return await original(request)
+            length = request.headers.get("content-length")
+            if length is not None:
+                try:
+                    declared = int(length)
+                except ValueError as exc:
+                    raise HTTPException(400, "无效Content-Length") from exc
+                if declared < 0:
+                    raise HTTPException(400, "无效Content-Length")
+                if declared > MAX_MULTIPART_BYTES:
+                    raise HTTPException(413, "上传请求超过大小限制")
+            consumed = 0
+
+            async def limited_receive():
+                nonlocal consumed
+                message = await request.receive()
+                if message["type"] == "http.request":
+                    consumed += len(message.get("body", b""))
+                    if consumed > MAX_MULTIPART_BYTES:
+                        raise HTTPException(413, "上传请求超过大小限制")
+                return message
+
+            return await original(Request(request.scope, receive=limited_receive))
+
+        return bounded
+
+
+router = APIRouter(tags=["yingyongbao"], route_class=BoundedUploadRoute)
+Session = Annotated[AsyncSession, Depends(get_session)]
+Key = Annotated[ApiKey, Depends(get_open_api_key)]
+
+
+class ImportOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    sha256: str
+    filename: str
+    checked_at: datetime
+    imported_at: datetime
+    summary: dict
+
+
+class CheckOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    import_id: str
+    listing_id: str | None
+    huajun_id: str
+    huajun_name: str
+    package_name: str
+    detail_url: str | None
+    app_name: str | None
+    version: str | None
+    baseline_version: str | None
+    upstream_updated_on: str | None
+    status: str
+    status_text: str
+    package_valid: bool
+
+
+class SnapshotPage(BaseModel):
+    generated_at: datetime
+    total: int
+    limit: int
+    offset: int
+    snapshot: ImportOut | None
+    items: list[CheckOut]
+
+
+class ImportResult(BaseModel):
+    duplicate: bool
+    snapshot: ImportOut
+
+
+@router.post("/api/v1/yingyongbao/imports", response_model=ImportResult, summary="导入每日应用宝核对表")
+async def upload_daily(
+    request: Request, session: Session,
+    user: Annotated[User, Depends(require_role_csrf(UserRole.OWNER, UserRole.ADMIN))],
+    settings: Annotated[Settings, Depends(get_settings)],
+    file: Annotated[UploadFile, File(...)],
+):
+    if not await can_manage_shared_runtime(session, user, settings):
+        raise HTTPException(403, "只有部署工作区所有者可导入共享软件目录")
+    filename = file.filename or "daily.xlsx"
+    if not filename.lower().endswith(".xlsx"):
+        raise HTTPException(400, "请选择xlsx核对表")
+    content = await file.read(MAX_BYTES + 1)
+    try:
+        workbook = await asyncio.to_thread(parse_daily_workbook, content)
+        directory = Path(settings.import_dir) / "yingyongbao"
+        await asyncio.to_thread(archive_daily_workbook, directory, workbook, content)
+        batch, duplicate = await import_daily_workbook(session, workbook, filename)
+        if not duplicate:
+            await write_audit(session, action="yingyongbao.daily_import", user=user, request=request,
+                resource_type="yingyongbao_import", resource_id=batch.id,
+                metadata={"sha256": batch.sha256, **batch.summary})
+        await session.commit()
+        return {"duplicate": duplicate, "snapshot": ImportOut.model_validate(batch)}
+    except ValueError as exc:
+        await session.rollback()
+        raise HTTPException(400, str(exc)) from exc
+    finally:
+        await file.close()
+
+
+@router.get("/api/v1/open/yingyongbao", response_model=SnapshotPage, summary="应用宝每日核对数据（独立接口）")
+async def daily_checks(
+    _key: Key, session: Session,
+    huajun_id: Annotated[str | None, Query(max_length=100)] = None,
+    package_name: Annotated[str | None, Query(max_length=300)] = None,
+    status: Literal["updated", "unchanged", "unavailable", "failed"] | None = None,
+    check_date: date | None = None,
+    import_id: str | None = None,
+    updated_only: bool = False,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    """默认最近一次完整快照，updated_only=true取表中有更新的华军映射。
+
+    checked_at为核对时间，imported_at为入库时间。unavailable为未收录或已下架，
+    failed为待重试，都不能当作确定下架。每条记录为华军ID与包名组合。
+    分页时传回snapshot.id作为import_id固定快照；check_date为北京时间日期。
+    """
+    query = select(YingyongbaoImport)
+    if import_id:
+        query = query.where(YingyongbaoImport.id == import_id)
+    if check_date:
+        start = datetime.combine(check_date, datetime.min.time(), timezone(timedelta(hours=8)))
+        # UTC conversion of year 1 at UTC+8 would underflow in asyncpg.
+        lower = datetime.min.replace(tzinfo=UTC) if check_date == date.min else start
+        query = query.where(YingyongbaoImport.checked_at >= lower)
+        if check_date < date.max:
+            query = query.where(YingyongbaoImport.checked_at < start + timedelta(days=1))
+    batch = await session.scalar(query.order_by(desc(YingyongbaoImport.checked_at), desc(YingyongbaoImport.imported_at)).limit(1))
+    if batch is None:
+        if import_id:
+            raise HTTPException(404, detail={"code": "not_found", "message": "导入快照不存在"})
+        return {**offset_page([], 0, limit, offset), "snapshot": None}
+    conditions = [YingyongbaoCheck.import_id == batch.id]
+    if huajun_id:
+        conditions.append(YingyongbaoCheck.huajun_id == huajun_id)
+    if package_name:
+        conditions.append(YingyongbaoCheck.package_name == package_name)
+    if status:
+        conditions.append(YingyongbaoCheck.status == status)
+    if updated_only:
+        conditions.append(YingyongbaoCheck.status == "updated")
+    total = await session.scalar(select(func.count()).select_from(YingyongbaoCheck).where(*conditions))
+    rows = (await session.scalars(select(YingyongbaoCheck).where(*conditions)
+        .order_by(YingyongbaoCheck.huajun_id, YingyongbaoCheck.package_name)
+        .offset(offset).limit(limit))).all()
+    return {**offset_page([CheckOut.model_validate(r) for r in rows], total, limit, offset),
+            "snapshot": ImportOut.model_validate(batch)}

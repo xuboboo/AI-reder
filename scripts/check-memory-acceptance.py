@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import math
 import json
 from pathlib import Path
@@ -55,8 +56,8 @@ def evaluate(root):
         except ET.ParseError:
             add(name, "pending", file=filename)
             return False
-    junit("Windows regression", "windows-final-recheck.xml", minimum_tests=1009)
-    junit("Linux regression", "linux-full-final.xml", minimum_tests=1009, allowed_skips=(
+    junit("Windows regression", "windows-final-recheck.xml", minimum_tests=1046)
+    junit("Linux regression", "linux-full-final.xml", minimum_tests=1046, allowed_skips=(
         "test_compose_config_accepts_strong_temporary_credentials_without_reading_dotenv",
         "test_search_recovers_after_reload_and_ignores_stale_results",
         "test_windows_exited_process_with_open_handle_is_dead",
@@ -84,15 +85,30 @@ def evaluate(root):
                 peak_after = statistics.median(row["memory"]["peak_rss_bytes"] for row in after)
                 add(f"{platform} {scenario} {size}", "passed" if equal and time_ratio <= 1.05 and peak_after < peak_before else "failed",
                     equivalent=equal, time_ratio=time_ratio, peak_before=peak_before, peak_after=peak_after)
-        baseline_ok = junit(f"{platform} fixed-rate 30 minute baseline", f"{platform}-fixed-before.xml", 1800)
+        balanced = root / f"{platform}-balanced"
+        if balanced.exists():
+            spec = importlib.util.spec_from_file_location("memory_comparison", Path(__file__).with_name("memory_comparison.py"))
+            comparison = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(comparison)
+            result = comparison.evaluate(balanced)
+            add(f"{platform} mixed-load performance", **result)
+        baseline_ok = False if balanced.exists() else junit(f"{platform} fixed-rate 30 minute baseline", f"{platform}-fixed-before.xml", 1800)
         long_ok = junit(f"{platform} 24 hour observation", f"{platform}-long-after.xml", 86400)
-        files = [root / f"{platform}-fixed-before.jsonl", root / f"{platform}-long-after.jsonl"]
+        # A reviewed serialized comparison is separate from the long-running
+        # memory/stability observation. Preserve the legacy path for old reports.
+        files = [root / f"{platform}-long-after.jsonl"] if balanced.exists() else [root / f"{platform}-fixed-before.jsonl", root / f"{platform}-long-after.jsonl"]
         if not all(path.exists() for path in files):
-            add(f"{platform} mixed-load performance", "pending")
+            add(f"{platform} observation samples", "pending")
+            if not balanced.exists():
+                add(f"{platform} mixed-load performance", "pending")
             continue
         rows = [[json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] for path in files]
+        if balanced.exists():
+            rows.insert(0, [])
         before, after = [[row for row in series if 60 <= row["elapsed_seconds"] <= 1800] for series in rows]
-        if not before or not after or rows[0][-1]["elapsed_seconds"] < 1770 or rows[1][-1]["elapsed_seconds"] < 1770:
+        if balanced.exists():
+            pass
+        elif not before or not after or rows[0][-1]["elapsed_seconds"] < 1770 or rows[1][-1]["elapsed_seconds"] < 1770:
             add(f"{platform} mixed-load performance", "failed" if baseline_ok and long_ok else "pending")
         else:
             try:

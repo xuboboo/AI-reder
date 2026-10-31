@@ -5,6 +5,7 @@
 <div class="toc">
 <ul>
 <li><a href="#api">开放 API 接入文档</a><ul>
+<li><a href="#_1">应用宝每日快速更新（独立接口）</a></li>
 <li><a href="#a-api">A. 完整业务 API 接入</a><ul>
 <li><a href="#a1-key">A.1 Key 权限与租户边界</a></li>
 <li><a href="#a2">A.2 监控、搜索和异步任务</a></li>
@@ -35,6 +36,9 @@
 </li>
 </ul>
 </div>
+<h2 id="_1">应用宝每日快速更新（独立接口）</h2>
+<p><code>GET /api/v1/open/yingyongbao?updated_only=true</code> 读取最新人工导入的应用宝更新数据，复用 <code>catalog:read</code> API Key。支持 <code>huajun_id</code>、<code>package_name</code>、<code>check_date</code>、<code>status</code> 过滤，<code>limit</code> 最大500。响应包含核对时间、入库时间、版本号、华军映射和快照ID；翻页传 <code>import_id=snapshot.id</code> 固定快照。</p>
+<p>每日在“软件动态”上传全量核对表，入库后直接出现在“版本更新”。“今日有更新”也包含版本号未变的上游页面更新，不能全部视为版本升级。<a href="yingyongbao-api.md">每日导入及完整调用说明</a>。</p>
 <h2 id="a-api">A. 完整业务 API 接入</h2>
 <p>开放业务前缀为 <code>/api/v1/open/business</code>，共 <strong>119 项操作、11 个业务组</strong>。原有目录数据 API 与三来源合并事件流保持兼容；业务操作复用现有处理逻辑和工作区隔离，没有创建绕过业务校验的通用代理。</p>
 <p><a href="api-business-operations.md">全部业务操作索引</a> · <a href="api-business-manifest.json">机器可读发布清单</a> · <a href="api-examples/radar_business.py">Python 业务客户端</a> · <a href="../docs">Swagger 请求与响应模型</a></p>

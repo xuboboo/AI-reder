@@ -525,3 +525,5 @@ git diff --check
 ```
 
 `tests/conftest.py` 禁用测试中的真实 `.env` 加载。历史全量测试及平台差异见 [VALIDATION.md](VALIDATION.md)。运行依赖锁定在 `requirements.lock.txt`，测试入口为 `requirements-dev.txt`；Docker 不安装 pytest。升级时移除旧 `APP_VERSION` 覆盖值，版本唯一来源为 `app/version.py`。
+
+应用宝固定名单版本监控、华军ID/页面类型接口映射与限速说明：[2026-10-28 使用说明](docs/YINGYONGBAO_CURATED.md)。

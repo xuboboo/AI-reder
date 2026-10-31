@@ -1,7 +1,7 @@
 const APP_ROOT = document.querySelector('meta[name=app-root]')?.content || '';
 const appUrl = path => APP_ROOT + path;
-const SOURCE_NAMES = {tencent: '腾讯软件中心', qihoo360: '360 软件开放平台', lenovo: '联想应用商店', custom_library:'自定义监控库', catalog:'软件目录', github_release:'GitHub Releases', winget:'WinGet', official_json:'官方 JSON', official_appcast:'官方 Appcast'};
-const SOURCE_SHORT = {tencent: '腾讯', qihoo360: '360', lenovo: '联想'};
+const SOURCE_NAMES = {yingyongbao: '应用宝（定向版本监控）',tencent: '腾讯软件中心', qihoo360: '360 软件开放平台', lenovo: '联想应用商店', custom_library:'自定义监控库', catalog:'软件目录', github_release:'GitHub Releases', winget:'WinGet', official_json:'官方 JSON', official_appcast:'官方 Appcast'};
+const SOURCE_SHORT = {yingyongbao: '应用宝',tencent: '腾讯', qihoo360: '360', lenovo: '联想'};
 const EVENT_NAMES = {store_first_seen: '新软件', store_version_changed: '版本更新', store_metadata_changed: '信息变化', store_disappeared: '疑似下架', library_version_changed:'监控库更新', library_check_failed:'监控失败', library_check_recovered:'监控恢复', source_degraded:'来源降级', source_cooldown:'来源冷却', source_half_open:'恢复探测', source_blocked:'来源阻断', source_recovered:'来源恢复', source_disabled:'来源停用', source_maintenance:'来源维护', review_pending:'等待复核', heat_auth_expired:'登录态失效'};
 const EVENT_CLASS = {store_first_seen: 'new', store_version_changed: 'update', store_metadata_changed: 'meta', store_disappeared: 'dead', library_version_changed:'update', library_check_failed:'dead', library_check_recovered:'new', source_degraded:'meta', source_cooldown:'meta', source_half_open:'meta', source_blocked:'dead', source_recovered:'new', source_disabled:'dead', source_maintenance:'meta', heat_auth_expired:'dead'};
 const ROLE_NAMES = {owner: '所有者', admin: '管理员', viewer: '只读'};
@@ -586,7 +586,7 @@ async function loadDiscoveryStatus() {
     const data = await api('/discovery/status');
     const names = {fresh:'巡检正常', stale:'巡检超时', blocked:'采集受阻', paused:'已暂停', baseline:'建立基线中', unknown:'缺少完整巡检证据', degraded:'巡检异常'};
     $('#discovery-summary').textContent = `近 24 小时 ${data.new_24h} 条新发现 · ${data.fresh_sources}/${data.sources.length} 个来源巡检正常 · 更新于 ${formatDate(data.as_of)}`;
-    $('#discovery-sources').innerHTML = data.sources.map(row => `<tr><td>${sourceBadge(row.source)}</td><td><span class="badge ${row.status === 'fresh' ? 'succeeded' : 'waiting'}">${escapeHtml(names[row.status] || row.status)}</span></td><td>${row.last_complete_at ? formatDate(row.last_complete_at) : '暂无'}<small class="table-sub">${row.last_complete_started_at ? `开始于 ${formatDate(row.last_complete_started_at)}` : '等待完整列表证据'}</small></td><td>${row.interval_minutes} 分钟 / ${row.walk_duration_minutes ?? '—'} 分钟</td><td>${row.new_24h}</td><td>${row.pending_first_seen || 0}${row.oldest_pending_first_seen_at ? `<small class="table-sub">最早 ${formatDate(row.oldest_pending_first_seen_at)}</small>` : ''}</td></tr>`).join('');
+    $('#discovery-sources').innerHTML = data.sources.map(row => `<tr><td>${sourceBadge(row.source)}${row.monitor_mode === 'version_only' ? `<small class="table-sub">固定名单 ${row.inventory_count} · 已有基线版本 ${row.version_baseline_count}</small>` : ''}</td><td><span class="badge ${row.status === 'fresh' ? 'succeeded' : 'waiting'}">${escapeHtml(names[row.status] || row.status)}</span></td><td>${row.last_complete_at ? formatDate(row.last_complete_at) : '暂无'}<small class="table-sub">${row.last_complete_started_at ? `开始于 ${formatDate(row.last_complete_started_at)}` : '等待完整列表证据'}</small></td><td>${row.interval_minutes} 分钟 / ${row.walk_duration_minutes ?? '—'} 分钟</td><td>${row.monitor_mode === 'version_only' ? '仅监控版本' : row.new_24h}</td><td>${row.pending_first_seen || 0}${row.oldest_pending_first_seen_at ? `<small class="table-sub">最早 ${formatDate(row.oldest_pending_first_seen_at)}</small>` : ''}</td></tr>`).join('');
     const delivery = data.delivery;
     $('#discovery-delivery').textContent = delivery ? `通知链路：${delivery.notifier_fresh ? '心跳正常' : '心跳缺失，需要恢复'} · 待发送 ${delivery.pending} 条（最老 ${formatSeconds(delivery.oldest_pending_age_seconds)}） · 近 24 小时发送样本中 ${delivery.late_24h} 条曾等待超过 60 秒${delivery.truncated ? '（最近一万条样本）' : ''}` : '通知及时性暂无数据';
   } catch (error) {
@@ -595,6 +595,34 @@ async function loadDiscoveryStatus() {
     $('#discovery-delivery').textContent = '暂时无法确认通知链路，请刷新重试';
   }
 }
+async function importYingyongbaoDaily(file) {
+  if (!file) return;
+  const button = $('#yingyongbao-import');
+  const result = $('#yingyongbao-import-result');
+  setLoading(button, true);
+  result.textContent = '正在校验并导入应用宝核对表，请勿重复上传…';
+  try {
+    const form = new FormData(); form.append('file', file);
+    const data = await api('/yingyongbao/imports', {method:'POST', body:form});
+    const summary = data.snapshot.summary;
+    const created = data.duplicate ? 0 : summary.events_created;
+    result.textContent = `${data.duplicate ? '此表已导入，未重复生成动态' : '导入完成'}：${summary.rows} 条核对记录，${summary.packages} 个应用，本次新增 ${created} 条版本更新。核对时间：${formatDate(data.snapshot.checked_at)}。`;
+    $('#events-source').value = 'yingyongbao';
+    $('#events-type').value = 'store_version_changed';
+    $('#events-query').value = ''; $('#events-range').value = '';
+    try {
+      await loadEvents();
+    } catch (error) {
+      toast('数据已入库，动态刷新失败', `请点击刷新查看：${error.message}`, 'error');
+      return;
+    }
+    toast('应用宝核对表已入库', data.duplicate ? '同一份表不会重复生成动态' : `新增 ${summary.events_created} 条版本更新`, 'success');
+  } catch (error) {
+    result.textContent = `导入失败：${error.message}`;
+    toast('应用宝导入失败', error.message, 'error');
+  } finally { setLoading(button, false); $('#yingyongbao-file').value = ''; }
+}
+
 async function loadEvents(keepPage = false) {
   if (keepPage !== true) {
     eventsOffset = 0;
@@ -654,7 +682,7 @@ function renderEventsTable() {
     const version = event.event_type === 'store_version_changed' ? `<span class="version-change">${escapeHtml(event.old_version || '—')} <i>→</i> ${escapeHtml(event.new_version || '未知')}</span>` : escapeHtml(event.new_version || item.version_claimed || '未知');
     // 详情页状态预标注：dead/placeholder 直接在动态列表里亮徽标，用户不必点开
     // 详情抽屉才发现链接已失效（live 不标注，避免每行都挂绿色"可追溯"噪音）。
-    const verificationNote = event.event_type === 'store_first_seen' ? `<small class="table-sub">详情核验：${item.detail_verified_at ? formatDate(item.detail_verified_at) : '暂无成功记录'}</small>` : '';
+    const verificationNote = event.manual_import_id ? `<small class="table-sub">每日核对表导入${event.old_version === event.new_version ? ' · 版本未变，上游当日更新' : ''}</small>` : event.event_type === 'store_first_seen' ? `<small class="table-sub">详情核验：${item.detail_verified_at ? formatDate(item.detail_verified_at) : '暂无成功记录'}</small>` : '';
     const detailBadge = item.detail_url_state === 'dead' || item.detail_url_state === 'placeholder' ? detailStateBadge(item.detail_url_state) : '';
     return `<tr data-index="${index}"><td>${eventBadge(event.event_type)}</td><td><div class="software-cell">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed || '开发商未知')}</small>${detailBadge}${verificationNote}</div></div></td><td>${version}</td><td>${sourceBadge(item.source)}</td><td>${escapeHtml(categoryDisplay(item))}</td><td title="${escapeHtml(event.created_at)}">${formatDate(event.created_at)}</td><td><button class="row-action" aria-label="查看详情">›</button></td></tr>`;
   }).join('') : '<tr><td class="empty-state" colspan="7">没有匹配的动态</td></tr>';
@@ -1853,6 +1881,8 @@ function wireEvents(){
       closeDetail();
     }
   });
+  $('#yingyongbao-import').addEventListener('click',()=>$('#yingyongbao-file').click());
+  $('#yingyongbao-file').addEventListener('change',event=>importYingyongbaoDaily(event.target.files[0]));
   ['events-query','catalog-query'].forEach(id=>{$(`#${id}`).addEventListener('input',()=>{clearTimeout(listSearchTimer);listSearchTimer=setTimeout(()=>id==='events-query'?loadEvents():loadCatalog(),300);});});
   ['events-source','events-type','events-important-only','events-range'].forEach(id=>$(`#${id}`).addEventListener('change',loadEvents)); $('#events-refresh').addEventListener('click',loadEvents); $('#candidate-refresh').addEventListener('click',()=>loadVersionCandidates().catch(e=>toast('候选加载失败',e.message,'error')));
   $('#discovery-only-new').addEventListener('click',()=>{$('#events-type').value='store_first_seen';$('#events-important-only').checked=true;loadEvents();});

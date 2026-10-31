@@ -20,8 +20,8 @@ def complete_evidence(tmp_path):
         for index in range(count):
             ET.SubElement(suite, "testcase", name=f"case{index}", time=str(seconds))
         ET.ElementTree(suite).write(tmp_path / filename)
-    xml("windows-final-recheck.xml", 1009)
-    xml("linux-full-final.xml", 1009)
+    xml("windows-final-recheck.xml", 1046)
+    xml("linux-full-final.xml", 1046)
     xml("evidence-and-bounds.xml", 9)
     xml("postgres-streaming.xml", 1)
     xml("release-gate-tests.xml", 5)
@@ -79,3 +79,25 @@ def test_oom_cannot_release(complete_evidence):
     rows[-1]["memory"]["memory.events"]["oom_kill"] = 1
     path.write_text("\n".join(map(json.dumps, rows)))
     assert gate.evaluate(complete_evidence)["status"] == "failed"
+
+
+def test_unfinished_balanced_plan_cannot_fall_back_to_old_pass(complete_evidence):
+    (complete_evidence / "windows-balanced").mkdir()
+    result = gate.evaluate(complete_evidence)
+    assert not result["release_ready"]
+    assert next(row for row in result["checks"] if row["name"] == "windows mixed-load performance")["status"] == "pending"
+
+
+def test_current_regression_count_is_required(complete_evidence):
+    path = complete_evidence / "windows-final-recheck.xml"
+    doc = ET.parse(path)
+    doc.getroot().remove(doc.getroot()[-1])
+    doc.write(path)
+    assert gate.evaluate(complete_evidence)["status"] == "failed"
+
+
+def test_balanced_comparison_still_requires_observation_samples(complete_evidence):
+    (complete_evidence / "windows-balanced").mkdir()
+    (complete_evidence / "windows-long-after.jsonl").unlink()
+    result = gate.evaluate(complete_evidence)
+    assert next(row for row in result["checks"] if row["name"] == "windows observation samples")["status"] == "pending"

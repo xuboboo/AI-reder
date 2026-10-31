@@ -17,7 +17,7 @@ version = {attr = "app.version.__version__"}
 include = ["app*"]
 
 [tool.setuptools.package-data]
-app = ["business_operations.json", "templates/*.html", "static/*", "static/api-examples/*.py", "static/api-examples/*.mjs", "static/vendor/*.js", "static/vendor/swagger-ui/*"]
+app = ["resources/*.json.gz", "business_operations.json", "templates/*.html", "static/*", "static/api-examples/*.py", "static/api-examples/*.mjs", "static/vendor/*.js", "static/vendor/swagger-ui/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

@@ -378,8 +378,53 @@ class StoreListing(Base):
     raw_metadata: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
     software: Mapped[SoftwareEntity | None] = relationship(back_populates="listings")
+    @property
+    def huajun_mappings(self) -> list[dict]:
+        value = (self.raw_metadata or {}).get("huajun_mappings", [])
+        result = list(value) if isinstance(value, list) else []
+        seen = {r.get("huajun_id") for r in result}
+        for row in (self.raw_metadata or {}).get("manual_huajun_mappings", []):
+            if row.get("huajun_id") not in seen:
+                result.append(row)
+                seen.add(row.get("huajun_id"))
+        return result
+
     events: Mapped[list[DiscoveryEvent]] = relationship(back_populates="listing")
     snapshots: Mapped[list[EvidenceSnapshot]] = relationship(back_populates="listing")
+
+
+class YingyongbaoImport(Base):
+    __tablename__ = "yingyongbao_imports"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    sha256: Mapped[str] = mapped_column(String(64), unique=True)
+    filename: Mapped[str] = mapped_column(String(500))
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class YingyongbaoCheck(Base):
+    __tablename__ = "yingyongbao_checks"
+    __table_args__ = (
+        UniqueConstraint("import_id", "huajun_id", "package_name", name="uq_yyb_check_import_item"),
+        Index("ix_yyb_check_import_status", "import_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    import_id: Mapped[str] = mapped_column(ForeignKey("yingyongbao_imports.id"), index=True)
+    listing_id: Mapped[str | None] = mapped_column(ForeignKey("store_listings.id"), nullable=True)
+    huajun_id: Mapped[str] = mapped_column(String(100), index=True)
+    huajun_name: Mapped[str] = mapped_column(String(500))
+    package_name: Mapped[str] = mapped_column(String(300), index=True)
+    detail_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    app_name: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    baseline_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    upstream_updated_on: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    status: Mapped[str] = mapped_column(String(32))
+    status_text: Mapped[str] = mapped_column(String(100))
+    package_valid: Mapped[bool] = mapped_column(Boolean)
 
 
 class DiscoveryEvent(Base):
@@ -391,6 +436,7 @@ class DiscoveryEvent(Base):
     event_type: Mapped[EventType] = mapped_column(Enum(EventType), index=True)
     old_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
     new_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    manual_import_id: Mapped[str | None] = mapped_column(ForeignKey("yingyongbao_imports.id"), nullable=True)
     changed_fields: Mapped[list[str]] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     evidence_snapshot_id: Mapped[str | None] = mapped_column(
@@ -1178,3 +1224,13 @@ class SoftwareHeatSnapshot(Base):
     status: Mapped[str] = mapped_column(String(16), default="ok", index=True)  # ok / zero / failed
     batch_no: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class SourceRequestBudget(Base):
+    """Committed before sending; shared across processes and request lanes."""
+    __tablename__ = "source_request_budgets"
+    source: Mapped[str] = mapped_column(String(64), primary_key=True)
+    day_key: Mapped[str] = mapped_column(String(10), default="", nullable=False)
+    used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_request_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cooldown_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

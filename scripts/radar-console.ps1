@@ -12,6 +12,8 @@ $python = (Resolve-Path .venv\Scripts\python.exe).Path
 $statusProbe = Join-Path (Get-Location) "scripts\radar-status.py"
 $tunnelScript = Join-Path (Get-Location) "scripts\start-tunnel.ps1"
 $urlFile = Join-Path (Get-Location) "logs\tunnel-url.txt"
+$ensureTunnelScript = Join-Path (Get-Location) "scripts\ensure-tunnel.ps1"
+$script:lastTunnelGuardCheck = [datetime]::MinValue
 
 function Test-Api {
     try {
@@ -71,25 +73,18 @@ Write-Host "[4/4] 完成。每 10 秒自动刷新状态，按 Q 退出" -Foregro
 Write-Host ""
 
 # ============ 3. 实时状态循环 ============
-$tunnelGuardRunning = $false
+$script:lastTunnelGuardCheck = (Get-Date).AddMinutes(-5)
 while ($true) {
     if ($Host.UI.RawUI.KeyAvailable) {
         $key = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character
         if ($key -eq 'q' -or $key -eq 'Q') { break }
     }
 
-    # 隧道守护：cloudflared quick-tunnel 进程消失时自动后台重建
-    $tunnelProc = @(
-        Get-CimInstance Win32_Process -Filter "Name like '%cloudflared%'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -match "tunnel --url" }
-    )
-    if ($tunnelProc.Count -eq 0 -and -not $tunnelGuardRunning) {
-        Write-Host ""
-        Write-Host "（检测到隧道进程已消失，正在后台自动重建，约 30 秒后显示新地址）" -ForegroundColor Magenta
-        Start-Process powershell -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$tunnelScript`"" -WindowStyle Hidden
-        $tunnelGuardRunning = $true
-    } elseif ($tunnelProc.Count -gt 0) {
-        $tunnelGuardRunning = $false
+    # 隧道守护：进程活着不等于隧道可用（quick tunnel 可能在边缘被回收，
+    # 进程仍在但旧地址永远打不开）。统一交给 ensure-tunnel.ps1 判定与重建。
+    if (((Get-Date) - $script:lastTunnelGuardCheck).TotalSeconds -ge 60) {
+        $script:lastTunnelGuardCheck = Get-Date
+        Start-Process powershell -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$ensureTunnelScript`"" -WindowStyle Hidden
     }
 
     # 隧道地址可能刚生成（后台启动），每轮刷新读取一次

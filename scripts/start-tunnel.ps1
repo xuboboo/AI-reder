@@ -1,5 +1,7 @@
 ﻿# start-tunnel.ps1 - 启动（或复用）Cloudflare 临时隧道，并把公网地址写入 logs\tunnel-url.txt
-param([switch]$Restart)
+# 复用判据是"边缘已注册"，不是"进程还活着"。创建失败会重试，且绝不把
+# api.trycloudflare.com 之类的失败链接当成隧道地址写进 url 文件。
+param([switch]$Restart, [int]$Attempts = 3)
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
@@ -12,16 +14,15 @@ $tunnelLog = Join-Path $logsDir "tunnel.out.log"
 $tunnelErrLog = Join-Path $logsDir "tunnel.err.log"
 New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
 
-# 1) 本地判断复用：cloudflared quick-tunnel 进程活着 且 已有合法地址 -> 直接复用。
-#    不做联网检查（国内网络下 DNS/连接阶段不可控，会拖慢启动）。
-$tunnelRunning = @(
-    Get-CimInstance Win32_Process -Filter "Name like '%cloudflared%'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -match "tunnel --url" }
-)
-if (Test-Path $urlFile) {
-    $existing = (Get-Content $urlFile -Raw).Trim()
-    if (-not $Restart -and $existing -match "https://[a-z0-9-]+\.trycloudflare\.com" -and $tunnelRunning.Count -gt 0) {
-        Write-Output "REUSE $existing"
+# 1) 复用判据是"隧道在 Cloudflare 边缘已注册"，不是进程还活着。
+#    quick tunnel 可能被边缘回收（Unauthorized: Tunnel not found）而进程仍在，
+#    只看进程会一直复用一个永远打不开的地址。
+. (Join-Path $PSScriptRoot "tunnel-health.ps1")
+$tunnelRunning = @(Get-RadarTunnelProcesses)
+if (-not $Restart) {
+    $state = Get-RadarTunnelState (Get-Location).Path
+    if ($state.Healthy) {
+        Write-Output "REUSE $($state.Url)"
         exit 0
     }
 }
@@ -33,28 +34,38 @@ foreach ($p in $tunnelRunning) {
 Remove-Item $urlFile -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 1
 
-# 3) 启动新隧道：后台进程，输出写入日志文件
-$proc = Start-Process -FilePath $cloudflared `
-    -ArgumentList "tunnel", "--url", "http://127.0.0.1:8000", "--no-autoupdate", "--protocol", "http2" `
-    -WindowStyle Hidden -RedirectStandardOutput $tunnelLog -RedirectStandardError $tunnelErrLog `
-    -PassThru
-
-# 4) 轮询日志直到拿到 URL（最多 60 秒）。cloudflared 日志走 stderr。
+# 3) 启动新隧道并轮询日志。cloudflared 只把"已创建"的地址放在框线行里；
+#    失败时日志会出现 api.trycloudflare.com 等链接，必须用严格正则排除。
+$urlPattern = '(?m)^\d{4}-\d{2}-\d{2}T[^|]*\|\s+(https://[a-z0-9-]+\.trycloudflare\.com)\s+\|'
 $url = $null
-for ($i = 0; $i -lt 60; $i++) {
-    Start-Sleep -Seconds 1
-    foreach ($logPath in @($tunnelLog, $tunnelErrLog)) {
-        if (Test-Path $logPath) {
-            $content = Get-Content $logPath -Raw -ErrorAction SilentlyContinue
-            if ($content -match "https://[a-z0-9-]+\.trycloudflare\.com") {
-                $url = $Matches[0]
-                break
-            }
+for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+    Remove-Item $tunnelLog, $tunnelErrLog -Force -ErrorAction SilentlyContinue
+    $proc = Start-Process -FilePath $cloudflared `
+        -ArgumentList "tunnel", "--url", "http://127.0.0.1:8000", "--no-autoupdate", "--protocol", "http2" `
+        -WindowStyle Hidden -RedirectStandardOutput $tunnelLog -RedirectStandardError $tunnelErrLog `
+        -PassThru
+    for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep -Seconds 1
+        if (Test-Path $tunnelErrLog) {
+            $content = Get-Content $tunnelErrLog -Raw -ErrorAction SilentlyContinue
+            if ($content -match $urlPattern) { $url = $Matches[1]; break }
         }
+        if ($proc.HasExited) { break }
     }
     if ($url) { break }
-    if ($proc.HasExited) { break }
+    # ASCII-only, no localized warning prefix: this line can land in watchdog.log
+    Write-Output ("quick tunnel attempt {0}/{1} failed, retrying in 5s" -f $attempt, $Attempts)
+    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 5
 }
-if (-not $url) { throw "隧道启动失败，请查看 logs\tunnel.err.log" }
+if (-not $url) { throw "tunnel creation failed after $Attempts attempt(s); see logs\tunnel.err.log" }
+
+# 4) 等到边缘注册成功后再发布地址：未注册的地址对用户没有意义。
+$deadline = (Get-Date).AddSeconds(45)
+do {
+    Start-Sleep -Seconds 2
+    if (Test-RadarTunnelEdgeRegistered (Get-Location).Path) { break }
+} while ((Get-Date) -lt $deadline)
+
 Set-Content -Path $urlFile -Value $url -Encoding ascii
 Write-Output "NEW $url"

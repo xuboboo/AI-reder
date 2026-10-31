@@ -86,7 +86,14 @@ class SoftwareOut(ORMModel):
     last_seen_at: datetime
 
 
+class HuajunMappingOut(BaseModel):
+    huajun_id: str
+    huajun_name: str
+    page_type: str
+
+
 class ListingOut(ORMModel):
+    huajun_mappings: list[HuajunMappingOut] = Field(default_factory=list)
     id: str
     software_id: str | None
     source: str
@@ -139,6 +146,7 @@ class ListingOut(ORMModel):
 
 
 class EventOut(ORMModel):
+    manual_import_id: str | None = None
     id: str
     event_type: EventType
     old_version: str | None
@@ -541,6 +549,7 @@ class AuditLogOut(ORMModel):
 
 
 class OpenListingOut(ORMModel):
+    huajun_mappings: list[HuajunMappingOut] = Field(default_factory=list)
     id: str
     source: str
     store_item_id: str
@@ -564,6 +573,7 @@ class OpenListingDetailOut(OpenListingOut):
 
 
 class OpenEventOut(BaseModel):
+    manual_import_id: str | None = None
     id: str
     event_type: EventType
     old_version: str | None

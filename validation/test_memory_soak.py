@@ -38,6 +38,12 @@ async def test_persistent_mixed_memory_soak(harness, tmp_path, monkeypatch):
     from app.services.watchlist import ListingHit, match_names
     from app.tasks import claim_task, complete_task, create_task
     from app.timeutil import ensure_utc
+    prefix = os.environ.get("RADAR_MEMORY_SOAK_PREFIX", "")
+    if prefix:
+        from fastapi import FastAPI
+        parent = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+        parent.mount(prefix, harness.application)
+        harness.application = parent
     tool = Path(os.environ.get("RADAR_MEMORY_BENCHMARK", "scripts/benchmark-memory.py")).resolve()
     spec = importlib.util.spec_from_file_location("memory_benchmark", tool)
     benchmark = importlib.util.module_from_spec(spec)
@@ -72,7 +78,7 @@ async def test_persistent_mixed_memory_soak(harness, tmp_path, monkeypatch):
             assert await benchmark.enrichment(1000, 8192, 4) == str(1000 * 8192)
             async def request(path):
                 stamp = time.perf_counter()
-                response = await client.get(path, headers={"X-API-Key": key})
+                response = await client.get(prefix + path, headers={"X-API-Key": key})
                 assert response.status_code == 200, response.text[:300]
                 return (time.perf_counter() - stamp) * 1000
             latencies = []
@@ -106,6 +112,7 @@ async def test_persistent_mixed_memory_soak(harness, tmp_path, monkeypatch):
                     {"event_id": str(iteration), "name": "Offline soak"}, settings=harness.settings, client=delivery)
                 assert result.status_code == 200
             row = {"at": datetime.now(timezone.utc).isoformat(), "iteration": iteration, "elapsed_seconds": time.monotonic() - started,
+                   "api_prefix": prefix,
                    "size": size, "match_seconds": match_seconds,
                    "api_p95_ms": sorted(latencies)[int(len(latencies)*0.95)],
                    "api_mean_ms": statistics.mean(latencies), "task_ms": (time.perf_counter()-phase)*1000,

@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.models import CrawlRun, CrawlStatus, DiscoveryEvent, EventType, SourceState, StoreListing
+from app.models import CrawlRun, CrawlStatus, DiscoveryEvent, EventType, SourceState, StoreListing, SourceRequestBudget
 from app.timeutil import ensure_utc, utcnow
 from app.source_registry import ACTIVE_SOURCE_KEYS, SOURCE_REGISTRY
 
@@ -83,6 +83,15 @@ async def discovery_status(session: AsyncSession, settings: Settings) -> dict:
             "pending_first_seen": held.get(key, (0, None))[0],
             "oldest_pending_first_seen_at": held.get(key, (0, None))[1],
         })
+    curated = next((row for row in sources if row["source"] == "yingyongbao"), None)
+    if curated is not None:
+        total, versions = (await session.execute(select(func.count(StoreListing.id), func.count(StoreListing.version_claimed)).where(StoreListing.source == "yingyongbao", StoreListing.is_active.is_(True)))).one()
+        budget_row = await session.get(SourceRequestBudget, "yingyongbao")
+        curated.update(monitor_mode="version_only", inventory_count=total, version_baseline_count=versions,
+                       request_budget={"used_today": budget_row.used if budget_row and budget_row.day_key == now.date().isoformat() else 0,
+                                       "daily_limit": settings.yingyongbao_daily_request_limit,
+                                       "next_request_at": budget_row.next_request_at if budget_row else None,
+                                       "cooldown_until": budget_row.cooldown_until if budget_row else None})
     return {"as_of": now, "new_24h": sum(row["new_24h"] for row in sources),
             "fresh_sources": sum(row["status"] == "fresh" for row in sources),
             "sources": sources}

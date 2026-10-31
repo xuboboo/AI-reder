@@ -36,7 +36,7 @@ async def test_full_walk_required_even_when_source_recently_succeeded(db_session
     await seed_source(db_session, age=age, completed=completed, status=status)
     result = await discovery_status(db_session, Settings(_env_file=None))
     assert result['sources'][0]['status'] == expected
-    assert {r['source'] for r in result['sources']} == {'tencent','qihoo360','lenovo'}
+    assert {r['source'] for r in result['sources']} == {'tencent','qihoo360','lenovo','yingyongbao'}
     assert result['sources'][1]['status'] == 'baseline'
 
 
@@ -119,3 +119,16 @@ async def test_tied_event_times_and_new_arrivals_keep_pages_stable(db_session):
     await db_session.commit()
     second=await list_events(**params,offset=2)
     assert [e['id'] for e in second]==['a']
+
+
+async def test_curated_source_reports_baseline_coverage_without_new_discoveries(db_session):
+    from app.collectors.base import CollectedItem
+    from app.services.collector_runner import _upsert_item
+    await _upsert_item(db_session, CollectedItem(source="yingyongbao", store_item_id="com.example.app", name="app", version_claimed="1.0.0", raw_metadata={"detail_verified": True}), notify=False)
+    await db_session.commit()
+    data = await discovery_status(db_session, Settings(_env_file=None))
+    row = next(r for r in data["sources"] if r["source"] == "yingyongbao")
+    assert row["monitor_mode"] == "version_only"
+    assert row["inventory_count"] == 1
+    assert row["version_baseline_count"] == 1
+    assert row["new_24h"] == 0

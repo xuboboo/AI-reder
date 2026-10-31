@@ -80,7 +80,10 @@ def _source_enabled(settings: Settings, source: str) -> bool:
 
 
 def default_source_policy(settings: Settings, source: str) -> dict[str, Any]:
-    if source == "tencent":
+    if source == "yingyongbao":
+        delay = max(30.0, settings.yingyongbao_request_delay_seconds)
+        concurrency = 1
+    elif source == "tencent":
         delay = max(float(settings.tencent_request_delay_seconds), 0.1)
         concurrency = max(int(settings.tencent_detail_concurrency), 1)
     elif source == "qihoo360":
@@ -662,7 +665,12 @@ async def _probe_once(source: str, traffic_policy: dict[str, Any], settings: Set
     collector_type = COLLECTOR_TYPES[source]
     probe_meta: dict[str, Any] = {}
     async with collector_type(settings=settings, traffic_policy=traffic_policy) as collector:
-        if source == "tencent":
+        if source == "yingyongbao":
+            sample = collector.item_from_manifest(collector.load_manifest()[0])
+            response = await collector.fetch(sample.detail_url)
+            items = [collector.parse_detail_page(response.text, str(response.url), sample)]
+            status = response.status_code
+        elif source == "tencent":
             response = await collector.fetch(settings.tencent_list_urls[0])
             items, _ = collector.parse_list_page(response.text, str(response.url))
             status = response.status_code
@@ -737,6 +745,18 @@ async def _probe_once(source: str, traffic_policy: dict[str, Any], settings: Set
     return status, len(items), latency_ms, probe_meta
 
 
+def probe_total_timeout(source: str, settings: Settings, traffic_policy: dict[str, Any] | None = None) -> float:
+    """Total wall time includes polite waits; per-request network timeouts stay unchanged."""
+    configured = settings.source_health_probe_timeout_seconds
+    if source != "yingyongbao":
+        return configured
+    rpm = float((traffic_policy or {}).get("rpm_limit") or 0)
+    gap = max(30.0, settings.yingyongbao_request_delay_seconds, 60.0 / rpm if rpm > 0 else 0)
+    # One robots request and one detail request, each potentially preceded
+    # by the shared pacing wait. Keep room for two network deadlines + DB work.
+    return max(configured, 2 * (gap + settings.request_timeout_seconds) + 20.0)
+
+
 async def run_source_probe(source: str, *, manual: bool = False) -> ProbeResult:
     from app.db import SessionLocal
 
@@ -757,18 +777,19 @@ async def run_source_probe(source: str, *, manual: bool = False) -> ProbeResult:
         if lease_expires and lease_expires > now and state.probe_lease_owner != owner:
             return ProbeResult(source, False, state.health_status.value, state.last_http_status, None, 0, "probe already running", state.next_probe_at)
         state.probe_lease_owner = owner
-        state.probe_lease_expires_at = now + timedelta(seconds=max(60, int(settings.source_health_probe_timeout_seconds * 3)))
         traffic_policy = {
             "rpm_limit": max(0.1, state.current_rpm_limit or state.base_rpm_limit),
             "max_concurrency": 1,
             "health_status": state.health_status.value,
         }
+        total_timeout = probe_total_timeout(source, settings, traffic_policy)
+        state.probe_lease_expires_at = now + timedelta(seconds=max(60, total_timeout + 30))
         await session.commit()
 
     latency_ms: float | None = None
     try:
         status_code, records, latency_ms, probe_meta = await asyncio.wait_for(
-            _probe_once(source, traffic_policy, settings), timeout=settings.source_health_probe_timeout_seconds
+            _probe_once(source, traffic_policy, settings), timeout=total_timeout
         )
         async with SessionLocal() as session:
             state = await ensure_source_state(session, source, settings)

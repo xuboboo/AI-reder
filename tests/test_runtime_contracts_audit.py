@@ -33,7 +33,7 @@ async def runtime_harness(monkeypatch):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     maker = async_sessionmaker(engine, expire_on_commit=False)
-    settings = Settings.model_construct(microsoft_enabled=True, notification_send_delay_seconds=0)
+    settings = Settings.model_construct(microsoft_enabled=True, yingyongbao_enabled=True, notification_send_delay_seconds=0)
     user = User(id="audit-owner", workspace_id="audit-workspace", role=UserRole.OWNER)
     application = FastAPI()
     application.include_router(api.router)
@@ -112,7 +112,27 @@ async def test_probe_worker_ignores_retired_even_with_legacy_enabled_setting(run
     await source_health_worker._ensure_states()
     due = await source_health_worker._due_sources()
     assert "microsoft" not in due
-    assert set(due) == set(ACTIVE_SOURCE_KEYS)
+    # Curated availability is normally observed by version checks, without
+    # an extra healthy probe; the recovery lane still covers degradation.
+    assert set(due) == set(ACTIVE_SOURCE_KEYS) - {"yingyongbao"}
+    async with runtime_harness.maker() as session:
+        curated = await session.get(SourceState, "yingyongbao")
+        curated.health_status = SourceHealthStatus.DEGRADED
+        curated.next_probe_at = utcnow()
+        await session.commit()
+    assert set(await source_health_worker._due_sources()) == set(ACTIVE_SOURCE_KEYS)
+
+
+async def test_probe_worker_honors_disabled_active_source(runtime_harness):
+    runtime_harness.settings.yingyongbao_enabled = False
+    await source_health_worker._ensure_states()
+    async with runtime_harness.maker() as session:
+        curated = await session.get(SourceState, "yingyongbao")
+        curated.health_status = SourceHealthStatus.DEGRADED
+        curated.next_probe_at = utcnow()
+        await session.commit()
+    due = await source_health_worker._due_sources()
+    assert set(due) == set(ACTIVE_SOURCE_KEYS) - {"yingyongbao"}
 
 
 @pytest.mark.parametrize("endpoint", ["listings", "events"])
@@ -136,8 +156,8 @@ async def test_dashboard_and_reports_share_active_source_scope(runtime_harness):
     response = await runtime_harness.client.get("/api/v1/dashboard/stats")
     assert response.status_code == 200, response.text
     stats = response.json()
-    assert stats["source_total"] == 3
-    assert stats["total_software"] == stats["total_listings"] == 3
+    assert stats["source_total"] == len(ACTIVE_SOURCE_KEYS)
+    assert stats["total_software"] == stats["total_listings"] == len(ACTIVE_SOURCE_KEYS)
     assert {row["source"] for row in stats["source_breakdown"]} == set(ACTIVE_SOURCE_KEYS)
     assert "microsoft" not in {row["category"] for row in stats["top_categories"]}
     async with runtime_harness.maker() as session:
@@ -208,9 +228,9 @@ async def test_software_and_crawl_history_require_explicit_opt_in(runtime_harnes
         session.add_all(CrawlRun(source=key) for key in (*ACTIVE_SOURCE_KEYS, "microsoft"))
         await session.commit()
     software = await runtime_harness.client.get("/api/v1/software")
-    assert software.status_code == 200 and len(software.json()) == 3
+    assert software.status_code == 200 and len(software.json()) == len(ACTIVE_SOURCE_KEYS)
     history = await runtime_harness.client.get("/api/v1/software?include_retired=true")
-    assert history.status_code == 200 and len(history.json()) == 4
+    assert history.status_code == 200 and len(history.json()) == len(ACTIVE_SOURCE_KEYS) + 1
     for include_retired, expected in ((False, set(ACTIVE_SOURCE_KEYS)), (True, {*ACTIVE_SOURCE_KEYS, "microsoft"})):
         response = await runtime_harness.client.get(f"/api/v1/crawl-runs?include_retired={str(include_retired).lower()}")
         assert response.status_code == 200
@@ -230,7 +250,7 @@ async def test_runtime_health_metrics_and_timeline_exclude_retired(runtime_harne
         await session.commit()
         health = await collect_source_health(session)
         metrics = await render_database_metrics(session)
-        assert health["healthy_count"] == 3 and health["unhealthy_count"] == 0
+        assert health["healthy_count"] == len(ACTIVE_SOURCE_KEYS) and health["unhealthy_count"] == 0
         assert health["average_health_score"] == 100
         assert {row["source"] for row in health["sources"]} == set(ACTIVE_SOURCE_KEYS)
         assert 'source="microsoft"' not in metrics
@@ -239,7 +259,7 @@ async def test_runtime_health_metrics_and_timeline_exclude_retired(runtime_harne
     response = await runtime_harness.client.get("/api/v1/system/monitoring/timeline")
     assert response.status_code == 200, response.text
     assert sum(point["source_probes_failed"] for point in response.json()["points"]) == 0
-    assert sum(point["source_probes_ok"] for point in response.json()["points"]) == 3
+    assert sum(point["source_probes_ok"] for point in response.json()["points"]) == len(ACTIVE_SOURCE_KEYS)
 
 
 async def test_catalog_resolution_and_heat_exclude_retired_only_products(runtime_harness):

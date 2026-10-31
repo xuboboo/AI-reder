@@ -44,3 +44,5 @@ New V6 documentation:
 - `docs/WEBHOOK_SECURITY.md`
 - `docs/RUNTIME_MONITORING.md`
 - `docs/SOURCE_HEALTH.md`
+
+应用宝固定名单版本监控、华军ID/页面类型接口映射与限速说明：[2026-10-28 使用说明](docs/YINGYONGBAO_CURATED.md)。

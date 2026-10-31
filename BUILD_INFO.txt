@@ -2,12 +2,12 @@ Product: PC Software Radar
 Version: 6.0.2
 Build date: 2026-10-11
 Architecture: FastAPI + PostgreSQL + NATS JetStream + distributed workers
-Alembic head: 20261027_0023
-Migration revisions: 24
-Database tables: 40
+Alembic head: 20261030_0025
+Migration revisions: 26
+Database tables: 43
 Compose services: 20 total / 18 default
 Optional profiles: observability (prometheus), https (caddy)
-Active sources: tencent, qihoo360, lenovo
+Active sources: tencent, qihoo360, lenovo, yingyongbao
 Retired sources: microsoft (history/collector retained)
 Automated tests: 1044 passed / 0 failed / 0 skipped
 Runtime image user: 10001
@@ -26,3 +26,6 @@ Payment/billing modules: none
 Current audit: docs/AUDIT_20261011.md
 Verification: VALIDATION.md
 Machine-checkable facts: docs/RELEASE_FACTS_20261011.json
+
+Schema/source metadata refreshed: 2026-10-30 (historical build/test/image measurements retained)
+Current worktree audit: docs/2026-10-30_yingyongbao-deep-audit-report.md

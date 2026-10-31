@@ -118,6 +118,7 @@ async def open_meta(_key: _KEY, settings: _SETTINGS) -> OpenMetaOut:
             "/api/v1/open/capabilities",
             "/api/v1/ping",
             "/api/v1/open/meta",
+            "/api/v1/open/yingyongbao",
             "/api/v1/open/sources",
             "/api/v1/open/listings",
             "/api/v1/open/listings/{listing_id}",

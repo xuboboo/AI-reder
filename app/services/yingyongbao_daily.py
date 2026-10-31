@@ -1,0 +1,314 @@
+"""Operator-approved daily snapshots. No upstream HTTP or notification sends."""
+from __future__ import annotations
+
+import hashlib
+import io
+import math
+import os
+import re
+import uuid
+import zipfile
+import zlib
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+
+from defusedxml.common import DefusedXmlException
+from defusedxml.ElementTree import ParseError
+from lxml.etree import XMLSyntaxError
+from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
+from openpyxl.xml import DEFUSEDXML
+from sqlalchemy import and_, insert, or_, select, text
+
+from app.algorithms.versions import version_is_newer, versions_equal
+from app.models import (
+    DiscoveryEvent,
+    EventType,
+    SourceState,
+    StoreListing,
+    YingyongbaoCheck,
+    YingyongbaoImport,
+)
+from app.services.normalization import normalize_name, stable_fingerprint
+from app.timeutil import ensure_utc, utcnow
+
+HEADERS = ("华军id", "华军软件名称", "应用标识(package)", "应用宝URL", "应用宝名称",
+           "应用宝最新版本号", "昨日版本号", "应用宝更新时间", "核对结果")
+STATUSES = {"今日有更新/升级": "updated", "无更新（记录版本号）": "unchanged",
+            "应用宝未收录/已下架": "unavailable", "抓取失败(待重跑)": "failed"}
+PACKAGE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
+MAX_BYTES = 20 * 1024 * 1024
+
+
+@dataclass
+class DailyWorkbook:
+    sha256: str
+    checked_at: datetime
+    rows: list[dict]
+
+
+def _text(value, maximum, *, required=False):
+    if value is None:
+        if required:
+            raise ValueError("必填单元格为空")
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError("单元格不能是无限值或非数字值")
+        value = str(int(value)) if value == int(value) else str(value)
+    if not isinstance(value, str):
+        raise ValueError("单元格必须是文本")  # noqa: TRY004 - workbook validation uses ValueError for HTTP 400
+    value = value.strip()
+    if not value and required:
+        raise ValueError("必填单元格为空")
+    if value.startswith("=") or len(value) > maximum or any(ord(c) < 32 for c in value):
+        raise ValueError("单元格包含公式、控制字符或超过长度限制")
+    return value or None
+
+
+def _version(value):
+    # Excel numeric cells can erase significant trailing zeroes (2.0 -> 2).
+    # Keep numeric business IDs supported while requiring version text.
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("版本号不能是无限值或非数字值")
+    if value is not None and not isinstance(value, str):
+        raise ValueError("版本号必须使用文本，避免丢失版本精度")
+    return _text(value, 200)
+
+
+def parse_daily_workbook(content: bytes) -> DailyWorkbook:
+    if not DEFUSEDXML:
+        raise ValueError("安全XML解析未启用，请安装锁定依赖并重启服务")
+    if not content or len(content) > MAX_BYTES:
+        raise ValueError("请上传不超过20MB的xlsx文件")
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as z:
+            if sum(f.file_size for f in z.infolist()) > 250 * 1024 * 1024:
+                raise ValueError("工作簿解压后过大")
+            if any(f.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
+                   or f.flag_bits & (0x1 | 0x20 | 0x40) for f in z.infolist()):
+                raise ValueError("工作簿必须使用未加密的标准ZIP压缩")
+        book = load_workbook(io.BytesIO(content), read_only=True, data_only=False, keep_links=False)
+    except (zipfile.BadZipFile, KeyError, OSError, ParseError, InvalidFileException,
+            DefusedXmlException, ValueError, XMLSyntaxError, zlib.error, EOFError, NotImplementedError) as exc:
+        raise ValueError("无法读取xlsx工作簿：内容损坏或包含不安全XML") from exc
+    try:
+        if "全部核对结果" not in book.sheetnames or "核对汇总" not in book.sheetnames:
+            raise ValueError("缺少“全部核对结果”或“核对汇总”工作表")
+        summary = list(book["核对汇总"].iter_rows(max_row=100, max_col=2, values_only=True))
+        date_value = next((r[1] for r in summary if r and r[0] == "核对基准日期"), None)
+        if isinstance(date_value, datetime):
+            day = date_value.date()
+        else:
+            try:
+                day = datetime.strptime(str(date_value).replace(".", "-"), "%Y-%m-%d").date()
+            except ValueError as exc:
+                raise ValueError("核对基准日期必须为YYYY.MM.DD") from exc
+        local = timezone(timedelta(hours=8))
+        checked_at = datetime.combine(day, datetime.min.time(), local)
+        # Use the explicitly recorded end of the source capture window, when available.
+        title = str(summary[0][0]) if summary else ""
+        window = re.search(r"\b\d{1,2}:\d{2}\s*[-—~至]\s*(\d{1,2}):(\d{2})", title)
+        if window:
+            checked_at = checked_at.replace(hour=int(window[1]), minute=int(window[2]))
+        if checked_at > utcnow().astimezone(local) + timedelta(minutes=5):
+            raise ValueError("核对时间不能在未来")
+        sheet = book["全部核对结果"]
+        if (sheet.max_column or 0) > 9 or (sheet.max_row or 0) > 100001:
+            raise ValueError("全部核对结果最多九列、100000条数据，请检查工作表范围")
+        # Exporters can leave a stale, too-small dimension. Read the actual
+        # XML rows, retaining our own row/column bounds instead of truncating.
+        sheet.reset_dimensions()
+        rows = sheet.iter_rows(values_only=True)
+        if tuple(next(rows, ())) != HEADERS:
+            raise ValueError("全部核对结果的九列列名或顺序不匹配")
+        parsed, seen, packages = [], {}, {}
+        for number, row in enumerate(rows, 2):
+            if number > 100001:
+                raise ValueError("单次最多导入100000行")
+            if len(row) > 9:
+                raise ValueError(f"第{number}行：全部核对结果最多九列")
+            if not any(v is not None for v in row):
+                continue
+            row = (*row, *((None,) * (9 - len(row))))
+            try:
+                hid = _text(row[0], 100, required=True)
+                if not hid.isdigit():
+                    raise ValueError("华军id必须是数字标识")
+                package = _text(row[2], 300, required=True)
+                status_text = _text(row[8], 100, required=True)
+                if status_text not in STATUSES:
+                    raise ValueError(f"未知核对结果：{status_text}")
+                status = STATUSES[status_text]
+                version = _version(row[5])
+                if status in {"updated", "unchanged"} and (not version or not re.search(r"\d", version)):
+                    raise ValueError("成功核对行必须有版本号")
+                if status in {"unavailable", "failed"} and version:
+                    raise ValueError("未收录或失败行不能包含成功版本")
+                valid = bool(PACKAGE.fullmatch(package))
+                url = _text(row[3], 2000)
+                if valid and url != f"https://sj.qq.com/appdetail/{package}":
+                    raise ValueError("详情URL与包名不一致")
+                record = {"huajun_id": hid, "huajun_name": _text(row[1], 500, required=True),
+                    "package_name": package, "detail_url": url if valid else None,
+                    "app_name": _text(row[4], 500), "version": version,
+                    "baseline_version": _version(row[6]), "upstream_updated_on": _text(row[7], 100),
+                    "status": status, "status_text": status_text, "package_valid": valid}
+                key = (hid, package)
+                if key in seen:
+                    if seen[key] != record:
+                        raise ValueError("同一华军ID和包名存在冲突")
+                    continue
+                signature = (record["app_name"], version, record["baseline_version"], record["upstream_updated_on"], status)
+                if package in packages and packages[package] != signature:
+                    raise ValueError("同一包名的版本或状态冲突")
+                packages[package] = signature
+                seen[key] = record
+                parsed.append(record)
+            except (ValueError, IndexError) as exc:
+                raise ValueError(f"第{number}行：{exc}") from exc
+        if not parsed:
+            raise ValueError("全部核对结果为空")
+        declared = next((r[1] for r in summary if r and r[0] == "原表行数"), None)
+        if declared is not None and declared != len(parsed):
+            raise ValueError("汇总原表行数与全部核对结果行数不一致，请上传完整表")
+        return DailyWorkbook(hashlib.sha256(content).hexdigest(), checked_at.astimezone(UTC), parsed)
+    except (KeyError, TypeError, OverflowError, ParseError, zipfile.BadZipFile, DefusedXmlException,
+            XMLSyntaxError, zlib.error, EOFError, NotImplementedError) as exc:
+        raise ValueError("工作簿内容损坏或单元格类型不正确") from exc
+    finally:
+        book.close()
+
+
+def archive_daily_workbook(directory: Path, workbook: DailyWorkbook, content: bytes) -> Path:
+    """Atomic source evidence; repair a previous interrupted/corrupt copy."""
+    if hashlib.sha256(content).hexdigest() != workbook.sha256:
+        raise ValueError("归档内容摘要与已验证工作簿不一致")
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"{workbook.sha256}.xlsx"
+    if (target.exists() and target.stat().st_size == len(content)
+            and hashlib.sha256(target.read_bytes()).hexdigest() == workbook.sha256):
+        return target
+    temporary = directory / f".{workbook.sha256}.{uuid.uuid4().hex}.tmp"
+    try:
+        with temporary.open("xb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return target
+
+
+async def import_daily_workbook(session, workbook: DailyWorkbook, filename: str) -> tuple[YingyongbaoImport, bool]:
+    # All operator imports serialize on the existing source row; PG row locks
+    # also keep crawler writes from being lost when listing rows are locked below.
+    if session.bind.dialect.name == "postgresql":
+        await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": 202610300025})
+    await session.scalar(select(SourceState).where(SourceState.source == "yingyongbao").with_for_update())
+    existing = await session.scalar(select(YingyongbaoImport).where(YingyongbaoImport.sha256 == workbook.sha256))
+    if existing:
+        return existing, True
+    latest = await session.scalar(select(YingyongbaoImport).order_by(YingyongbaoImport.checked_at.desc()).limit(1))
+    if latest and ensure_utc(latest.checked_at) > workbook.checked_at:
+        raise ValueError("核对时间早于已入库快照，请上传最新核对表")
+    grouped = defaultdict(list)
+    for row in workbook.rows:
+        grouped[row["package_name"]].append(row)
+    now = utcnow()
+    batch = YingyongbaoImport(id=str(uuid.uuid4()), sha256=workbook.sha256,
+        filename=Path(filename.replace("\\", "/")).name[:500], checked_at=workbook.checked_at, imported_at=now, summary={})
+    session.add(batch)
+    await session.flush()
+    counts = dict(Counter(r["status"] for r in workbook.rows))
+    stats = {"rows": len(workbook.rows), "packages": len(grouped), "status_counts": counts,
+             "new_listings": 0, "catalog_versions_written": 0, "events_created": 0,
+             "invalid_package_rows": sum(not r["package_valid"] for r in workbook.rows)}
+    # Stable lock order across processes. Only lock this source's catalog.
+    listings = {r.store_item_id: r for r in (await session.scalars(select(StoreListing).where(
+        StoreListing.source == "yingyongbao").order_by(StoreListing.id).with_for_update()
+        .execution_options(populate_existing=True))).all()}
+    day_start = workbook.checked_at.astimezone(timezone(timedelta(hours=8))).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+    announced = set((await session.execute(select(DiscoveryEvent.listing_id, DiscoveryEvent.new_version).join(
+        StoreListing, DiscoveryEvent.listing_id == StoreListing.id).outerjoin(
+        YingyongbaoImport, YingyongbaoImport.id == DiscoveryEvent.manual_import_id).where(StoreListing.source == "yingyongbao",
+        DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
+        or_(and_(DiscoveryEvent.manual_import_id.is_(None), DiscoveryEvent.created_at >= day_start,
+                 DiscoveryEvent.created_at < day_start + timedelta(days=1)),
+            and_(YingyongbaoImport.checked_at >= day_start,
+                 YingyongbaoImport.checked_at < day_start + timedelta(days=1)))))).all())
+    checks = []
+    for package, records in grouped.items():
+        first = records[0]
+        listing = listings.get(package)
+        success = first["package_valid"] and first["status"] in {"updated", "unchanged"}
+        if listing is None and success:
+            name = first["app_name"] or first["huajun_name"]
+            listing = StoreListing(id=str(uuid.uuid4()), source="yingyongbao", store_item_id=package,
+                name=name, normalized_name=normalize_name(name), detail_url=first["detail_url"],
+                os_claimed="Android", content_fingerprint=stable_fingerprint({"package": package}),
+                first_seen_at=now, last_seen_at=now, raw_metadata={"monitor_mode": "manual_import", "first_seen_announced": True}, is_active=True)
+            session.add(listing)
+            listings[package] = listing
+            stats["new_listings"] += 1
+        if listing is not None:
+            meta = dict(listing.raw_metadata or {})
+            previous = meta.get("manual_daily_check") or {}
+            # Carry forward proof from already imported workbooks, including
+            # legacy rows, before replacing the latest attempt with a failure.
+            if (not meta.get("manual_daily_version_baseline")
+                    and previous.get("status") in {"updated", "unchanged"}
+                    and previous.get("version")
+                    and versions_equal(previous["version"], listing.version_claimed)):
+                meta["manual_daily_version_baseline"] = dict(previous)
+            old_mappings = list(meta.get("huajun_mappings") or [])
+            mapped = {m["huajun_id"] for m in old_mappings}
+            for record in records:
+                if record["huajun_id"] not in mapped:
+                    old_mappings.append({"huajun_id": record["huajun_id"], "huajun_name": record["huajun_name"], "page_type": "未注明"})
+                    mapped.add(record["huajun_id"])
+            meta["huajun_mappings"] = old_mappings
+            meta["manual_huajun_mappings"] = [{"huajun_id": r["huajun_id"], "huajun_name": r["huajun_name"], "page_type": "未注明"} for r in records]
+            meta["manual_daily_check"] = {"import_id": batch.id, "checked_at": workbook.checked_at.isoformat(),
+                "status": first["status"], "version": first["version"], "source_sha256": workbook.sha256}
+            listing.raw_metadata = meta
+        if success:
+            incoming, old = first["version"], listing.version_claimed
+            # A later automatic verification or a newer catalog version wins.
+            later_detail = listing.detail_verified_at and ensure_utc(listing.detail_verified_at) > workbook.checked_at
+            # Some stores use ordered custom suffixes (3.6pe -> 3.6pf).
+            # Incomparable does not mean older: a newer operator snapshot is
+            # authoritative unless the catalog version is provably newer.
+            stale_version = old and old != incoming and version_is_newer(old, incoming)
+            if not later_detail and not stale_version:
+                listing.version_claimed = incoming
+                listing.last_seen_at = now
+                listing.is_active = True
+                listing.pending_version_bump = None
+                listing.raw_metadata = {**listing.raw_metadata,
+                    "manual_daily_version_baseline": dict(listing.raw_metadata["manual_daily_check"])}
+                if incoming != old:
+                    stats["catalog_versions_written"] += 1
+            # The workbook's "updated" means either a version upgrade or a
+            # same-version upstream republish. Preserve that source meaning;
+            # unchanged rows only refresh the catalog, never invent updates.
+            if first["status"] == "updated" and (listing.id, incoming) not in announced:
+                event_old = first["baseline_version"]
+                fields = ["manual_daily_import", "version_claimed" if incoming != event_old else "upstream_updated_on"]
+                session.add(DiscoveryEvent(listing_id=listing.id, event_type=EventType.STORE_VERSION_CHANGED,
+                    old_version=event_old, new_version=incoming, changed_fields=fields,
+                    manual_import_id=batch.id, created_at=now))
+                announced.add((listing.id, incoming))
+                stats["events_created"] += 1
+        for record in records:
+            checks.append({**record, "id": str(uuid.uuid4()), "import_id": batch.id,
+                           "listing_id": listing.id if listing else None})
+    await session.flush()
+    for offset in range(0, len(checks), 500):
+        await session.execute(insert(YingyongbaoCheck), checks[offset:offset + 500])
+    batch.summary = stats
+    await session.flush()
+    return batch, False

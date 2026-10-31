@@ -36,6 +36,17 @@ def clean_version(value: str | None) -> str | None:
     return text[:200]
 
 
+def versions_equal(left: str | None, right: str | None) -> bool:
+    """Exact cleaned or PEP440 equality; never discard custom suffixes."""
+    left_clean, right_clean = clean_version(left), clean_version(right)
+    if not left_clean or not right_clean:
+        return False
+    try:
+        return Version(left_clean) == Version(right_clean)
+    except InvalidVersion:
+        return left_clean == right_clean
+
+
 def normalize_version(value: str | None) -> str | None:
     text = clean_version(value)
     if not text:

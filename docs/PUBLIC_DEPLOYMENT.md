@@ -1,5 +1,7 @@
 # 公网部署指南（单租户）
 
+**本次应用宝每日Excel导入功能上线，请按 [应用宝部署与使用](YINGYONGBAO_DEPLOYMENT.md) 执行。** 其中包含一次性升级命令、生产验收、每天网页导入、同事独立接口和故障处理；本页继续说明通用公网入口配置。
+
 维护日期：2026-10-27，依据当前仓库的 Compose、启动脚本、配置校验和 API 文档代码。先完成[部署手册](DEPLOYMENT.md)的本机安装与业务验收，再配置公网入口；[运维手册](OPERATIONS.md)负责备份、升级和恢复。历史审计结果不代表当前公网可用性。
 
 本项目定位单租户自托管。以下 checklist 面向把本机 Windows 部署暴露到公网（或迁移到云服务器）的场景。**按顺序执行**。
@@ -36,6 +38,44 @@ Get-Content .\logs\tunnel-url.txt
 - 输出会给出形如 `https://xxx.trycloudflare.com` 的随机域名
 - `.env.example` 默认只允许 `localhost` 和 `127.0.0.1`；测试临时隧道时需将实际生成的域名加入 `TRUSTED_HOSTS`，避免放行所有随机隧道。
 - 注意：域名随机、重启隧道后变化、无 uptime 保证，仅用于验证；**不要用于正式使用**
+
+### 临时隧道自愈（watchdog + 控制台）
+
+quick tunnel 由 Cloudflare 边缘临时分配，**没有 uptime 保证**：边缘可能随时回收它
+（cloudflared 日志出现 `Unauthorized: Tunnel not found`），此时 cloudflared 进程仍在
+运行，但该域名永久失效。只看"进程是否存活"会把这种情况误判为隧道正常，表现为公网地址
+一直打不开、重启脚本又原样复用旧地址。
+
+本仓库的健康判据改为"边缘已注册"：
+
+- `scripts\tunnel-health.ps1`（只定义函数）：`Get-RadarTunnelState` 汇总进程、
+  `logs\tunnel-url.txt`、cloudflared 指标端口 `/ready`（200 表示至少一条边缘连接已注册）
+  以及 `logs\tunnel.err.log` 中的回收记录。
+- `scripts\ensure-tunnel.ps1`（守护入口）：不可自愈的状态（进程消失、URL 缺失、边缘已回收）
+  立即重建；只有"边缘未注册"的网络抖动才给 180 秒自恢复宽限；两次重建之间至少间隔 150 秒，
+  并用 `logs\tunnel-guard.lock` 防止并发；重建后等待边缘注册成功才写入新地址。
+- `RadarWatchdog` 计划任务每分钟经 `scripts\watchdog-radar.ps1` 调用该守护；
+  `scripts\radar-console.ps1` 的状态循环每 60 秒同样调用一次。结果前缀 `tunnel` 写入
+  `logs\watchdog.log`。
+- `scripts\start-tunnel.ps1` 的复用判断也走 `Get-RadarTunnelState`，不会复用一个已失效的地址。
+
+排查时按顺序看：`logs\tunnel-url.txt`（当前地址）→ `logs\watchdog.log` 的
+`tunnel` 行（最近一次判定/重建）→ `logs\tunnel.err.log`（边缘连接与回收原因）。
+手动强制重建：`scripts\start-tunnel.ps1 -Restart`。
+
+**创建阶段也会失败**：`cloudflared` 申请临时隧道时要访问
+`https://api.trycloudflare.com/tunnel`，在本机实测会遇到
+`failed to request quick Tunnel: Post "...": EOF` 或 TLS 超时——这是本机到 Cloudflare 的
+链路问题，不是脚本问题。当前实现会重试 3 次，全部失败时**不写** `logs\tunnel-url.txt`，
+因此"文件不存在或地址已过期"本身就表示没有可用隧道；守护会每 150 秒冷却后继续尝试，
+网络恢复时自动补上地址。`logs\watchdog.log` 的 `tunnel rebuilding` / `recovered` /
+`FAIL` 行可区分"正在重建 / 已恢复 / 建不起来"。
+
+本机网络的两个已知放大器（2026-10-28 实测）：系统 DNS 会把 `*.argotunnel.com`、
+`*.trycloudflare.com` 解析到 `198.88.0.0/16` 的本地伪 IP（TTL=1），而公网 DNS 返回
+`198.41.192.x` / `104.16.x`；到真实 Cloudflare 地址的 TCP 443/7844 会间歇阻断，链路
+抖动可达 1.2 秒。两者叠加会让 quick tunnel 反复断连并被边缘回收——**这是选择
+trycloudflare 作为公网入口的固有代价**，自愈只能缩短不可用时间，不能消除它。
 
 ### 正式命名隧道（绑定自己的域名）
 

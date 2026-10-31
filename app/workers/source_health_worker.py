@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.config import get_settings
 from app.db import SessionLocal, init_db
-from app.models import SourceHealthStatus, SourceState
+from app.models import SourceHealthStatus, SourceState, SourceRequestBudget
 from app.services.heartbeat import heartbeat_context
 from app.timeutil import ensure_utc, utcnow
 from app.services.source_health import ensure_source_state, run_source_probe
@@ -34,8 +34,18 @@ async def _due_sources() -> list[str]:
     now = utcnow()
     async with SessionLocal() as session:
         rows = list((await session.scalars(select(SourceState).order_by(SourceState.next_probe_at))).all())
+        curated_budget = await session.get(SourceRequestBudget, "yingyongbao")
     due: list[str] = []
     for row in rows:
+        # Curated checks already observe availability; avoid repeatedly
+        # fetching one fixed application in a separate automatic probe lane.
+        if row.source == "yingyongbao":
+            # No duplicate healthy probes, but recovery must still be able to
+            # replenish a half-open permit after a failed/cancelled check.
+            if row.health_status not in {SourceHealthStatus.DEGRADED, SourceHealthStatus.COOLDOWN, SourceHealthStatus.HALF_OPEN, SourceHealthStatus.BLOCKED}:
+                continue
+            if curated_budget and curated_budget.cooldown_until and ensure_utc(curated_budget.cooldown_until) > now:
+                continue
         if row.source not in ACTIVE_SOURCE_KEYS:
             continue
         if not _source_enabled(settings, row.source):

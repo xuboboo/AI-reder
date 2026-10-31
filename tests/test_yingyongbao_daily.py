@@ -1,0 +1,184 @@
+import hashlib
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import func, select
+
+from app.db import get_session
+from app.models import DiscoveryEvent, SourceState, StoreListing, YingyongbaoCheck
+from app.security import get_open_api_key
+from app.services.yingyongbao_daily import DailyWorkbook, import_daily_workbook
+from app.yingyongbao_api import router
+
+DAY = datetime(2026, 10, 29, 8, 30, tzinfo=UTC)
+
+
+def record(hid="1", package="com.example.app", version="2.0", baseline="1.0", status="updated"):
+    return {"huajun_id": hid, "huajun_name": "测试应用", "package_name": package,
+        "detail_url": f"https://sj.qq.com/appdetail/{package}", "app_name": "测试应用",
+        "version": version, "baseline_version": baseline, "upstream_updated_on": "2026.10.29",
+        "status": status, "status_text": status, "package_valid": True}
+
+
+def workbook(rows, day=DAY, salt=""):
+    return DailyWorkbook(hashlib.sha256((str(rows)+str(day)+salt).encode()).hexdigest(), day, rows)
+
+
+async def seed(session):
+    session.add(SourceState(source="yingyongbao"))
+    await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_daily_import_catalog_events_multiple_ids_and_idempotency(db_session):
+    await seed(db_session)
+    w = workbook([record(), record("2")])
+    batch, duplicate = await import_daily_workbook(db_session, w, "daily.xlsx")
+    await db_session.commit()
+    assert not duplicate
+    assert batch.summary["rows"] == 2 and batch.summary["packages"] == 1
+    assert batch.summary["events_created"] == 1
+    row = await db_session.scalar(select(StoreListing))
+    assert row.version_claimed == "2.0" and row.detail_verified_at is None
+    assert len(row.huajun_mappings) == 2
+    event = await db_session.scalar(select(DiscoveryEvent))
+    assert (event.old_version, event.new_version, event.manual_import_id) == ("1.0", "2.0", batch.id)
+    assert await db_session.scalar(select(func.count()).select_from(YingyongbaoCheck)) == 2
+    again, duplicate = await import_daily_workbook(db_session, w, "renamed.xlsx")
+    assert duplicate and again.id == batch.id
+    assert await db_session.scalar(select(func.count()).select_from(DiscoveryEvent)) == 1
+
+
+@pytest.mark.asyncio
+async def test_failure_preserves_version_and_history_old_snapshot_rejected(db_session):
+    await seed(db_session)
+    first, _ = await import_daily_workbook(db_session, workbook([record()]), "first.xlsx")
+    await db_session.commit()
+    second, _ = await import_daily_workbook(db_session,
+        workbook([record(version=None, baseline="2.0", status="failed")], DAY+timedelta(days=1)), "second.xlsx")
+    await db_session.commit()
+    listing = await db_session.scalar(select(StoreListing))
+    assert listing.version_claimed == "2.0" and listing.is_active
+    assert first.id != second.id
+    assert await db_session.scalar(select(func.count()).select_from(YingyongbaoCheck)) == 2
+    assert await db_session.scalar(select(func.count()).select_from(DiscoveryEvent)) == 1
+    with pytest.raises(ValueError, match="早于"):
+        await import_daily_workbook(db_session, workbook([record()], salt="changed"), "old.xlsx")
+    await db_session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_daily_import_protects_newer_crawler_version(db_session):
+    await seed(db_session)
+    listing = StoreListing(id=str(uuid4()), source="yingyongbao", store_item_id="com.example.app",
+        name="测试", normalized_name="测试", version_claimed="9.0", content_fingerprint="f",
+        detail_verified_at=DAY+timedelta(hours=1), raw_metadata={}, is_active=True)
+    db_session.add(listing)
+    await db_session.commit()
+    batch, _ = await import_daily_workbook(db_session, workbook([record()]), "daily.xlsx")
+    assert listing.version_claimed == "9.0"
+    assert batch.summary["events_created"] == 1
+    assert (await db_session.scalar(select(YingyongbaoCheck))).version == "2.0"
+
+
+@pytest.mark.asyncio
+async def test_revised_snapshot_same_time_and_manual_only_apps_do_not_expand_polling(db_session):
+    from app.services import collector_runner as runner
+    await seed(db_session)
+    original, _ = await import_daily_workbook(db_session, workbook([record()]), "original.xlsx")
+    await db_session.commit()
+    revised, duplicate = await import_daily_workbook(db_session, workbook([record(), record("2")]), "revised.xlsx")
+    await db_session.commit()
+    assert not duplicate and revised.id != original.id
+    assert revised.summary["events_created"] == 0
+    counts = select(DiscoveryEvent.listing_id, func.count().label("cnt")).group_by(DiscoveryEvent.listing_id).subquery()
+    query = runner._detail_poll_query("yingyongbao", counts,
+        hot_names=set(), auto_hot_sids=set(), excluded_ids=set(), limit=60)
+    assert list((await db_session.scalars(query)).all()) == []
+
+
+@pytest.mark.asyncio
+async def test_real_poll_preserves_manual_business_ids_and_announces_next_upgrade(db_session, monkeypatch):
+    from app.collectors.base import CollectedItem
+    from app.services import collector_runner as runner
+    await seed(db_session)
+    await import_daily_workbook(db_session, workbook([record(), record("2")]), "daily.xlsx")
+    await db_session.commit()
+    async def no_notify(*args, **kwargs):
+        return 0
+    monkeypatch.setattr(runner, "enqueue_event_notifications", no_notify)
+    item = CollectedItem(source="yingyongbao", store_item_id="com.example.app", name="测试应用",
+        version_claimed="3.0", detail_url="https://sj.qq.com/appdetail/com.example.app",
+        raw_metadata={"detail_verified":True,"huajun_mappings":[{"huajun_id":"1","huajun_name":"测试应用","page_type":"安卓"}]})
+    await runner._upsert_item(db_session, item, notify=True)
+    await runner._upsert_item(db_session, item, notify=True)
+    listing = await db_session.scalar(select(StoreListing))
+    assert {r["huajun_id"] for r in listing.huajun_mappings} == {"1","2"}
+    events = (await db_session.scalars(select(DiscoveryEvent))).all()
+    assert len(events) == 2
+    assert any(e.old_version == "2.0" and e.new_version == "3.0" for e in events)
+
+
+@pytest.mark.asyncio
+async def test_round_three_invalid_packages_and_next_day_same_version_refresh(db_session):
+    await seed(db_session)
+    await import_daily_workbook(db_session, workbook([record()]), "day1.xlsx")
+    await db_session.commit()
+    invalid = record("3", package="错误", version=None, status="failed")
+    invalid["package_valid"] = False
+    invalid["detail_url"] = None
+    second, _ = await import_daily_workbook(db_session,
+        workbook([record(baseline="2.0"), invalid], DAY+timedelta(days=1)), "day2.xlsx")
+    await db_session.commit()
+    assert second.summary["invalid_package_rows"] == 1
+    assert second.summary["events_created"] == 1
+    assert await db_session.scalar(select(func.count()).select_from(StoreListing)) == 1
+    event = await db_session.scalar(select(DiscoveryEvent).where(DiscoveryEvent.manual_import_id == second.id))
+    assert event.old_version == event.new_version == "2.0"
+    assert "upstream_updated_on" in event.changed_fields
+    check = await db_session.scalar(select(YingyongbaoCheck).where(YingyongbaoCheck.import_id == second.id,
+        YingyongbaoCheck.huajun_id == "3"))
+    assert check.listing_id is None and check.detail_url is None and not check.package_valid
+
+
+@pytest.mark.asyncio
+async def test_round_five_manual_custom_suffix_version_is_authoritative(db_session):
+    await seed(db_session)
+    await import_daily_workbook(db_session, workbook([record(version="3.6pe", baseline="3.6pd")]), "day1.xlsx")
+    await db_session.commit()
+    batch, _ = await import_daily_workbook(db_session,
+        workbook([record(version="3.6pf", baseline="3.6pe")], DAY+timedelta(days=1)), "day2.xlsx")
+    await db_session.commit()
+    assert (await db_session.scalar(select(StoreListing))).version_claimed == "3.6pf"
+    assert batch.summary["catalog_versions_written"] == 1
+
+
+@pytest.mark.asyncio
+async def test_dedicated_http_api_latest_history_filters_pinned_pagination_and_auth(db_session):
+    await seed(db_session)
+    first, _ = await import_daily_workbook(db_session, workbook([record(), record("2")]), "first.xlsx")
+    await db_session.commit()
+    app = FastAPI()
+    app.include_router(router)
+    async def session_override():
+        yield db_session
+    app.dependency_overrides[get_session] = session_override
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/api/v1/open/yingyongbao")).status_code == 401
+        app.dependency_overrides[get_open_api_key] = lambda: object()
+        response = await client.get("/api/v1/open/yingyongbao", params={"updated_only":True,"limit":1})
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert page["total"] == 2 and len(page["items"]) == 1 and page["snapshot"]["id"] == first.id
+        await import_daily_workbook(db_session, workbook([record(version=None, status="unavailable")], DAY+timedelta(days=1)), "second.xlsx")
+        await db_session.commit()
+        pinned = (await client.get("/api/v1/open/yingyongbao", params={"import_id":first.id,"offset":1,"limit":1})).json()
+        assert pinned["items"][0]["huajun_id"] == "2"
+        assert (await client.get("/api/v1/open/yingyongbao", params={"updated_only":True})).json()["total"] == 0
+        old = (await client.get("/api/v1/open/yingyongbao", params={"huajun_id":"2","check_date":"2026-10-29"})).json()
+        assert old["total"] == 1 and old["items"][0]["version"] == "2.0"
+        assert (await client.get("/api/v1/open/yingyongbao", params={"package_name":"missing"})).json()["total"] == 0
+        assert (await client.get("/api/v1/open/yingyongbao", params={"status":"wrong"})).status_code == 422

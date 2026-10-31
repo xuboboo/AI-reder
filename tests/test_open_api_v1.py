@@ -617,3 +617,35 @@ async def test_api_key_scope_visible_in_listing_and_audit(
             .order_by(AuditLog.created_at.desc())
         )
         assert audit is not None and audit.metadata_json.get("scope") == "catalog:read"
+
+
+async def test_huajun_mappings_in_listing_detail_and_event(harness, client):
+    from app.models import TargetedWatchEntry, TargetedWatchMatch
+    key = await harness.seed_key(scopes=["catalog:read"])
+    async with harness.maker() as session:
+        row = await session.get(StoreListing, harness.listing_ids["tencent_a"])
+        row.source = "yingyongbao"
+        row.raw_metadata = {"huajun_mappings": [
+            {"huajun_id": "123", "huajun_name": "应用", "page_type": "安卓"},
+            {"huajun_id": "456", "huajun_name": "应用电脑版", "page_type": "移动电脑版"},
+        ]}
+        listing_id = row.id
+        entry = TargetedWatchEntry(workspace_id=harness.workspace_id, name="映射接口验证", canonical_name="mapping-api-test")
+        session.add(entry)
+        await session.flush()
+        session.add(TargetedWatchMatch(entry_id=entry.id, listing_id=row.id, source=row.source,
+                                     store_item_id=row.store_item_id, listing_name=row.name))
+        await session.commit()
+    detail = await client.get(f"{OPEN}/listings/{listing_id}", headers=auth_header(key))
+    assert detail.status_code == 200
+    assert [r["huajun_id"] for r in detail.json()["huajun_mappings"]] == ["123", "456"]
+    result = await client.get(f"{OPEN}/listings", params={"source": "yingyongbao"}, headers=auth_header(key))
+    item = next(row for row in result.json()["items"] if row["id"] == listing_id)
+    assert item["huajun_mappings"] == detail.json()["huajun_mappings"]
+
+    for path in ("events", "targeted/updates"):
+        response = await client.get(f"{OPEN}/{path}", params={"source":"yingyongbao", "event_type":"store_version_changed"}, headers=auth_header(key))
+        assert response.status_code == 200
+        events = response.json()["items"]
+        assert events
+        assert all(e["listing"]["huajun_mappings"] == detail.json()["huajun_mappings"] for e in events)
