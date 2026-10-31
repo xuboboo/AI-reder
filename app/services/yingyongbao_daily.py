@@ -171,9 +171,18 @@ def parse_daily_workbook(content: bytes) -> DailyWorkbook:
                 raise ValueError(f"第{number}行：{exc}") from exc
         if not parsed:
             raise ValueError("全部核对结果为空")
-        declared = next((r[1] for r in summary if r and r[0] == "原表行数"), None)
-        if declared is not None and declared != len(parsed):
-            raise ValueError("汇总原表行数与全部核对结果行数不一致，请上传完整表")
+        # The source summary counts applications by package, while detail
+        # rows count Huajun mappings. Reconcile both grains: a partial export
+        # can otherwise pass a recomputed row count and replace a full snapshot.
+        package_statuses = Counter(signature[-1] for signature in packages.values())
+        expected_counts = {"原表行数": len(parsed), "去重后应用数": len(packages),
+                           **{label: package_statuses[status] for label, status in STATUSES.items()}}
+        for label, expected in expected_counts.items():
+            declared = next((r[1] for r in summary if r and r[0] == label), None)
+            if declared is not None and (isinstance(declared, bool) or declared != expected):
+                if label == "原表行数":
+                    raise ValueError("汇总原表行数与全部核对结果行数不一致，请上传完整表")
+                raise ValueError(f"汇总“{label}”与按包名去重后的核对记录不一致，请上传完整表")
         return DailyWorkbook(hashlib.sha256(content).hexdigest(), checked_at.astimezone(UTC), parsed)
     except (KeyError, TypeError, OverflowError, ParseError, zipfile.BadZipFile, DefusedXmlException,
             XMLSyntaxError, zlib.error, EOFError, NotImplementedError) as exc:

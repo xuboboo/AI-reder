@@ -152,7 +152,7 @@ async def daily_checks(
     import_id: str | None = None,
     updated_only: bool = False,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
 ):
     """默认最近一次完整快照，updated_only=true取表中有更新的华军映射。
 

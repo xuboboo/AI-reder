@@ -186,6 +186,34 @@ async def test_dedicated_http_api_latest_history_filters_pinned_pagination_and_a
         assert (await client.get("/api/v1/open/yingyongbao", params={"status":"wrong"})).status_code == 422
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("offset", [2**63, 10**30])
+async def test_snapshot_api_rejects_offset_beyond_database_range(db_session, offset):
+    app = FastAPI()
+    app.include_router(router)
+    async def session_override():
+        yield db_session
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/api/v1/open/yingyongbao", params={"offset": offset})).status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("offset", [2**31, 2**63 - 1])
+async def test_snapshot_api_accepts_large_database_offsets(db_session, offset):
+    app = FastAPI()
+    app.include_router(router)
+    async def session_override():
+        yield db_session
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/api/v1/open/yingyongbao", params={"offset": offset})
+        assert response.status_code == 200
+        assert response.json()["offset"] == offset and response.json()["items"] == []
+
+
 @pytest.fixture(autouse=True)
 def enable_legacy_automatic_unit_paths(monkeypatch):
     """Exercise the dormant automatic algorithm explicitly; production defaults to manual only."""
