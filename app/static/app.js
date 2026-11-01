@@ -6,19 +6,19 @@ const EVENT_NAMES = {store_first_seen: '新软件', store_version_changed: '版�
 const EVENT_CLASS = {store_first_seen: 'new', store_version_changed: 'update', store_metadata_changed: 'meta', store_disappeared: 'dead', library_version_changed:'update', library_check_failed:'dead', library_check_recovered:'new', source_degraded:'meta', source_cooldown:'meta', source_half_open:'meta', source_blocked:'dead', source_recovered:'new', source_disabled:'dead', source_maintenance:'meta', heat_auth_expired:'dead'};
 const ROLE_NAMES = {owner: '所有者', admin: '管理员', viewer: '只读'};
 const CHANNEL_NAMES = {feishu: '飞书机器人', telegram: 'Telegram Bot', ntfy: 'ntfy', webhook: '通用 Webhook'};
-const STATUS_NAMES = {pending: '待发送', sending: '发送中', retry: '等待重试', sent: '已发送', dead: '失败', queued:'排队', dispatched:'已分发', running: '运行中', succeeded: '成功', failed: '失败', skipped: '已跳过', active:'正常', paused:'暂停', resolving:'检查中', error:'异常', canceled:'已取消', processing:'处理中', partial:'部分成功', unknown:'待检测', healthy:'健康', degraded:'降级', cooldown:'冷却中', half_open:'半开探测', blocked:'已阻断', disabled:'已停用', maintenance:'维护中', network:'网络检测', business:'业务检测', collection:'真实采集', manual:'手动检测', approved:'已通过', rejected:'已拒绝', ignored:'已忽略', expired:'已过期', verified:'已验证', downloading:'下载中', skipped:'已跳过', low:'低风险', medium:'中风险', high:'高风险', critical:'严重风险', unsupported_platform:'非 Windows 节点', valid:'签名有效', notsigned:'未签名', hashmismatch:'哈希不匹配'};
+const STATUS_NAMES = {pending: '待发送', sending: '发送中', retry: '等待重试', sent: '已发送', dead: '失败', queued:'排队', dispatched:'已分发', running: '运行中', succeeded: '成功', success: '成功', failed: '失败', skipped: '已跳过', active:'正常', inactive:'已停用', paused:'暂停', resolving:'检查中', error:'异常', canceled:'已取消', processing:'处理中', partial:'部分成功', unknown:'待检测', healthy:'健康', degraded:'降级', cooldown:'冷却中', half_open:'半开探测', blocked:'已阻断', disabled:'已停用', maintenance:'维护中', network:'网络检测', business:'业务检测', collection:'真实采集', manual:'手动检测', approved:'已通过', rejected:'已拒绝', ignored:'已忽略', expired:'已过期', verified:'已验证', downloading:'下载中', skipped:'已跳过', low:'低风险', medium:'中风险', high:'高风险', critical:'严重风险', unsupported_platform:'非 Windows 节点', valid:'签名有效', notsigned:'未签名', hashmismatch:'哈希不匹配'};
 
 const state = {
   page: 'overview', me: null, csrf: '', stats: null, config: null,
   events: [], listings: [], sources: [], runs: [], notifications: [], channels: [], rules: [], team: [], apiKeys: [], audits: [],
   historyOffsets: {notifications:0,email:0,imports:0,review:0,artifact:0},
-  library: [], libraryStats: null, libraryOffset: 0, libraryLimit: 50, imports: [], tasks: [], activeSearch: null,
+  library: [], libraryStats: null, libraryOffset: 0, libraryLimit: 50, libraryHasMore: false, imports: [], tasks: [], activeSearch: null,
   apiKeyUsage: [], apiLogs: null, apiLogsOffset: 0, apiLogsLimit: 50,
   twEntries: [], twUnmatched: [], twPage: null, twUpdates: null, twOffset: 0, twUpdatesOffset: 0, twLoadSequence: 0,
   sourceSummaries: {}, sourceHealthSamples: [], sourceHealthEvents: [], selectedHealthSource: 'tencent',
   runtimeSummary: null, runtimeTimeline: null, monitoringTimer: null,
   qualitySummary: null, reviews: [], artifacts: [], activeReview: null,
-  heat: null, heatSettings: null
+  heat: null, heatSettings: null, emailReportFormDirty: false
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -46,6 +46,8 @@ const formatLatency = value => {
   if (m < 90) return `${m.toFixed(m < 10 ? 1 : 0)} 分钟`;
   return `${(m / 60).toFixed(1)} 小时`;
 };
+/** Fixed-integer milliseconds for footers that must stay in ms (no unit switching). */
+const formatMs = value => (value == null || !Number.isFinite(Number(value))) ? '—' : `${Math.round(Number(value))}ms`;
 /** Server stores UTC. Bare ISO without Z is still treated as UTC to avoid +8h display skew on Chinese Windows. */
 const parseInstant = value => {
   if (value == null || value === '') return null;
@@ -373,6 +375,7 @@ function setPage(page, updateHash = true) {
   if (page === 'targeted' && !['owner','admin'].includes(state.me?.user?.role)) page = 'overview';
   if (page !== 'monitoring' && state.monitoringTimer) { clearInterval(state.monitoringTimer); state.monitoringTimer = null; }
   state.page = page;
+  if (page !== 'notifications') state.emailReportFormDirty = false; // 离开通知页后，下次进入重新同步服务端配置
   $$('.page').forEach(panel => panel.classList.toggle('is-active', panel.dataset.pagePanel === page));
   $$('.nav-item').forEach(item => item.classList.toggle('is-active', item.dataset.page === page));
 
@@ -420,7 +423,10 @@ function metricIcon(type) {
     software: '<svg viewBox="0 0 24 24"><path d="m4 5 8-3 8 3-8 3-8-3Zm0 6 8 3 8-3M4 17l8 3 8-3"/></svg>',
     new: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
     update: '<svg viewBox="0 0 24 24"><path d="M20 6v6h-6M4 18v-6h6M18.5 9A7 7 0 0 0 6 6.5L4 9m2 6a7 7 0 0 0 12.5 2.5L20 15"/></svg>',
-    health: '<svg viewBox="0 0 24 24"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg>'
+    health: '<svg viewBox="0 0 24 24"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg>',
+    server: '<svg viewBox="0 0 24 24"><path d="M4 5h16v6H4zM4 13h16v6H4Z"/><path d="M7 8h.6M7 16h.6"/></svg>',
+    gauge: '<svg viewBox="0 0 24 24"><path d="M4.5 13.5a7.5 7.5 0 1 1 15 0"/><path d="M12 13.5 15.4 9.2"/></svg>',
+    mail: '<svg viewBox="0 0 24 24"><path d="M4 6h16v12H4Z"/><path d="m4.5 7.5 7.5 5.5 7.5-5.5"/></svg>'
   }; return icons[type];
 }
 function renderOverviewMetrics(stats) {
@@ -769,8 +775,8 @@ function renderCatalog() {
 // paged API exports with limit/offset; show the cap rather than implying all rows.
 async function exportCatalog() {
   const params = new URLSearchParams({dedup:'true'});
-  const q = $('#catalog-query').value.trim(); const source = $('#catalog-source').value; const detail = $('#catalog-detail').value;
-  if (q) params.set('q',q); if (source) params.set('source',source); if (detail) params.set('detail_state',detail);
+  const q = $('#catalog-query').value.trim(); const source = $('#catalog-source').value; const active = $('#catalog-active').value; const detail = $('#catalog-detail').value;
+  if (q) params.set('q',q); if (source) params.set('source',source); if (active) params.set('active',active); if (detail) params.set('detail_state',detail);
   try {
     const csv = await api(`/listings/export?${params}`);
     const blob = new Blob(['\ufeff' + csv], {type: 'text/csv;charset=utf-8'});
@@ -829,6 +835,7 @@ function renderCrawlRuns() {
 }
 let healthSeq = 0;
 async function loadSourceHealthHistory(source){
+  if(!source)return; // 该接口无「全部来源」聚合态，空值只会打出 /source-health//… 404
   state.selectedHealthSource=source;
   const seq=++healthSeq;
   const [samples,events]=await Promise.all([api(`/source-health/${source}/samples?hours=168&limit=300`),api(`/source-health/${source}/events?limit=100`)]);
@@ -836,7 +843,7 @@ async function loadSourceHealthHistory(source){
   state.sourceHealthSamples=samples; state.sourceHealthEvents=events; renderSourceHealthHistory();
 }
 function renderSourceHealthHistory(){
-  $('#source-health-table').innerHTML=state.sourceHealthSamples.length?state.sourceHealthSamples.map(row=>`<tr><td>${formatDate(row.created_at)}</td><td>${escapeHtml(STATUS_NAMES[row.probe_type]||row.probe_type)}</td><td>${healthStatusBadge(row.health_status)}</td><td>${row.http_status===null||row.http_status===undefined?'—':row.http_status}</td><td>${row.latency_ms===null||row.latency_ms===undefined?'—':`${Math.round(row.latency_ms)} ms`}</td><td>${row.parsed_records||0}</td><td><span class="source-health-result ${row.success?'ok':'fail'}">${row.success?'✓ 可用':'× 失败'}</span></td><td><span class="error-text" title="${escapeHtml(row.error||'')}">${escapeHtml(row.error||'—')}</span></td></tr>`).join(''):'<tr><td class="empty-state" colspan="8">暂无可用性检测记录</td></tr>';
+  $('#source-health-table').innerHTML=state.sourceHealthSamples.length?state.sourceHealthSamples.map(row=>`<tr><td>${formatDate(row.created_at)}</td><td>${escapeHtml(STATUS_NAMES[row.probe_type]||row.probe_type)}</td><td>${healthStatusBadge(row.health_status)}</td><td>${row.http_status===null||row.http_status===undefined?'—':row.http_status}</td><td>${row.latency_ms===null||row.latency_ms===undefined?'—':formatLatency(row.latency_ms)}</td><td>${row.parsed_records||0}</td><td><span class="source-health-result ${row.success?'ok':'fail'}">${row.success?'✓ 可用':'× 失败'}</span></td><td><span class="error-text" title="${escapeHtml(row.error||'')}">${escapeHtml(row.error||'—')}</span></td></tr>`).join(''):'<tr><td class="empty-state" colspan="8">暂无可用性检测记录</td></tr>';
   $('#source-health-events-table').innerHTML=state.sourceHealthEvents.length?state.sourceHealthEvents.map(row=>`<tr><td>${formatDate(row.created_at)}</td><td>${row.old_status?healthStatusBadge(row.old_status):''} <span>→</span> ${healthStatusBadge(row.new_status)}</td><td><span title="${escapeHtml(row.reason)}">${escapeHtml(row.reason.slice(0,180))}</span></td></tr>`).join(''):'<tr><td class="empty-state" colspan="3">暂无状态变化</td></tr>';
 }
 async function probeSource(source,button){setLoading(button,true);try{const result=await api(`/source-health/${source}/probe`,{method:'POST'});toast(result.success?'来源可用':'来源检测失败',result.success?`${SOURCE_NAMES[source]} · ${Math.round(result.latency_ms||0)}ms · ${result.parsed_records} 条`:result.error,result.success?'success':'error');await loadSources();}catch(e){toast('检测失败',e.message,'error');}finally{setLoading(button,false);}}
@@ -873,18 +880,22 @@ async function loadEmailReport() {
 }
 function renderEmailReport() {
   const cfg = state.emailReport; if (!cfg) return;
-  $('#email-report-enabled').checked = !!cfg.is_enabled;
-  $('#email-report-smtp-host').value = cfg.smtp_host || '';
-  $('#email-report-smtp-port').value = cfg.smtp_port || 465;
-  $('#email-report-smtp-ssl').checked = !!cfg.smtp_use_ssl;
-  $('#email-report-smtp-username').value = cfg.smtp_username || '';
-  $('#email-report-smtp-password').value = '';
-  $('#email-report-smtp-password').placeholder = cfg.smtp_password_masked ? `已配置：${cfg.smtp_password_masked}，留空不修改` : '客户端授权码';
-  $('#email-report-sender').value = cfg.sender || '';
-  $('#email-report-recipients').value = (cfg.recipients || []).join(', ');
-  $('#email-report-interval').value = cfg.interval_hours || 48;
-  $('#email-report-archive-days').value = cfg.archive_days || 30;
-  $('#email-report-subject-prefix').value = cfg.subject_prefix || '';
+  // 定时刷新 / 发送历史分页 / 查看已隐藏 都会走到这里重渲染；用户有未保存编辑时跳过表单回填，
+  // 避免静默回滚正在编辑的 SMTP 配置（约定同 api-log-retention 的 activeElement 防覆盖）。
+  if (!state.emailReportFormDirty) {
+    $('#email-report-enabled').checked = !!cfg.is_enabled;
+    $('#email-report-smtp-host').value = cfg.smtp_host || '';
+    $('#email-report-smtp-port').value = cfg.smtp_port || 465;
+    $('#email-report-smtp-ssl').checked = !!cfg.smtp_use_ssl;
+    $('#email-report-smtp-username').value = cfg.smtp_username || '';
+    $('#email-report-smtp-password').value = '';
+    $('#email-report-smtp-password').placeholder = cfg.smtp_password_masked ? `已配置：${cfg.smtp_password_masked}，留空不修改` : '客户端授权码';
+    $('#email-report-sender').value = cfg.sender || '';
+    $('#email-report-recipients').value = (cfg.recipients || []).join(', ');
+    $('#email-report-interval').value = cfg.interval_hours || 48;
+    $('#email-report-archive-days').value = cfg.archive_days || 30;
+    $('#email-report-subject-prefix').value = cfg.subject_prefix || '';
+  }
   const lines = [];
   if (cfg.last_report_at) lines.push(`上次发送：<strong>${formatDate(cfg.last_report_at)}</strong> · 新软件 <strong>${cfg.last_report_new_count}</strong> · 版本更新 <strong>${cfg.last_report_version_count}</strong> · 疑似下架 <strong>${cfg.last_report_disappeared_count}</strong>`);
   else lines.push('尚未发送过报表');
@@ -913,7 +924,7 @@ async function saveEmailReport(event){
   };
   const pwd = $('#email-report-smtp-password').value;
   if (pwd) body.smtp_password = pwd;
-  try { await api('/email-report/settings',{method:'PATCH',body:JSON.stringify(body)}); toast('配置已保存','','success'); loadEmailReport(); }
+  try { await api('/email-report/settings',{method:'PATCH',body:JSON.stringify(body)}); toast('配置已保存','','success'); state.emailReportFormDirty=false; loadEmailReport(); }
   catch(e){ toast('保存失败',e.message,'error'); }
   finally { setLoading(btn,false); }
 }
@@ -937,7 +948,7 @@ function renderNotificationMetrics() {
 function renderChannels() {
   $('#channels-grid').innerHTML = state.channels.length ? state.channels.map(channel=>{
     const hint = Object.values(channel.config_hint||{}).filter(v=>v!==false&&v!=='').join(' · ') || '配置已加密';
-    return `<article class="card channel-card"><div class="channel-card-top"><span class="channel-type-icon ${channel.channel_type}">${channel.channel_type==='feishu'?'飞':channel.channel_type==='telegram'?'TG':channel.channel_type==='ntfy'?'N':'⌁'}</span>${statusBadge(channel.is_enabled?'active':'inactive')}</div><h3>${escapeHtml(channel.name)}</h3><p>${escapeHtml(CHANNEL_NAMES[channel.channel_type])}<br>${escapeHtml(hint)}${channel.created_by_api_key_id ? '<br>由开放 API 订阅管理' : ''}</p><div class="channel-meta"><small>${channel.last_test_at ? `测试 ${relativeTime(channel.last_test_at)} · ${channel.last_test_status}` : '尚未测试'}</small><div class="channel-actions admin-only">${channel.created_by_api_key_id ? '' : `<button type="button" class="row-action" data-action="test-channel" data-id="${channel.id}" title="测试">✓</button><button type="button" class="row-action" data-action="edit-channel" data-id="${channel.id}" title="编辑或启停">编辑</button><button type="button" class="row-action" data-action="delete-channel" data-id="${channel.id}" title="删除">×</button>`}</div></div></article>`;
+    return `<article class="card channel-card"><div class="channel-card-top"><span class="channel-type-icon ${channel.channel_type}">${channel.channel_type==='feishu'?'飞':channel.channel_type==='telegram'?'TG':channel.channel_type==='ntfy'?'N':'⌁'}</span>${statusBadge(channel.is_enabled?'active':'inactive')}</div><h3>${escapeHtml(channel.name)}</h3><p>${escapeHtml(CHANNEL_NAMES[channel.channel_type])}<br>${escapeHtml(hint)}${channel.created_by_api_key_id ? '<br>由开放 API 订阅管理' : ''}</p><div class="channel-meta"><small>${channel.last_test_at ? `测试 ${relativeTime(channel.last_test_at)} · ${STATUS_NAMES[channel.last_test_status] || channel.last_test_status || ''}` : '尚未测试'}</small><div class="channel-actions admin-only">${channel.created_by_api_key_id ? '' : `<button type="button" class="row-action" data-action="test-channel" data-id="${channel.id}" title="测试">✓</button><button type="button" class="row-action" data-action="edit-channel" data-id="${channel.id}" title="编辑或启停">编辑</button><button type="button" class="row-action" data-action="delete-channel" data-id="${channel.id}" title="删除">×</button>`}</div></div></article>`;
   }).join('') : `<div class="channel-empty"><div><strong>还没有通知渠道</strong><span>添加飞书、Telegram、ntfy 或 Webhook 后，匹配事件即可自动推送。</span></div></div>`;
   applyRoleVisibility();
 }
@@ -1066,7 +1077,15 @@ async function cleanupAuditLogs() {
   finally { setLoading(button,false); }
 }
 function renderApiKeys(){ $('#api-key-list').innerHTML=state.apiKeys.length?state.apiKeys.map(key=>{const badge=apiKeyScopeBadge(key.scopes);return `<div class="api-key-item"><div><strong>${escapeHtml(key.name)}</strong> ${badge}<small>${escapeHtml(key.prefix)}… · ${key.last_used_at?'最近使用 '+relativeTime(key.last_used_at):'从未使用'}</small></div><button type="button" class="row-action" data-action="revoke-key" data-id="${key.id}" title="吊销">×</button></div>`;}).join(''):'<div class="empty-state">暂无 API Key</div>'; }
-function renderAudits(){ $('#audit-table').innerHTML=state.audits.length?state.audits.map(log=>`<tr><td>${formatDate(log.created_at)}</td><td><code>${escapeHtml(log.action)}</code></td><td>${escapeHtml([log.resource_type,log.resource_id].filter(Boolean).join(' · ')||'—')}</td><td>${escapeHtml(log.ip_address||'—')}</td><td>${escapeHtml(JSON.stringify(log.metadata_json||{}).slice(0,120))}</td><td>${state.me?.user.role==='owner' ? `<button type="button" class="row-action" data-action="delete-audit-log" data-id="${escapeHtml(log.id)}">删除</button>` : '—'}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="6">暂无审计记录</td></tr>'; }
+// 审计详情 JSON 可能含 64 位 sha256 等不可断 token，直接塞进 td 会把表格撑到
+// 卡片右缘裁掉同行「删除」按钮；截断 120 字符补省略号，悬停经 title 看全文，
+// 宽度与截断由 .audit-detail（同 .task-message 约束）负责。
+function auditDetailCell(log){
+  const json=JSON.stringify(log.metadata_json||{});
+  const text=json.length>120?json.slice(0,120)+'…':json;
+  return `<span class="audit-detail" title="${escapeHtml(json)}">${escapeHtml(text)}</span>`;
+}
+function renderAudits(){ $('#audit-table').innerHTML=state.audits.length?state.audits.map(log=>`<tr><td>${formatDate(log.created_at)}</td><td><code>${escapeHtml(log.action)}</code></td><td>${escapeHtml([log.resource_type,log.resource_id].filter(Boolean).join(' · ')||'—')}</td><td>${escapeHtml(log.ip_address||'—')}</td><td>${auditDetailCell(log)}</td><td>${state.me?.user.role==='owner' ? `<button type="button" class="row-action" data-action="delete-audit-log" data-id="${escapeHtml(log.id)}">删除</button>` : '—'}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="6">暂无审计记录</td></tr>'; }
 async function revokeApiKey(id){const ok=await confirmDialog({title:'吊销 API Key',message:'吊销后，使用该 Key 的脚本与外部系统将立即无法调用接口。',confirmText:'立即吊销',danger:true});if(!ok)return;try{await api(`/api-keys/${id}`,{method:'DELETE'});toast('API Key 已吊销','','success');loadPage(state.page);}catch(e){toast('操作失败',e.message,'error');}}
 async function enableApiKey(id){try{await api(`/api-keys/${id}/enable`,{method:'POST'});toast('API Key 已重新启用','因角色晋升作废的密钥需轮换后使用','success');loadPage(state.page);}catch(e){toast('操作失败',e.message,'error');}}
 
@@ -1278,7 +1297,7 @@ function setDetailDrawer(open){
 
 function openDetail(item,event=null){
   $('#drawer-title').textContent=item.name; const currentVersion=item.version_claimed||'未知'; const changeLine=event?.event_type==='store_version_changed'?`${escapeHtml(event.old_version||'首次收录')} → ${escapeHtml(event.new_version||'未知')}`:'';
-  $('#drawer-body').innerHTML=`<div class="detail-hero">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed||'开发商未知')}</small></div></div><div class="detail-grid"><div class="detail-stat"><span>当前版本</span><strong>${escapeHtml(currentVersion)}</strong></div><div class="detail-stat"><span>来源</span><strong>${escapeHtml(SOURCE_NAMES[item.source]||item.source)}</strong></div><div class="detail-stat"><span>分类</span><strong>${escapeHtml(item.category||'—')}</strong></div><div class="detail-stat"><span>商店 ID</span><strong>${escapeHtml(item.store_item_id)}</strong></div><div class="detail-stat"><span>首次发现</span><strong>${formatDate(item.first_seen_at)}</strong></div><div class="detail-stat"><span>最近见到</span><strong>${formatDate(item.last_seen_at)}</strong></div></div>${event?`<div class="detail-section"><h3>本次变化</h3><p>${changeLine?`版本变化：${changeLine}\n`:''}${escapeHtml(EVENT_NAMES[event.event_type])}\n变化字段：${escapeHtml((event.changed_fields||[]).join('、')||'—')}\n检测时间：${formatDate(event.created_at)}</p></div>`:''}<div class="detail-section"><h3>软件描述</h3><p>${escapeHtml(item.description||'当前来源未提供软件描述。')}</p></div><div class="detail-section"><h3>可追溯证据</h3>${item.detail_url?`<a class="evidence-link" href="${safeExternalUrl(item.detail_url)}" target="_blank" rel="noopener noreferrer"><span>打开原始商店页面</span><strong>↗</strong></a>`:(item.detail_url_state==='dead'?'<p>该条目详情页已失效（可能已下架），原始采集快照仍保存在证据仓库。</p>':'<p>该条目为商店推荐位占位条目，无公开详情页，原始采集快照仍保存在证据仓库。</p>')}</div>`;
+  $('#drawer-body').innerHTML=`<div class="detail-hero">${softwareIcon(item)}<div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher_claimed||'开发商未知')}</small></div></div><div class="detail-grid"><div class="detail-stat"><span>当前版本</span><strong>${escapeHtml(currentVersion)}</strong></div><div class="detail-stat"><span>来源</span><strong>${escapeHtml(SOURCE_NAMES[item.source]||item.source)}</strong></div><div class="detail-stat"><span>分类</span><strong>${escapeHtml(categoryDisplay(item))}</strong></div><div class="detail-stat"><span>商店 ID</span><strong>${escapeHtml(item.store_item_id)}</strong></div><div class="detail-stat"><span>首次发现</span><strong>${formatDate(item.first_seen_at)}</strong></div><div class="detail-stat"><span>最近见到</span><strong>${formatDate(item.last_seen_at)}</strong></div></div>${event?`<div class="detail-section"><h3>本次变化</h3><p>${changeLine?`版本变化：${changeLine}\n`:''}${escapeHtml(EVENT_NAMES[event.event_type])}\n变化字段：${escapeHtml((event.changed_fields||[]).join('、')||'—')}\n检测时间：${formatDate(event.created_at)}</p></div>`:''}<div class="detail-section"><h3>软件描述</h3><p>${escapeHtml(item.description||'当前来源未提供软件描述。')}</p></div><div class="detail-section"><h3>可追溯证据</h3>${item.detail_url?`<a class="evidence-link" href="${safeExternalUrl(item.detail_url)}" target="_blank" rel="noopener noreferrer"><span>打开原始商店页面</span><strong>↗</strong></a>`:(item.detail_url_state==='dead'?'<p>该条目详情页已失效（可能已下架），原始采集快照仍保存在证据仓库。</p>':'<p>该条目为商店推荐位占位条目，无公开详情页，原始采集快照仍保存在证据仓库。</p>')}</div>`;
   setDetailDrawer(true);
 }
 function closeDetail(){ setDetailDrawer(false); }
@@ -1298,13 +1317,17 @@ function confidenceBadge(value){ const n=Number(value||0); const label=n>=.85?'�
 function sourceTypeName(value){ return ({auto:'自动识别',catalog:'现有目录',github:'GitHub Releases',winget:'WinGet',appcast:'Appcast',json:'JSON 更新端点',html:'HTML',manual:'手工维护'})[value]||value; }
 
 async function loadLibrary(){
-  const params=new URLSearchParams({limit:String(state.libraryLimit),offset:String(state.libraryOffset)}); const q=$('#library-query').value.trim(), status=$('#library-status').value, enabled=$('#library-enabled').value;
+  // 多取 1 条探测是否还有下一页：limit 恰好整页时 `length<limit` 无法区分满页与末页。
+  const params=new URLSearchParams({limit:String(state.libraryLimit+1),offset:String(state.libraryOffset)}); const q=$('#library-query').value.trim(), status=$('#library-status').value, enabled=$('#library-enabled').value;
   if(q)params.set('q',q); if(status)params.set('status',status); if(enabled)params.set('enabled',enabled);
-  const [stats,items]=await Promise.all([api('/library/stats'),api(`/library/items?${params}`)]); state.libraryStats=stats; state.library=items; renderLibrary();
+  const [stats,fetched]=await Promise.all([api('/library/stats'),api(`/library/items?${params}`)]); let items=fetched;
+  // 过滤条件变化后落在空页时回退一页（同 loadTasks/loadImports 的处理）。
+  if(!items.length&&state.libraryOffset){state.libraryOffset=Math.max(0,state.libraryOffset-state.libraryLimit);params.set('offset',String(state.libraryOffset));items=await api(`/library/items?${params}`);}
+  state.libraryHasMore=items.length>state.libraryLimit; state.libraryStats=stats; state.library=items.slice(0,state.libraryLimit); renderLibrary();
 }
 function renderLibrary(){
   const s=state.libraryStats||{}; $('#library-metrics').innerHTML=[{l:'监控软件',v:s.total||0},{l:'已启用',v:s.enabled||0},{l:'高可信版本',v:s.verified_versions||0},{l:'异常待处理',v:s.errors||0}].map(x=>`<div class="mini-metric"><span>${x.l}</span><strong>${compactNumber(x.v)}</strong></div>`).join('');
-  $('#library-meta').textContent=`显示第 ${state.libraryOffset+1}–${state.libraryOffset+state.library.length} 个监控条目`; $('#library-page').textContent=`第 ${Math.floor(state.libraryOffset/state.libraryLimit)+1} 页`; $('#library-prev').disabled=state.libraryOffset===0; $('#library-next').disabled=state.library.length<state.libraryLimit;
+  $('#library-meta').textContent=state.library.length?`显示第 ${state.libraryOffset+1}–${state.libraryOffset+state.library.length} 个监控条目`:'没有匹配的监控条目'; $('#library-page').textContent=`第 ${Math.floor(state.libraryOffset/state.libraryLimit)+1} 页`; $('#library-prev').disabled=state.libraryOffset===0; $('#library-next').disabled=!state.libraryHasMore;
   $('#library-table').innerHTML=state.library.length?state.library.map((item,index)=>`<tr data-library-index="${index}"><td><div class="software-cell"><span class="software-icon">${escapeHtml(initials(item.name))}</span><div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.publisher||item.tags?.join(' · ')||'发布者未知')}</small></div></div></td><td><strong>${escapeHtml(item.current_version||'等待基线')}</strong>${item.pending_review?'<span class="badge pending">待复核</span>':''}<small class="table-sub">${item.evidence_count||0} 条证据</small></td><td><span class="badge source">${escapeHtml(sourceTypeName(item.source_type))}</span></td><td>${confidenceBadge(item.confidence)}</td><td>${item.check_interval_minutes} 分钟</td><td title="${escapeHtml(item.next_check_at||'')}">${relativeTime(item.next_check_at)}</td><td>${statusBadge(item.status)}</td><td><div class="row-actions"><button type="button" class="row-action admin-only" data-action="library-check" data-id="${item.id}" title="立即检查">↻</button><button type="button" class="row-action admin-only" data-action="library-edit" data-id="${item.id}" title="编辑">✎</button><button type="button" class="row-action admin-only" data-action="library-delete" data-id="${item.id}" title="删除">×</button></div></td></tr>`).join(''):'<tr><td class="empty-state" colspan="8">监控库为空，可手动添加或从 Excel 导入</td></tr>';
   applyRoleVisibility();
   $$('tr[data-library-index]', $('#library-table')).forEach(row=>{row.classList.add('clickable');row.addEventListener('click',e=>{if(e.target.closest('button'))return;openLibraryDetail(state.library[Number(row.dataset.libraryIndex)]);});});
@@ -1514,12 +1537,12 @@ function renderMonitoring(){
   banner.innerHTML=`<span class="runtime-status-orb"></span><div><strong>${s.overall_status==='healthy'?'系统运行健康':s.overall_status==='critical'?'系统存在严重问题':'系统需要关注'}</strong><p>${critical?`${critical} 个严重问题`:warning?`${warning} 个警告`:'所有关键组件均通过当前检测'} · 监控窗口 ${s.window_hours} 小时</p></div><small id="monitoring-updated-at">更新于 ${formatDate(s.generated_at)}</small>`;
   const task=s.tasks||{},services=s.services||{},notify=s.notifications||{},sources=s.sources||{},db=s.database||{},nats=s.messaging||{};
   const metrics=[
-    {label:'健康服务实例',value:`${services.healthy_instance_count||0}`,foot:`${services.missing_core_services?.length||0} 个核心服务缺失`,type:'health',tone:(services.missing_core_services?.length?'bad':'good')},
+    {label:'健康服务实例',value:`${services.healthy_instance_count||0}`,foot:`${services.missing_core_services?.length||0} 个核心服务缺失`,type:'server',tone:(services.missing_core_services?.length?'bad':'good')},
     {label:'任务积压',value:compactNumber(task.backlog||0),foot:`最老等待 ${formatSeconds(task.oldest_backlog_age_seconds)}`,type:'update',tone:(task.backlog>=500?'bad':task.backlog>=100?'warn':'good')},
-    {label:'任务 P95',value:task.duration_p95_seconds==null?'—':formatSeconds(task.duration_p95_seconds),foot:`成功率 ${task.success_rate==null?'—':task.success_rate.toFixed(1)+'%'}`,type:'software',tone:(task.success_rate!=null&&task.success_rate<90?'bad':'good')},
-    {label:'通知成功率',value:notify.delivery_success_rate==null?'—':`${notify.delivery_success_rate.toFixed(1)}%`,foot:`待发送 ${compactNumber(notify.pending||0)} · 死信 ${notify.dead_in_window||0}`,type:'new',tone:(notify.dead_in_window?'warn':'good')},
+    {label:'任务 P95',value:task.duration_p95_seconds==null?'—':formatSeconds(task.duration_p95_seconds),foot:`成功率 ${task.success_rate==null?'—':task.success_rate.toFixed(1)+'%'}`,type:'gauge',tone:(task.success_rate!=null&&task.success_rate<90?'bad':'good')},
+    {label:'通知成功率',value:notify.delivery_success_rate==null?'—':`${notify.delivery_success_rate.toFixed(1)}%`,foot:`待发送 ${compactNumber(notify.pending||0)} · 死信 ${notify.dead_in_window||0}`,type:'mail',tone:(notify.dead_in_window?'warn':'good')},
     {label:'健康来源',value:`${sources.healthy_count||0}/${sources.sources?.length||0}`,foot:`平均健康分 ${sources.average_health_score??'—'}`,type:'health',tone:(sources.unhealthy_count?'warn':'good')},
-    {label:'基础设施',value:(db.available&&nats.available)?'在线':'异常',foot:`DB ${db.latency_ms??'—'}ms · NATS ${nats.latency_ms??'—'}ms`,type:'software',tone:(db.available&&nats.available?'good':'bad')}
+    {label:'基础设施',value:(db.available&&nats.available)?'在线':'异常',foot:`DB ${formatMs(db.latency_ms)} · NATS ${formatMs(nats.latency_ms)}`,type:'software',tone:(db.available&&nats.available?'good':'bad')}
   ];
   $('#runtime-metrics').innerHTML=metrics.map(item=>`<article class="metric-card runtime ${item.tone}"><div class="metric-top"><span class="metric-label">${item.label}</span><span class="metric-icon">${metricIcon(item.type)}</span></div><strong class="metric-value">${escapeHtml(item.value)}</strong><small>${escapeHtml(item.foot)}</small></article>`).join('');
   const winLabel=s.window_hours===6?'过去 6 小时':s.window_hours===72?'过去 3 天':s.window_hours===168?'过去 7 天':'过去 24 小时';
@@ -1557,7 +1580,8 @@ function renderRuntimeChart(points){
   const grid=ticks.map(v=>{const yy=y(v).toFixed(1);return `<line class="grid-line" x1="${pad.l}" x2="${w-pad.r}" y1="${yy}" y2="${yy}"/><text class="y-label" x="${pad.l-10}" y="${(Number(yy)+4).toFixed(1)}" text-anchor="end">${v}</text>`;}).join('');
   const lines=points.length===1?chips.map(([key,c])=>`<circle class="pt-dot" cx="${x(0).toFixed(1)}" cy="${y(points[0][key]).toFixed(1)}" r="3" fill="${c}"/>`).join(''):chips.map(([key])=>`<path class="rline ${key==='tasks_created'?'created':key==='tasks_succeeded'?'success':'failed'}" d="${path(key)}"/>`).join('');
   const xIdx=[...new Set([0,Math.floor((points.length-1)/2),points.length-1])];
-  const xLabels=xIdx.map(i=>{const d=parseInstant(points[i].timestamp);return `<text class="x-label" x="${x(i).toFixed(1)}" y="${h-10}" text-anchor="middle">${d?fmt(d):'—'}</text>`;}).join('');
+  // 末位刻度右对齐（x=w-pad.r 处 middle 锚点半宽越出 viewBox 被 overflow 裁切）；单点时首尾同为 0 号仍用 middle。
+  const xLabels=xIdx.map(i=>{const d=parseInstant(points[i].timestamp);const anchor=(i===points.length-1&&i!==0)?'end':'middle';return `<text class="x-label" x="${x(i).toFixed(1)}" y="${h-10}" text-anchor="${anchor}">${d?fmt(d):'—'}</text>`;}).join('');
   const dots=chips.map(([key,c])=>`<circle id="hover-dot-${key}" r="3" cx="0" cy="0" fill="${c}" stroke="#fff" stroke-width="1.5"/>`).join('');
   el.innerHTML=`<svg class="runtime-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="任务吞吐图">${grid}${lines}<g id="hover-marks" visibility="hidden"><line id="hover-ref" x1="0" x2="0" y1="${pad.t}" y2="${pad.t+plotH}"/><g id="hover-dots">${dots}</g></g>${xLabels}<rect id="hover-hit" x="${pad.l}" y="${pad.t}" width="${plotW}" height="${plotH}" fill="transparent"/></svg><div class="mac-tip" hidden></div>`;
   const svg=el.querySelector('svg'), marks=svg.querySelector('#hover-marks'), hit=svg.querySelector('#hover-hit'), ref=svg.querySelector('#hover-ref'), tip=el.querySelector('.mac-tip');
@@ -1617,6 +1641,27 @@ window.addEventListener('resize',()=>{
 });
 
 /* ===== 软件热度（百度凤巢关键词月均搜索量） ===== */
+// 导出走 fetch+blob：端点在尚无完成查询时返回 404 JSON，location.assign 整页跳转
+// 会把管理后台替换成浏览器原生 JSON 错误页；失败时用 toast 反馈并停留在本页。
+async function exportHeatExcel(){
+  try{
+    const response=await fetch(appUrl('/api/v1/heat/export.xlsx'));
+    if(!response.ok){
+      let detail=`请求失败 ${response.status}`;
+      try{const data=await response.json();detail=formatApiDetail(data.detail??data,detail);}catch{ /* 非 JSON 错误体沿用状态码 */ }
+      throw new Error(detail);
+    }
+    const disposition=response.headers.get('content-disposition')||'';
+    const named=disposition.match(/filename="?([^";]+)"?/);
+    const blob=await response.blob();
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url; a.download=named?named[1]:'software_heat.xlsx';
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+    toast('已导出 Excel','','success');
+  }catch(error){ toast('导出失败',error.message,'error'); }
+}
 async function loadHeat(){
   const [settings, rank, runs] = await Promise.all([
     api('/heat/settings'), api('/heat/rank'), api('/heat/runs?limit=12')
@@ -1664,7 +1709,7 @@ function renderHeat(){
     {label:'数据时间', value:run ? formatDate(run.finished_at || run.started_at) : '—', foot: run?.finished_at ? '' : '等待首次查询'},
     {label:'查询状态', badge:`<span class="badge ${statusCls}">${escapeHtml(statusValue)}</span>`, value:statusValue, foot: run?.message || (settings.cookie_set ? '已启用' : '请先在系统设置启用并配置')}
   ];
-  $('#heat-metrics').innerHTML = metrics.map(x => `<div class="mini-metric"><span>${x.label}</span><strong>${x.badge || escapeHtml(String(x.value))}</strong><small>${escapeHtml(x.foot)}</small></div>`).join('');
+  $('#heat-metrics').innerHTML = metrics.map(x => `<div class="mini-metric"><span>${x.label}</span><strong>${x.badge || (typeof x.value === 'number' ? compactNumber(x.value) : escapeHtml(String(x.value)))}</strong><small>${escapeHtml(x.foot)}</small></div>`).join('');
   const sortType = $('#heat-sort')?.value || 'pv';
   const order = $('#heat-order')?.value === 'asc' ? 1 : -1;
   const sorted = [...items];
@@ -1731,9 +1776,10 @@ async function saveHeatSettings(){
   if (cookie) loadHeat().catch(() => {});
 }
 async function triggerHeatRun(btn){
-  try { await api('/heat/run', {method: 'POST'}); toast('查询任务已启动', '全量查询将在后台执行，完成后此处自动刷新', 'success'); }
-  catch (e) { toast('启动失败', e.message, 'error'); return; }
+  // 先禁用再发请求：POST 往返期间快速双击会重复提交全量凤巢查询任务。
   if (btn) setLoading(btn, true);
+  try { await api('/heat/run', {method: 'POST'}); toast('查询任务已启动', '全量查询将在后台执行，完成后此处自动刷新', 'success'); }
+  catch (e) { toast('启动失败', e.message, 'error'); if (btn) setLoading(btn, false); return; }
   const started = Date.now();
   const tick = setInterval(async () => {
     try {
@@ -1809,6 +1855,7 @@ function renderTargetedWatch(){
   }).join('') : '<tr><td colspan="4" class="empty-state">当前筛选下没有条目</td></tr>';
   const updates = state.twUpdates;
   $('#tw-updates-meta').textContent = `共 ${updates.total} 条已确认版本更新，当前显示 ${updates.total ? updates.offset + 1 : 0}–${updates.offset + updates.items.length}`;
+  $('#tw-updates-page').textContent = `第 ${Math.floor(updates.offset / (updates.limit || 20)) + 1} 页`;
   $('#tw-updates-prev').disabled = updates.offset === 0;
   $('#tw-updates-next').disabled = updates.offset + updates.items.length >= updates.total;
   $('#tw-updates-table').innerHTML = updates.items.length ? updates.items.map(row=>`<tr><td><strong>${escapeHtml(row.name)}</strong></td><td><span class="badge source">${escapeHtml(SOURCE_NAMES[row.source]||row.source)}</span></td><td><span class="version-change">${escapeHtml(row.old_version||'未知')} → ${escapeHtml(row.new_version||'未知')}</span></td><td>${formatDate(row.created_at)}</td></tr>`).join('') : '<tr><td colspan="4" class="empty-state">暂无已确认版本更新；首次核验只建立基线，版本升级确认后会显示在这里。</td></tr>';
@@ -1879,7 +1926,8 @@ function wireEvents(){
   document.addEventListener('click',event=>{if(!event.target.closest('.user-menu-wrap'))$('#user-menu').hidden=true;if(!event.target.closest('.global-search'))$('#search-results').hidden=true;});
   document.addEventListener('error',event=>{if(event.target.matches?.('.software-icon img'))event.target.remove();},true);
   const logout=async()=>{try{await api('/auth/logout',{method:'POST'});}finally{location.replace(appUrl('/login'));}}; $('#logout-menu').addEventListener('click',logout);
-  $('#refresh-current').addEventListener('click',event=>{setLoading(event.currentTarget,true);loadPage(state.page).then(()=>toast('数据已刷新','','success')).catch(e=>toast('刷新失败',e.message,'error')).finally(()=>setLoading(event.currentTarget,false));});
+  // event.currentTarget 在事件派发结束后即置 null，异步恢复回调必须用派发期捕获的引用。
+  $('#refresh-current').addEventListener('click',event=>{const btn=event.currentTarget;setLoading(btn,true);loadPage(state.page).then(()=>toast('数据已刷新','','success')).catch(e=>toast('刷新失败',e.message,'error')).finally(()=>setLoading(btn,false));});
   $('#quick-crawl').addEventListener('click',event=>crawlAll(event.currentTarget)); $('#crawl-all').addEventListener('click',event=>crawlAll(event.currentTarget));
   $('#probe-all').addEventListener('click',event=>probeAll(event.currentTarget)); $('#source-health-filter').addEventListener('change',event=>loadSourceHealthHistory(event.target.value).catch(e=>toast('加载失败',e.message,'error')));
   $('#source-control-form').addEventListener('submit',submitSourceControl); $('#source-start-cooldown').addEventListener('click',startSourceCooldown); $('#source-half-open').addEventListener('click',()=>sourceModeAction('half-open')); $('#source-maintenance').addEventListener('click',()=>sourceModeAction('maintenance')); $('#source-disable').addEventListener('click',()=>sourceModeAction('disable')); $('#source-enable').addEventListener('click',()=>sourceModeAction('enable'));
@@ -1889,6 +1937,10 @@ function wireEvents(){
     if(event.key==='Escape'){
       // Prefer closing an open modal/dialog before the side drawer.
       if(document.querySelector('dialog[open]')){closeOpenDialogs();return;}
+      // 全局搜索下拉只能靠点击空白关闭的话，键盘用户没有任何关闭手段，
+      // 且切页后会一直盖在页面顶部；Esc 优先收起它再走详情抽屉。
+      const searchResults=$('#search-results');
+      if(searchResults&&!searchResults.hidden){searchResults.hidden=true;return;}
       closeDetail();
     }
   });
@@ -1904,6 +1956,9 @@ function wireEvents(){
   $('#add-channel').addEventListener('click',()=>openChannelModal()); $('#channel-type').addEventListener('change',updateChannelFields); $('#channel-replace').addEventListener('change',updateChannelFields);
   $('#channel-form').addEventListener('submit',submitChannel); $('#add-rule').addEventListener('click',()=>openRuleModal()); $('#rule-form').addEventListener('submit',submitRule);
   $('#email-report-save').addEventListener('click',saveEmailReport); $('#email-report-test').addEventListener('click',testEmailReport); $('#email-report-send-now').addEventListener('click',sendEmailReportNow);
+  // 用户改动邮件报表表单即视为“有未保存编辑”，自动刷新不再回填覆盖（renderEmailReport 中判断）
+  $('#email-report-card').addEventListener('input',()=>{state.emailReportFormDirty=true;});
+  $('#email-report-card').addEventListener('change',()=>{state.emailReportFormDirty=true;});
   $('#add-user').addEventListener('click',()=>openUserModal()); $('#user-form').addEventListener('submit',submitUser);
   $('#audit-prev').addEventListener('click',()=>{auditOffset=Math.max(0,auditOffset-AUDIT_PAGE_SIZE);loadAudits().catch(e=>toast('加载失败',e.message,'error'));});
   $('#audit-next').addEventListener('click',()=>{auditOffset+=AUDIT_PAGE_SIZE;loadAudits().catch(e=>toast('加载失败',e.message,'error'));});
@@ -1934,26 +1989,39 @@ function wireEvents(){
     $('#'+id).addEventListener('click',()=>{state[key]=Math.max(0,state[key]+step);loadTargetedWatch().catch(e=>toast('加载失败',e.message,'error'));});
   }
   $('#change-password').addEventListener('click',()=>{$('#password-form').reset();$('#password-modal').showModal();}); $('#password-form').addEventListener('submit',submitPassword);
-  $$('[data-close-secret]').forEach(el=>el.addEventListener('click',()=>$('#secret-modal').close())); $('#copy-secret').addEventListener('click',()=>navigator.clipboard.writeText($('#secret-value').textContent).then(()=>toast('已复制','','success')));
-  $('#test-env-notifications').addEventListener('click',async event=>{setLoading(event.currentTarget,true);try{const result=await api('/notifications/test-environment',{method:'POST'});toast('环境通知测试完成',JSON.stringify(result),'success');}catch(e){toast('测试失败',e.message,'error');}finally{setLoading(event.currentTarget,false);}});
+  $$('[data-close-secret]').forEach(el=>el.addEventListener('click',()=>$('#secret-modal').close())); $('#copy-secret').addEventListener('click',()=>navigator.clipboard.writeText($('#secret-value').textContent).then(()=>toast('已复制','','success')).catch(e=>toast('复制失败',e.message,'error')));
+  $('#test-env-notifications').addEventListener('click',async event=>{const btn=event.currentTarget;setLoading(btn,true);try{const result=await api('/notifications/test-environment',{method:'POST'});toast('环境通知测试完成',JSON.stringify(result),'success');}catch(e){toast('测试失败',e.message,'error');}finally{setLoading(btn,false);}});
   $('#add-library-item').addEventListener('click',()=>openLibraryModal()); $('#library-item-form').addEventListener('submit',submitLibraryItem);
   ['library-status','library-enabled'].forEach(id=>$(`#${id}`).addEventListener('change',()=>{state.libraryOffset=0;loadLibrary();})); $('#library-refresh').addEventListener('click',loadLibrary); $('#library-prev').addEventListener('click',()=>{state.libraryOffset=Math.max(0,state.libraryOffset-state.libraryLimit);loadLibrary();}); $('#library-next').addEventListener('click',()=>{state.libraryOffset+=state.libraryLimit;loadLibrary();});
   $('#library-query').addEventListener('input',()=>{clearTimeout(listSearchTimer);listSearchTimer=setTimeout(()=>{state.libraryOffset=0;loadLibrary();},300);});
-  $('#check-all-library').addEventListener('click',async event=>{setLoading(event.currentTarget,true);try{const r=await api('/library/check-all',{method:'POST'});toast('全库检查已排队',`批量任务 ${r.task_id.slice(0,8)}`,'success');setPage('tasks');}catch(e){toast('操作失败',e.message,'error');}finally{setLoading(event.currentTarget,false);}});
+  $('#check-all-library').addEventListener('click',async event=>{const btn=event.currentTarget;setLoading(btn,true);try{const r=await api('/library/check-all',{method:'POST'});toast('全库检查已排队',`批量任务 ${r.task_id.slice(0,8)}`,'success');setPage('tasks');}catch(e){toast('操作失败',e.message,'error');}finally{setLoading(btn,false);}});
   $('#export-library').addEventListener('click',()=>location.assign(appUrl('/api/v1/library/export.csv')));
   $('#open-import-modal').addEventListener('click',()=>{$('#import-form').reset();$('#import-modal').showModal();}); $('#import-form').addEventListener('submit',submitImport); $('#imports-refresh').addEventListener('click',loadImports); $('#imports-hidden').addEventListener('change',()=>{state.historyOffsets.imports=0;loadImports();}); $('#notifications-hidden').addEventListener('change',()=>{state.historyOffsets.notifications=0;loadNotificationsPage();}); $('#email-report-hidden').addEventListener('change',()=>{state.historyOffsets.email=0;loadEmailReport();});
+  // 拖放区文案承诺「选择或拖入文件」：必须接收拖入文件并 preventDefault，
+  // 否则浏览器按默认行为直接打开被拖入的本地文件，把用户带离管理后台。
+  const importDrop=$('#import-drop');
+  if(importDrop){
+    const importFile=importDrop.querySelector('input[type=file]');
+    ['dragenter','dragover'].forEach(type=>importDrop.addEventListener(type,event=>{event.preventDefault();importDrop.classList.add('dragover');}));
+    importDrop.addEventListener('dragleave',()=>importDrop.classList.remove('dragover'));
+    importDrop.addEventListener('drop',event=>{
+      event.preventDefault(); importDrop.classList.remove('dragover');
+      const files=event.dataTransfer?.files;
+      if(files&&files.length)importFile.files=files;
+    });
+  }
   $('#version-search-form').addEventListener('submit',submitVersionSearch);
   ['tasks-type','tasks-status','tasks-include-hidden'].forEach(id=>$(`#${id}`).addEventListener('change',()=>{tasksOffset=0;loadTasks();})); $('#tasks-refresh').addEventListener('click',loadTasks); $('#tasks-prev').addEventListener('click',()=>{tasksOffset=Math.max(0,tasksOffset-TASKS_PAGE_SIZE);loadTasks();}); $('#tasks-next').addEventListener('click',()=>{tasksOffset+=TASKS_PAGE_SIZE;loadTasks();});
   $('#quality-refresh').addEventListener('click',loadQuality); $('#review-hidden').addEventListener('change',()=>{state.historyOffsets.review=0;loadQuality();}); $('#artifact-hidden').addEventListener('change',()=>{state.historyOffsets.artifact=0;loadQuality();}); $('#review-status').addEventListener('change',()=>{state.historyOffsets.review=0;loadQuality();}); $('#artifact-status').addEventListener('change',()=>{state.historyOffsets.artifact=0;loadQuality();}); $('#open-artifact-form').addEventListener('click',()=>openArtifactModal()); $('#artifact-form').addEventListener('submit',submitArtifact); $$('[data-close-review]').forEach(el=>el.addEventListener('click',()=>$('#review-modal').close())); $('#review-approve').addEventListener('click',()=>decideReview('approve')); $('#review-reject').addEventListener('click',()=>decideReview('reject')); $('#review-ignore').addEventListener('click',()=>decideReview('ignore'));
-  $('#monitoring-refresh').addEventListener('click',event=>{setLoading(event.currentTarget,true);loadMonitoring().then(()=>toast('运行状态已刷新','','success')).catch(e=>toast('刷新失败',e.message,'error')).finally(()=>setLoading(event.currentTarget,false));}); $('#monitoring-window').addEventListener('change',loadMonitoring); $('#monitoring-refresh-rate').addEventListener('change',configureMonitoringTimer); $('#copy-diagnostics').addEventListener('click',()=>copyRuntimeDiagnostics().catch(e=>toast('复制失败',e.message,'error')));
+  $('#monitoring-refresh').addEventListener('click',event=>{const btn=event.currentTarget;setLoading(btn,true);loadMonitoring().then(()=>toast('运行状态已刷新','','success')).catch(e=>toast('刷新失败',e.message,'error')).finally(()=>setLoading(btn,false));}); $('#monitoring-window').addEventListener('change',loadMonitoring); $('#monitoring-refresh-rate').addEventListener('change',configureMonitoringTimer); $('#copy-diagnostics').addEventListener('click',()=>copyRuntimeDiagnostics().catch(e=>toast('复制失败',e.message,'error')));
   $('#heat-refresh').addEventListener('click',()=>loadHeat().catch(e=>toast('加载失败',e.message,'error')));
-  $('#heat-export').addEventListener('click',()=>location.assign(appUrl('/api/v1/heat/export.xlsx')));
+  $('#heat-export').addEventListener('click',()=>exportHeatExcel());
   $('#heat-sort').addEventListener('change',renderHeat);
   $('#heat-order').addEventListener('change',renderHeat);
   $('#heat-run').addEventListener('click',event=>triggerHeatRun(event.currentTarget));
   $('#heat-save-settings').addEventListener('click',()=>saveHeatSettings().catch(e=>toast('保存失败',e.message,'error')));
   $('#open-api-docs').addEventListener('click',()=>location.assign(appUrl('/docs')));
-  $('#copy-health-url').addEventListener('click',()=>navigator.clipboard.writeText(`${location.origin}${APP_ROOT}/api/v1/health`).then(()=>toast('健康检查地址已复制','','success')));
+  $('#copy-health-url').addEventListener('click',()=>navigator.clipboard.writeText(`${location.origin}${APP_ROOT}/api/v1/health`).then(()=>toast('健康检查地址已复制','','success')).catch(e=>toast('复制失败',e.message,'error')));
 }
 
 async function submitChannel(event){
@@ -2007,7 +2075,10 @@ async function refreshCatalogSources(){
       for(const id of ['events-source','catalog-source','source-health-filter']){
         const sel=$(`#${id}`); if(!sel) continue;
         const prev=sel.value;
-        sel.innerHTML='<option value="">全部来源</option>'+store.map(s=>`<option value="${s.key}">${escapeHtml(s.name)}</option>`).join('');
+        // source-health 接口只支持单一来源（/source-health/{source}/…），
+        // 空值会打出 /source-health//samples 404，因此不提供「全部来源」选项。
+        const emptyOption=id==='source-health-filter'?'':'<option value="">全部来源</option>';
+        sel.innerHTML=emptyOption+store.map(s=>`<option value="${s.key}">${escapeHtml(s.name)}</option>`).join('');
         if(prev) sel.value=prev;
         if(id==='source-health-filter'&&state.selectedHealthSource) sel.value=state.selectedHealthSource;
       }

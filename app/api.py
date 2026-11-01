@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, delete, desc, false, func, or_, select, update
+from sqlalchemy import and_, delete, desc, false, func, not_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
@@ -792,6 +792,35 @@ async def list_version_candidates(
     ]
 
 
+def _detail_state_condition(detail_state: str):
+    """SQL predicate for detail_state that mirrors schemas._APPID_RE exactly.
+
+    _APPID_RE (== source_patterns.APPID_RE) fullmatch: all (ASCII) digits, or
+    exactly 32 lowercase hex chars. With no detail_url such sids are "dead"
+    (detail page candidate verified 404); anything else is a "placeholder"
+    featured-slot entry. Built from REPLACE/LENGTH so the same predicate runs
+    on SQLite (dev) and PostgreSQL (prod); /listings and /listings/export must
+    share it or the CSV and the UI badges disagree.
+    """
+    sid = StoreListing.store_item_id
+    digits_stripped = sid
+    for char in "0123456789":
+        digits_stripped = func.replace(digits_stripped, char, "")
+    hex_stripped = func.lower(sid)
+    for char in "0123456789abcdef":
+        hex_stripped = func.replace(hex_stripped, char, "")
+    appid_like = or_(
+        and_(func.length(sid) >= 1, digits_stripped == ""),
+        and_(func.length(sid) == 32, func.lower(sid) == sid, hex_stripped == ""),
+    )
+    no_detail = or_(StoreListing.detail_url.is_(None), StoreListing.detail_url == "")
+    if detail_state == "live":
+        return and_(StoreListing.detail_url.is_not(None), StoreListing.detail_url != "")
+    if detail_state == "dead":
+        return and_(no_detail, appid_like)
+    return and_(no_detail, not_(appid_like))
+
+
 @router.get("/listings", response_model=list[ListingOut])
 async def list_listings(
     user: User = Depends(get_current_user),
@@ -818,15 +847,7 @@ async def list_listings(
     if active is not None:
         statement = statement.where(StoreListing.is_active == active)
     if detail_state:
-        no_detail = or_(StoreListing.detail_url.is_(None), StoreListing.detail_url == "")
-        # dead vs placeholder mirrors schemas._APPID_RE: well-formed appids are
-        # >= 6 chars (32-hex or long numeric), featured-slot sids are shorter.
-        if detail_state == "live":
-            statement = statement.where(StoreListing.detail_url.is_not(None), StoreListing.detail_url != "")
-        elif detail_state == "dead":
-            statement = statement.where(no_detail, func.length(StoreListing.store_item_id) >= 6)
-        else:
-            statement = statement.where(no_detail, func.length(StoreListing.store_item_id) < 6)
+        statement = statement.where(_detail_state_condition(detail_state))
     return list((await session.scalars(statement)).all())
 
 
@@ -836,6 +857,7 @@ async def export_listings(
     session: AsyncSession = Depends(get_session),
     source: str | None = None,
     q: str | None = None,
+    active: bool | None = None,
     detail_state: Literal["live", "dead", "placeholder"] | None = None,
     dedup: bool | None = None,
     include_retired: bool = False,
@@ -866,14 +888,11 @@ async def export_listings(
         statement = statement.where(StoreListing.source == source)
     if q:
         statement = statement.where(or_(StoreListing.name.ilike(f"%{like_escape(q.strip())}%", escape="\\"), StoreListing.publisher_claimed.ilike(f"%{like_escape(q.strip())}%", escape="\\")))
+    if active is not None:
+        # 与 /listings 的 active 过滤保持一致，导出内容对应用户当前看到的表格。
+        statement = statement.where(StoreListing.is_active == active)
     if detail_state:
-        no_detail = or_(StoreListing.detail_url.is_(None), StoreListing.detail_url == "")
-        if detail_state == "live":
-            statement = statement.where(StoreListing.detail_url.is_not(None), StoreListing.detail_url != "")
-        elif detail_state == "dead":
-            statement = statement.where(no_detail, func.length(StoreListing.store_item_id) >= 6)
-        else:
-            statement = statement.where(no_detail, func.length(StoreListing.store_item_id) < 6)
+        statement = statement.where(_detail_state_condition(detail_state))
     try:
         async with asyncio.timeout(30):
             rows = list((await session.execute(statement)).all())

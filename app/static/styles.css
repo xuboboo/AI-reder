@@ -19,6 +19,7 @@
   --text-2: #3a3a45;
   --muted: #565660;
   --muted-2: #75757f;
+  --placeholder: #6b6b76;      /* 输入占位符：对 --surface-2 输入底 ≥4.5:1（WCAG AA） */
   /* 线 */
   --line: #e5e5ea;
   --line-strong: #d2d2d7;
@@ -100,6 +101,7 @@ html[data-theme="dark"] {
   --text-2: #c3cddd;
   --muted: #8d9cb5;
   --muted-2: #64748f;
+  --placeholder: #7b8aa6;      /* 输入占位符：对 --surface-2 输入底 ≥4.5:1（WCAG AA） */
   --line: #1b2742;
   --line-strong: #27375c;
   --primary: #38bdf8;
@@ -311,7 +313,7 @@ body.sidebar-collapsed button.mobile-menu svg { color: var(--primary); }
   box-shadow: var(--shadow-sm); transition: border-color .15s, box-shadow .15s;
 }
 html[data-theme="dark"] .global-search input { box-shadow: none; }
-.global-search input::placeholder { color: var(--muted-2); }
+.global-search input::placeholder { color: var(--placeholder); }
 .global-search input:focus { border-color: rgba(0, 113, 227, .5); box-shadow: 0 0 0 3.5px rgba(0, 113, 227, .12); }
 .global-search kbd {
   position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
@@ -431,6 +433,10 @@ html[data-theme="dark"] .card { box-shadow: none; }
 .card-header label { display: inline-flex; align-items: center; gap: 7px; }
 .dashboard-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 14px; }
 .dashboard-grid > .span-2 { grid-column: span 2; }
+/* 「更新复核队列」表格卡被同行较高的说明卡拉齐拉伸后，空态时分页条下方会留出
+   成片空白；让卡片纵向 flex 并让表格区伸展，分页条随之贴住卡片底部。 */
+.dashboard-grid > .card.table-card { display: flex; flex-direction: column; }
+.dashboard-grid > .card.table-card > .table-wrap { flex: 1; }
 .lower-grid { margin-bottom: 0; }
 .chart-card { padding-bottom: 10px; }
 .trend-header { padding-bottom: 6px; }
@@ -570,7 +576,7 @@ input, textarea {
 }
 textarea { height: auto; min-height: 76px; padding: 9px 12px; resize: vertical; line-height: 1.55; }
 input:focus, textarea:focus { border-color: rgba(0, 113, 227, .5); background: var(--surface); box-shadow: 0 0 0 3.5px rgba(0, 113, 227, .12); }
-input::placeholder, textarea::placeholder { color: var(--muted-2); }
+input::placeholder, textarea::placeholder { color: var(--placeholder); }
 input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; accent-color: var(--primary); cursor: pointer; flex: none; }
 .check-row { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text-2); cursor: pointer; user-select: none; }
 .check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 7px 14px; padding: 4px 0; }
@@ -674,6 +680,14 @@ tbody tr:hover { background: var(--card-hover); }
 tbody tr.clickable { cursor: pointer; }
 tbody td strong { color: var(--text); font-weight: 600; }
 .table-sub { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+/* 卡片内分页行：表格卡底部的分页条（如导入记录）不再复用带边框圆角阴影的
+   .filter-bar，避免卡片内出现「盒中盒」双层边缘。 */
+.table-foot {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+  padding: 11px 18px; border-top: 1px solid var(--line);
+}
+.table-foot .button { height: 28px; padding: 0 11px; font-size: 12px; }
+.table-foot span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .table-meta {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   padding: 11px 18px; font-size: 12px; color: var(--muted);
@@ -695,6 +709,12 @@ tbody td strong { color: var(--text); font-weight: 600; }
 #apilogs-table .table-sub { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-message { display: inline-block; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); vertical-align: middle; }
 .error-text { display: inline-block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--red); }
+/* 审计日志「详情」列：JSON 中的 64 位 sha256 等长 token 无法断行，会把表格撑到
+   卡片右缘被 .table-card 裁掉同行「删除」按钮；与 .task-message 同款约束。 */
+.audit-detail { display: inline-block; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+/* 目录时间列不折行：加载更多后长版本号挤压窄列，「2026年8月20/日」「47秒钟/前」
+   竖排断行属可读性回归；空间不足时由 .table-wrap 横向滚动兜底，软件名列有省略号可让宽。 */
+#catalog-table td:nth-child(5), #catalog-table td:nth-child(6), #catalog-table td:nth-child(7) { white-space: nowrap; }
 .version-change { font-variant-numeric: tabular-nums; font-weight: 550; color: var(--text); }
 .version-change em { font-style: normal; color: var(--muted-2); padding: 0 2px; }
 .software-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -887,6 +907,10 @@ html[data-theme="dark"] .runtime-status-banner { box-shadow: none; }
 .runtime-svg { width: 100%; height: 100%; display: block; }
 .runtime-svg .grid-line { stroke: var(--chart-grid); stroke-width: 1; }
 .runtime-svg .y-label, .runtime-svg .x-label { fill: var(--muted); font-size: 11px; font-family: inherit; }
+/* 全局 svg{stroke:currentColor}（styles.css 顶部）是可继承属性，会渗入图表文字与
+   透明命中区，造成绘图区伪边框和伪粗体刻度；这两类元素显式关闭描边（无颜色，明暗主题一致）。 */
+.runtime-svg text,
+.runtime-svg #hover-hit { stroke: none; }
 .runtime-svg .rline { fill: none; stroke-width: 2; stroke-linecap: round; }
 .runtime-svg .rline.created { stroke: #007aff; }
 .runtime-svg .rline.success { stroke: #34c759; }
@@ -1053,6 +1077,8 @@ html[data-theme="dark"] .import-guide > div { box-shadow: none; }
   position: relative;
 }
 .file-drop:hover, .file-drop:has(input:focus) { border-color: var(--primary); background: var(--primary-soft); }
+/* 拖放悬停高亮（app.js 绑定 dragenter/dragover 时添加），用主题变量保持明暗一致。 */
+.file-drop.dragover { border-color: var(--primary); background: var(--primary-soft); }
 .file-drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .file-drop span { font-size: 20px; }
 .file-drop strong { font-size: 13px; }
@@ -1246,7 +1272,7 @@ html[data-theme="dark"] .drawer { box-shadow: -18px 0 60px rgba(0, 0, 0, .55); }
   height: 44px; border-radius: 9px; background: var(--surface);
   border-color: var(--line-strong); font-size: 14px; padding: 0 14px;
 }
-.login-card > input::placeholder { color: var(--muted-2); }
+.login-card > input::placeholder { color: var(--placeholder); }
 .password-field { position: relative; }
 .password-field input {
   height: 44px; border-radius: 9px; background: var(--surface);
