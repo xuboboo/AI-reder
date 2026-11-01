@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -149,6 +150,30 @@ async def test_live_reads_hide_retired_and_explicit_audit_reads_keep_history(run
     assert hidden.status_code == 200 and hidden.json() == []
     async with runtime_harness.maker() as session:
         assert await session.scalar(select(func.count()).select_from(StoreListing).where(StoreListing.source == "microsoft")) == 1
+
+
+async def test_dashboard_trend_buckets_by_app_timezone(runtime_harness):
+    """北京 00:00-08:00 的事件必须落在当天的柱子上，而不是前一根。"""
+    await seed_catalog(runtime_harness, count=1)
+    tz = ZoneInfo("Asia/Shanghai")
+    now_local = datetime.now(tz)
+    # 昨天北京时间 00:30 → 其 UTC 日期是“前天”，旧实现会记错一根柱子
+    target_local = (now_local - timedelta(days=1)).replace(hour=0, minute=30, second=0, microsecond=0)
+    expected_day = target_local.date().isoformat()
+    previous_day = (target_local.date() - timedelta(days=1)).isoformat()
+    async with runtime_harness.maker() as session:
+        listing = await session.scalar(select(StoreListing).where(StoreListing.source == "tencent"))
+        session.add(DiscoveryEvent(
+            listing_id=listing.id, event_type=EventType.STORE_VERSION_CHANGED,
+            created_at=target_local.astimezone(timezone.utc),
+        ))
+        await session.commit()
+    response = await runtime_harness.client.get("/api/v1/dashboard/stats")
+    assert response.status_code == 200, response.text
+    trend = {row["date"]: row for row in response.json()["trend"]}
+    assert expected_day in trend, f"{expected_day} missing from {sorted(trend)}"
+    assert trend[expected_day]["updates"] >= 1
+    assert trend.get(previous_day, {}).get("updates", 0) == 0
 
 
 async def test_dashboard_and_reports_share_active_source_scope(runtime_harness):

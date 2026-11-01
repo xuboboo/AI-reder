@@ -220,3 +220,23 @@ def enable_legacy_automatic_unit_paths(monkeypatch):
     from app.services import collector_runner
     monkeypatch.setattr(collector_runner, "settings", collector_runner.settings.model_copy(
         update={"yingyongbao_manual_import_only": False}))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [500, 2000])
+async def test_snapshot_api_limit_upper_bound_is_2000(db_session, limit):
+    """2026-11-01: 单次拉全上调用量上限从 500 放宽到 2000。"""
+    app = FastAPI()
+    app.include_router(router)
+
+    async def session_override():
+        yield db_session
+
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        ok = await client.get("/api/v1/open/yingyongbao", params={"limit": limit})
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["limit"] == limit
+        assert (await client.get("/api/v1/open/yingyongbao", params={"limit": 2001})).status_code == 422
+        assert (await client.get("/api/v1/open/yingyongbao", params={"limit": 0})).status_code == 422

@@ -67,7 +67,7 @@ print(json.dumps(page, ensure_ascii=False, indent=2))
 | `status` | string，可选 | 仅允许updated、unchanged、unavailable、failed |
 | `check_date` | YYYY-MM-DD，可选 | 按北京时间的**核对日期**选择当天最新批次，不是上传日期 |
 | `import_id` | string，可选 | 精确指定快照ID；分页使用首次响应的 `snapshot.id` |
-| `limit` | integer，默认100 | 每页1–500条 |
+| `limit` | integer，默认100 | 每页1–2000条 |
 | `offset` | integer，默认0 | 从0开始的偏移量，范围0～9223372036854775807，超出返回422 |
 
 可组合筛选，条件取交集。`updated_only=true&status=unchanged` 会得到空记录集。`import_id` 与 `check_date` 同时提供时必须匹配同一批次，否则404。

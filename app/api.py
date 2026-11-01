@@ -378,19 +378,31 @@ async def me(
     return MeOut(user=UserOut.model_validate(user), workspace=WorkspaceOut.model_validate(workspace), csrf_token=csrf)
 
 
+def _display_timezone(settings: Settings):
+    """Display/calendar zone for day bucketing; falls back to UTC if invalid."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        return ZoneInfo(settings.app_timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        return timezone.utc
+
+
 @router.get("/dashboard/stats", response_model=DashboardStats)
 async def dashboard_stats(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
 ) -> DashboardStats:
     now = utcnow()
-    # "Today" is the server's local calendar day (China Standard Time, UTC+8),
-    # not the UTC day: the app stores timestamps in UTC, so events written
-    # between 16:00Z–24:00Z of the previous UTC day (00:00–08:00 local) are
-    # already "today" for the user. Counting them as yesterday made 今日新软件
-    # and 今日版本更新 show 0 every morning. PostgreSQL session tz is the same
-    # local zone, so func.date() for the trend chart also yields local dates.
-    local_now = datetime.now().astimezone()
+    # "Today" is the operator's calendar day (APP_TIMEZONE, default
+    # Asia/Shanghai), not the UTC day: the app stores timestamps in UTC and the
+    # containers/PostgreSQL run in UTC, so events written between 16:00Z–24:00Z
+    # (00:00–08:00 Beijing) must count as "today". Day bucketing is done in
+    # Python with an explicit zone — func.date() would follow the DB session tz
+    # (UTC here) and shift the chart by one bar.
+    local_tz = _display_timezone(settings)
+    local_now = datetime.now(local_tz)
     today = local_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
     seven_days = today - timedelta(days=6)
     fourteen_days = today - timedelta(days=13)
@@ -493,14 +505,12 @@ async def dashboard_stats(
 
     rows = (
         await session.execute(
-            select(func.date(DiscoveryEvent.created_at), DiscoveryEvent.event_type, func.count())
+            select(DiscoveryEvent.created_at, DiscoveryEvent.event_type)
             .join(DiscoveryEvent.listing)
             .where(
                 DiscoveryEvent.created_at >= fourteen_days,
                 StoreListing.source.in_(ACTIVE_SOURCE_KEYS),
             )
-            .group_by(func.date(DiscoveryEvent.created_at), DiscoveryEvent.event_type)
-            .order_by(func.date(DiscoveryEvent.created_at))
         )
     ).all()
     trend_map: dict[str, dict[str, Any]] = {}
@@ -508,16 +518,19 @@ async def dashboard_stats(
     for day_offset in range(14):
         day = (local_today + timedelta(days=day_offset - 13)).date().isoformat()
         trend_map[day] = {"date": day, "new": 0, "updates": 0, "other": 0}
-    for day_value, event_type, count in rows:
-        day = str(day_value)
+    for created_at, event_type in rows:
+        stamp = ensure_utc(created_at)
+        if stamp is None:
+            continue
+        day = stamp.astimezone(local_tz).date().isoformat()
         target = trend_map.setdefault(day, {"date": day, "new": 0, "updates": 0, "other": 0})
         value = event_type.value if hasattr(event_type, "value") else str(event_type)
         if value == EventType.STORE_FIRST_SEEN.value:
-            target["new"] += int(count)
+            target["new"] += 1
         elif value == EventType.STORE_VERSION_CHANGED.value:
-            target["updates"] += int(count)
+            target["updates"] += 1
         else:
-            target["other"] += int(count)
+            target["other"] += 1
 
     source_rows = (
         await session.execute(

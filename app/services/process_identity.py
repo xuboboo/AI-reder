@@ -103,6 +103,28 @@ def _pid_start_epoch(pid: int) -> float | None:
         return None
 
 
+LEASE_HOST_ENV = "RADAR_LEASE_HOST"
+
+
+def lease_host() -> str:
+    """Stable identity for the process group that may hold source leases.
+
+    socket.gethostname() is the container id inside Docker and therefore
+    changes on every "docker compose up --recreate". A lease taken by the
+    pre-recreate container then looks like a *remote* owner and blocks the
+    source for the whole lease window (COLLECTOR_LEASE_MINUTES; 300 minutes in
+    production), so a routine deploy stalled discovery for hours.
+
+    Containers set RADAR_LEASE_HOST (or a stable compose hostname:) to a
+    per-service constant instead. A recreated instance then probes the dead
+    predecessor's pid/epoch locally, proves it gone and reclaims immediately;
+    two different services still see each other as remote and stay
+    conservative.
+    """
+    value = (os.environ.get(LEASE_HOST_ENV) or "").strip()
+    return value or socket.gethostname()
+
+
 def make_lease_owner(*, start_probe=None) -> str:
     """Lease owner identity. The process creation epoch makes a lease
     self-verifying: if Windows reuses the PID for an unrelated process, the
@@ -112,7 +134,7 @@ def make_lease_owner(*, start_probe=None) -> str:
     ':0.000:' 假签名——那样的 owner 连自己都无法自证，只会被后续探测
     判成"无法判定"而多锁一个过期周期。"""
     epoch = (start_probe or _pid_start_epoch)(os.getpid())
-    host = socket.gethostname()
+    host = lease_host()
     token = uuid.uuid4().hex[:8]
     if not epoch or epoch <= 0.0:
         return f"{host}:{os.getpid()}:{token}"
@@ -138,7 +160,7 @@ def _lease_owner_alive(lease_owner: str | None, *, alive_probe=None, start_probe
     if len(parts) < 2:
         return True
     host, pid_text = parts[0], parts[1]
-    if host != socket.gethostname():
+    if host != lease_host():
         return True  # remote owner: only the expiry can decide
     try:
         pid = int(pid_text)
