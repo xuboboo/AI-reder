@@ -591,6 +591,12 @@ function updateNavBadges(stats) {
 }
 
 let eventsOffset = 0;
+// 最近一次成功渲染的页：翻页请求失败时把 offset 回滚到这里，
+// 否则页码标签与实际 offset 失配，且重试「下一页」会直接跳过该页。
+// 筛选/刷新/搜索等重置加载失败也回滚到这里，因此重置时必须同步归零，
+// 避免回滚到旧筛选窗口的页码。
+let eventsLastGoodOffset = 0;
+let eventsLastGoodHasNext = true;
 let eventsRequest = 0;
 let eventsSince = null;
 let eventsUntil = null;
@@ -640,6 +646,8 @@ async function importYingyongbaoDaily(file) {
 async function loadEvents(keepPage = false) {
   if (keepPage !== true) {
     eventsOffset = 0;
+    eventsLastGoodOffset = 0;
+    eventsLastGoodHasNext = true;
     eventsUntil = new Date().toISOString();
     const hours = Number($('#events-range').value);
     eventsSince = hours ? new Date(Date.now() - hours * 3600000).toISOString() : null;
@@ -665,16 +673,25 @@ async function loadEvents(keepPage = false) {
     const rows = await api(`/events?${params}`);
     if (request !== eventsRequest) return;
     state.events = rows.slice(0, EVENTS_PAGE_SIZE); renderEventsTable();
+    eventsLastGoodOffset = offset;
+    eventsLastGoodHasNext = rows.length > EVENTS_PAGE_SIZE;
     $('#events-meta').textContent = rows.length ? `显示第 ${offset+1}–${offset+state.events.length} 条动态` : '没有匹配的动态';
     $('#events-page').textContent = `第 ${Math.floor(offset / EVENTS_PAGE_SIZE)+1} 页`;
     $('#events-prev').disabled = offset === 0;
     $('#events-next').disabled = rows.length <= EVENTS_PAGE_SIZE;
   } catch (error) {
     if (request !== eventsRequest) return;
+    // 失败时回到上一张成功渲染的页并恢复双按钮：offset 停在失败页会让
+    // 页码标签失真，且用户重试「下一页」会跳过这页（此前下一页还被
+    // 永久禁用，只能靠上一页或刷新逃生）。重置加载的 lastGood 已在
+    // 上面归零，这里对翻页失败与筛选/刷新失败统一成立。
+    eventsOffset = eventsLastGoodOffset;
     state.events = [];
-    $('#events-meta').textContent = '加载失败，请点击刷新重试';
+    $('#events-meta').textContent = '加载失败，可点击刷新或再次翻页重试';
     $('#events-table').innerHTML = '<tr><td colspan="7" class="empty-state">动态加载失败，请刷新重试</td></tr>';
-    $('#events-prev').disabled = offset === 0;
+    $('#events-page').textContent = `第 ${Math.floor(eventsOffset / EVENTS_PAGE_SIZE)+1} 页`;
+    $('#events-prev').disabled = eventsOffset === 0;
+    $('#events-next').disabled = !eventsLastGoodHasNext;
   }
 }
 async function loadVersionCandidates() {
@@ -703,7 +720,8 @@ function renderEventsTable() {
   $$('tr[data-index]', $('#events-table')).forEach(row => { row.classList.add('clickable'); row.addEventListener('click', () => { const event = state.events[Number(row.dataset.index)]; if (event.kind !== 'monitor') openDetail(event.listing,event); }); });
   $$('[data-ack-event]', $('#events-table')).forEach(btn => btn.addEventListener('click', async (e) => {
     e.stopPropagation();
-    try { await api(`/library/checks/${btn.dataset.ackEvent}/acknowledge`, {method:'POST'}); toast('已确认该次更新','','success'); loadEvents(); }
+    // keepPage：确认某次更新后应停留在当前页，跳回第 1 页会丢掉用户翻到的位置。
+    try { await api(`/library/checks/${btn.dataset.ackEvent}/acknowledge`, {method:'POST'}); toast('已确认该次更新','','success'); loadEvents(true); }
     catch (err) { toast('确认失败', err.message, 'error'); }
   }));
 }

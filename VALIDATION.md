@@ -173,3 +173,7 @@ CreateWorkflow 编排的上线的全面审计完成：4 道确定性门禁（JS�
 ## 2026-10-30 当前工作树元数据校正
 
 直接读取当前代码得到：Alembic head 为 `20261030_0025`，共 26 个迁移、43 张ORM表；active 来源为 `tencent, qihoo360, lenovo, yingyongbao`。这里只校正当前schema/source元数据，不将历史测试、镜像或生产验收记录改写为本日测量。新审计证据另见 `2026-10-30_yingyongbao-deep-audit-report.md`。
+
+## 2026-11-02 软件动态翻页失败路径修复
+
+用户报告「软件动态点下一页跳转逻辑不对」。浏览器逐页实测（Playwright，/soft 直连）证明正常路径（逐页前进/回退/页码标签/竞态连点/筛选重置/API 层 41 页 2050 行连续性）全部正常；确认真实缺陷在失败路径：翻页请求失败后「下一页」被永久禁用、页码标签停留在旧页与实际 offset 失配、重试会跳过失败页。修复 `app/static/app.js` loadEvents：新增 eventsLastGoodOffset/HasNext 锚点，失败回滚到最后成功渲染页并恢复双按钮与页码一致；筛选/刷新/搜索等重置加载同步归零锚点避免回滚到旧筛选窗口；确认监控更新后改用 loadEvents(true) 停留当前页不再跳回第 1 页。回归测试 tests/test_events_pagination_ux.py 4 项（源码契约）全过；node --check 通过；Playwright 错误注入实测：第 2 页失败→回滚第 1 页→重试直达第 2 页、第 3 页切筛选失败→回第 1 页→刷新恢复，均符合预期。全量 1169 passed / 0 failed / 0 skipped（Windows 本机）。上文历史测试与验收数字保留为当时记录。
