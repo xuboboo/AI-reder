@@ -6,6 +6,11 @@
 上一页或刷新逃生（2026-11-02 用户报告的点下一页跳转逻辑不对）。
 此测试以源码契约固定失败路径的回滚与双按钮恢复，以及确认更新后
 必须停留在当前页。
+
+2026-11-02 十轮独立审计扩展：审计日志 / API 调用日志 / 定向监控 /
+监控库 / 任务中心五个同级分页器存在同类缺陷（失败后 offset 不回滚
+导致重试跳页；library/tasks 还缺失失败提示）。这里统一钉住各分页
+点击处理器的「先记 prev、失败回滚并 toast」契约。
 """
 from pathlib import Path
 
@@ -22,6 +27,27 @@ def _ack_handler_source() -> str:
     # 锚定 querySelector 的处理器（首个 data-ack-event 出现在行模板里）
     start = js.index("'[data-ack-event]'")
     return js[start:start + 600]
+
+
+def _handler_source(anchor: str, length: int = 400) -> str:
+    js = Path("app/static/app.js").read_text(encoding="utf-8")
+    start = js.index(anchor)
+    return js[start:start + length]
+
+
+# (处理器锚点, 推进表达式片段, 回滚表达式片段)；锚定 addEventListener 行，
+# 避免 $('#audit-prev') 之类先命中 loader 内部的 .disabled 渲染行
+PAGER_CASES = [
+    ("$('#audit-prev').addEventListener", "auditOffset=Math.max(0,auditOffset-AUDIT_PAGE_SIZE)", "auditOffset=prev"),
+    ("$('#audit-next').addEventListener", "auditOffset+=AUDIT_PAGE_SIZE", "auditOffset=prev"),
+    ("$('#apilogs-prev').addEventListener", "state.apiLogsOffset=Math.max(0,state.apiLogsOffset-state.apiLogsLimit)", "state.apiLogsOffset=prev"),
+    ("$('#apilogs-next').addEventListener", "state.apiLogsOffset+=state.apiLogsLimit", "state.apiLogsOffset=prev"),
+    ("$('#library-prev').addEventListener", "state.libraryOffset=Math.max(0,state.libraryOffset-state.libraryLimit)", "state.libraryOffset=prev"),
+    ("$('#library-next').addEventListener", "state.libraryOffset+=state.libraryLimit", "state.libraryOffset=prev"),
+    ("$('#tasks-prev').addEventListener", "tasksOffset=Math.max(0,tasksOffset-TASKS_PAGE_SIZE)", "tasksOffset=prev"),
+    ("$('#tasks-next').addEventListener", "tasksOffset+=TASKS_PAGE_SIZE", "tasksOffset=prev"),
+    ("['tw-prev','twOffset',-50]", "state[key]=Math.max(0,state[key]+step)", "state[key]=prev"),
+]
 
 
 def test_events_load_success_records_last_good_page():
@@ -54,3 +80,18 @@ def test_events_reset_zeroes_last_good_page():
 def test_events_ack_keeps_current_page():
     ack = _ack_handler_source()
     assert "loadEvents(true)" in ack, "确认更新后必须停留在当前页，不能跳回第 1 页"
+
+
+def test_events_failure_notifies_user():
+    body = _load_events_source()
+    catch = body[body.index("} catch (error) {"):]
+    assert "toast(" in catch, "loadEvents 自吞错误，失败必须自行 toast 提示，不能只有表格错误行"
+
+
+def test_sibling_pagers_rollback_on_failure():
+    for anchor, advance, rollback in PAGER_CASES:
+        handler = _handler_source(anchor)
+        assert advance in handler, f"{anchor} 缺少翻页推进表达式"
+        assert rollback in handler, f"{anchor} 失败后必须回滚 offset 到点击前的页，否则重试会跳页"
+        assert handler.index(rollback) < handler.index("toast("), f"{anchor} 回滚必须与失败提示同处 catch 内"
+        assert "toast(" in handler, f"{anchor} 失败必须有 toast 提示"

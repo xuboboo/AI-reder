@@ -687,6 +687,9 @@ async function loadEvents(keepPage = false) {
     // 上面归零，这里对翻页失败与筛选/刷新失败统一成立。
     eventsOffset = eventsLastGoodOffset;
     state.events = [];
+    // loadEvents 自吞错误（不向上抛），页面进入/筛选/翻页的失败提示都靠这里；
+    // 不提示时用户只看到表格错误行，不知道翻页已经失败。
+    toast('动态加载失败', error.message, 'error');
     $('#events-meta').textContent = '加载失败，可点击刷新或再次翻页重试';
     $('#events-table').innerHTML = '<tr><td colspan="7" class="empty-state">动态加载失败，请刷新重试</td></tr>';
     $('#events-page').textContent = `第 ${Math.floor(eventsOffset / EVENTS_PAGE_SIZE)+1} 页`;
@@ -1978,8 +1981,10 @@ function wireEvents(){
   $('#email-report-card').addEventListener('input',()=>{state.emailReportFormDirty=true;});
   $('#email-report-card').addEventListener('change',()=>{state.emailReportFormDirty=true;});
   $('#add-user').addEventListener('click',()=>openUserModal()); $('#user-form').addEventListener('submit',submitUser);
-  $('#audit-prev').addEventListener('click',()=>{auditOffset=Math.max(0,auditOffset-AUDIT_PAGE_SIZE);loadAudits().catch(e=>toast('加载失败',e.message,'error'));});
-  $('#audit-next').addEventListener('click',()=>{auditOffset+=AUDIT_PAGE_SIZE;loadAudits().catch(e=>toast('加载失败',e.message,'error'));});
+  // 分页点击先记下点击前的页：加载失败必须回滚，否则 offset 停在失败页，
+  // 页码标签失真且重试「下一页」会直接跳过该页（与软件动态页同款语义）。
+  $('#audit-prev').addEventListener('click',()=>{const prev=auditOffset;auditOffset=Math.max(0,auditOffset-AUDIT_PAGE_SIZE);loadAudits().catch(e=>{auditOffset=prev;toast('加载失败',e.message,'error');});});
+  $('#audit-next').addEventListener('click',()=>{const prev=auditOffset;auditOffset+=AUDIT_PAGE_SIZE;loadAudits().catch(e=>{auditOffset=prev;toast('加载失败',e.message,'error');});});
   $('#audit-cleanup').addEventListener('click',cleanupAuditLogs);
   $('#add-api-key').addEventListener('click',()=>{$('#api-key-form').reset();$('#api-key-modal').showModal();}); $('#api-key-form').addEventListener('submit',submitApiKey);
   $('#open-api-console-key').addEventListener('click',()=>{$('#api-key-form').reset();$('#api-key-modal').showModal();});
@@ -1997,20 +2002,20 @@ function wireEvents(){
   });
   $('#apilogs-export').addEventListener('click',exportApiLogs);
   $('#apilogs-path').addEventListener('input',()=>{clearTimeout(listSearchTimer);listSearchTimer=setTimeout(()=>{state.apiLogsOffset=0;loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));},300);});
-  $('#apilogs-prev').addEventListener('click',()=>{state.apiLogsOffset=Math.max(0,state.apiLogsOffset-state.apiLogsLimit);loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));});
-  $('#apilogs-next').addEventListener('click',()=>{state.apiLogsOffset+=state.apiLogsLimit;loadApiConsole().catch(e=>toast('加载失败',e.message,'error'));});
+  $('#apilogs-prev').addEventListener('click',()=>{const prev=state.apiLogsOffset;state.apiLogsOffset=Math.max(0,state.apiLogsOffset-state.apiLogsLimit);loadApiConsole().catch(e=>{state.apiLogsOffset=prev;toast('加载失败',e.message,'error');});});
+  $('#apilogs-next').addEventListener('click',()=>{const prev=state.apiLogsOffset;state.apiLogsOffset+=state.apiLogsLimit;loadApiConsole().catch(e=>{state.apiLogsOffset=prev;toast('加载失败',e.message,'error');});});
   $('#tw-import').addEventListener('click',()=>{$('#tw-import-names').value='';$('#tw-import-result').innerHTML='';$('#tw-import-modal').showModal();});
   $('#tw-import-form').addEventListener('submit',submitTargetedImport);
   $('#tw-refresh').addEventListener('click',()=>loadTargetedWatch().catch(e=>toast('加载失败',e.message,'error')));
   $('#tw-filter').addEventListener('change',()=>{state.twOffset=0;loadTargetedWatch().catch(e=>toast('加载失败',e.message,'error'));});
   for (const [id, key, step] of [['tw-prev','twOffset',-50],['tw-next','twOffset',50],['tw-updates-prev','twUpdatesOffset',-20],['tw-updates-next','twUpdatesOffset',20]]) {
-    $('#'+id).addEventListener('click',()=>{state[key]=Math.max(0,state[key]+step);loadTargetedWatch().catch(e=>toast('加载失败',e.message,'error'));});
+    $('#'+id).addEventListener('click',()=>{const prev=state[key];state[key]=Math.max(0,state[key]+step);loadTargetedWatch().catch(e=>{state[key]=prev;toast('加载失败',e.message,'error');});});
   }
   $('#change-password').addEventListener('click',()=>{$('#password-form').reset();$('#password-modal').showModal();}); $('#password-form').addEventListener('submit',submitPassword);
   $$('[data-close-secret]').forEach(el=>el.addEventListener('click',()=>$('#secret-modal').close())); $('#copy-secret').addEventListener('click',()=>navigator.clipboard.writeText($('#secret-value').textContent).then(()=>toast('已复制','','success')).catch(e=>toast('复制失败',e.message,'error')));
   $('#test-env-notifications').addEventListener('click',async event=>{const btn=event.currentTarget;setLoading(btn,true);try{const result=await api('/notifications/test-environment',{method:'POST'});toast('环境通知测试完成',JSON.stringify(result),'success');}catch(e){toast('测试失败',e.message,'error');}finally{setLoading(btn,false);}});
   $('#add-library-item').addEventListener('click',()=>openLibraryModal()); $('#library-item-form').addEventListener('submit',submitLibraryItem);
-  ['library-status','library-enabled'].forEach(id=>$(`#${id}`).addEventListener('change',()=>{state.libraryOffset=0;loadLibrary();})); $('#library-refresh').addEventListener('click',loadLibrary); $('#library-prev').addEventListener('click',()=>{state.libraryOffset=Math.max(0,state.libraryOffset-state.libraryLimit);loadLibrary();}); $('#library-next').addEventListener('click',()=>{state.libraryOffset+=state.libraryLimit;loadLibrary();});
+  ['library-status','library-enabled'].forEach(id=>$(`#${id}`).addEventListener('change',()=>{state.libraryOffset=0;loadLibrary();})); $('#library-refresh').addEventListener('click',loadLibrary); $('#library-prev').addEventListener('click',()=>{const prev=state.libraryOffset;state.libraryOffset=Math.max(0,state.libraryOffset-state.libraryLimit);loadLibrary().catch(e=>{state.libraryOffset=prev;toast('加载失败',e.message,'error');});}); $('#library-next').addEventListener('click',()=>{const prev=state.libraryOffset;state.libraryOffset+=state.libraryLimit;loadLibrary().catch(e=>{state.libraryOffset=prev;toast('加载失败',e.message,'error');});});
   $('#library-query').addEventListener('input',()=>{clearTimeout(listSearchTimer);listSearchTimer=setTimeout(()=>{state.libraryOffset=0;loadLibrary();},300);});
   $('#check-all-library').addEventListener('click',async event=>{const btn=event.currentTarget;setLoading(btn,true);try{const r=await api('/library/check-all',{method:'POST'});toast('全库检查已排队',`批量任务 ${r.task_id.slice(0,8)}`,'success');setPage('tasks');}catch(e){toast('操作失败',e.message,'error');}finally{setLoading(btn,false);}});
   $('#export-library').addEventListener('click',()=>location.assign(appUrl('/api/v1/library/export.csv')));
@@ -2029,7 +2034,7 @@ function wireEvents(){
     });
   }
   $('#version-search-form').addEventListener('submit',submitVersionSearch);
-  ['tasks-type','tasks-status','tasks-include-hidden'].forEach(id=>$(`#${id}`).addEventListener('change',()=>{tasksOffset=0;loadTasks();})); $('#tasks-refresh').addEventListener('click',loadTasks); $('#tasks-prev').addEventListener('click',()=>{tasksOffset=Math.max(0,tasksOffset-TASKS_PAGE_SIZE);loadTasks();}); $('#tasks-next').addEventListener('click',()=>{tasksOffset+=TASKS_PAGE_SIZE;loadTasks();});
+  ['tasks-type','tasks-status','tasks-include-hidden'].forEach(id=>$(`#${id}`).addEventListener('change',()=>{tasksOffset=0;loadTasks();})); $('#tasks-refresh').addEventListener('click',loadTasks); $('#tasks-prev').addEventListener('click',()=>{const prev=tasksOffset;tasksOffset=Math.max(0,tasksOffset-TASKS_PAGE_SIZE);loadTasks().catch(e=>{tasksOffset=prev;toast('加载失败',e.message,'error');});}); $('#tasks-next').addEventListener('click',()=>{const prev=tasksOffset;tasksOffset+=TASKS_PAGE_SIZE;loadTasks().catch(e=>{tasksOffset=prev;toast('加载失败',e.message,'error');});});
   $('#quality-refresh').addEventListener('click',loadQuality); $('#review-hidden').addEventListener('change',()=>{state.historyOffsets.review=0;loadQuality();}); $('#artifact-hidden').addEventListener('change',()=>{state.historyOffsets.artifact=0;loadQuality();}); $('#review-status').addEventListener('change',()=>{state.historyOffsets.review=0;loadQuality();}); $('#artifact-status').addEventListener('change',()=>{state.historyOffsets.artifact=0;loadQuality();}); $('#open-artifact-form').addEventListener('click',()=>openArtifactModal()); $('#artifact-form').addEventListener('submit',submitArtifact); $$('[data-close-review]').forEach(el=>el.addEventListener('click',()=>$('#review-modal').close())); $('#review-approve').addEventListener('click',()=>decideReview('approve')); $('#review-reject').addEventListener('click',()=>decideReview('reject')); $('#review-ignore').addEventListener('click',()=>decideReview('ignore'));
   $('#monitoring-refresh').addEventListener('click',event=>{const btn=event.currentTarget;setLoading(btn,true);loadMonitoring().then(()=>toast('运行状态已刷新','','success')).catch(e=>toast('刷新失败',e.message,'error')).finally(()=>setLoading(btn,false));}); $('#monitoring-window').addEventListener('change',loadMonitoring); $('#monitoring-refresh-rate').addEventListener('change',configureMonitoringTimer); $('#copy-diagnostics').addEventListener('click',()=>copyRuntimeDiagnostics().catch(e=>toast('复制失败',e.message,'error')));
   $('#heat-refresh').addEventListener('click',()=>loadHeat().catch(e=>toast('加载失败',e.message,'error')));
