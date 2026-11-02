@@ -63,7 +63,13 @@ class FakeCollector:
     async def fetch_detail_for_recheck(self, listing):
         FakeCollector.calls.append(listing.store_item_id)
         icon, version = FakeCollector.responses[listing.store_item_id]
-        return SimpleNamespace(url=listing.detail_url), SimpleNamespace(icon_url=icon, version_claimed=version)
+        response = SimpleNamespace(
+            url=listing.detail_url,
+            content=b"<html>detail-page-evidence</html>",
+            headers={"content-type": "text/html"},
+            status_code=200,
+        )
+        return response, SimpleNamespace(icon_url=icon, version_claimed=version)
 
 
 @pytest.fixture
@@ -123,6 +129,10 @@ async def test_run_fills_icon_and_announces_version_change(db_factory, monkeypat
     async def _no_announcement(session, listing, version) -> bool:
         return False
     monkeypatch.setattr(backfill, "_recent_same_entity_announcement", _no_announcement)
+    monkeypatch.setattr(
+        backfill, "store_snapshot",
+        lambda source, body, suffix=".html": SimpleNamespace(sha256="e" * 64, path="/tmp/evidence.html.gz"),
+    )
     FakeCollector.responses = {
         "com.a": ("https://pp.myapp.com/a.png", "2.0"),   # 图标 + 版本变化
         "com.b": ("", "1.0"),                              # 详情无图标、版本未变
@@ -140,6 +150,7 @@ async def test_run_fills_icon_and_announces_version_change(db_factory, monkeypat
         assert a.raw_metadata.get("icon_backfilled_at")
         events = (await session.scalars(select(DiscoveryEvent))).all()
         assert len(events) == 1 and events[0].new_version == "2.0"
+        assert events[0].evidence_snapshot_id, "版本变化事件必须带证据快照"
         b = await session.scalar(select(StoreListing).where(StoreListing.store_item_id == "com.b"))
         assert not b.icon_url and b.raw_metadata.get("icon_backfilled_at"), "无图标也要记录回填时间防重扫"
 

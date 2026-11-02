@@ -316,3 +316,48 @@ async def test_snapshot_api_event_format_for_radar_consumers(db_session):
         assert caught["items"] == [] and caught["latest_cursor"] == page["latest_cursor"]
         checks = (await client.get("/api/v1/open/yingyongbao", params={"limit": 1})).json()
         assert "event_type" not in checks["items"][0] and "huajun_id" in checks["items"][0]
+
+
+@pytest.mark.asyncio
+async def test_snapshot_api_exposes_traceable_workbook_evidence(db_session, tmp_path):
+    """追溯链：响应带 evidence；可下载归档工作簿并用 X-Checksum-SHA256 校验。"""
+    from app.config import get_settings
+
+    await seed(db_session)
+    content = b"fake-xlsx-evidence-bytes"
+    digest = hashlib.sha256(content).hexdigest()
+    wb = DailyWorkbook(digest, DAY, [record()])
+    batch, _ = await import_daily_workbook(db_session, wb, "evidence.xlsx")
+    await db_session.commit()
+    archive = tmp_path / "yingyongbao"
+    archive.mkdir(parents=True, exist_ok=True)
+    (archive / f"{digest}.xlsx").write_bytes(content)
+    settings = get_settings().model_copy(update={"import_dir": tmp_path})
+
+    app = FastAPI()
+    app.include_router(router)
+
+    async def session_override():
+        yield db_session
+
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    app.dependency_overrides[get_settings] = lambda: settings
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        page = (await client.get("/api/v1/open/yingyongbao", params={"updated_only": True})).json()
+        evidence = page["evidence"]
+        assert evidence["type"] == "operator_workbook"
+        assert evidence["import_id"] == batch.id and evidence["sha256"] == digest
+        assert evidence["content_url"].endswith(f"/imports/{batch.id}/content")
+        events = (await client.get("/api/v1/open/yingyongbao", params={"updated_only": True, "format": "events"})).json()
+        assert events["items"][0]["manual_import_id"] == batch.id
+        downloaded = await client.get(evidence["content_url"])
+        assert downloaded.status_code == 200, downloaded.text
+        assert downloaded.content == content
+        assert downloaded.headers["x-checksum-sha256"] == digest
+        assert "attachment" in downloaded.headers["content-disposition"]
+        missing = await client.get("/api/v1/open/yingyongbao/imports/does-not-exist/content")
+        assert missing.status_code == 404
+        (archive / f"{digest}.xlsx").write_bytes(b"tampered")
+        corrupt = await client.get(evidence["content_url"])
+        assert corrupt.status_code == 409

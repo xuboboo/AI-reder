@@ -15,7 +15,8 @@ manual_import_only 模式——手动导入的条目从不自动请求，全部�
   与 schema 校验）；已入库版本发生变化时按跨实体去重播报
   STORE_VERSION_CHANGED。
 
-不走通知渠道；不写证据快照；schema 解析失败立即停止整个运行
+不走通知渠道；版本变化时会把本次详情页正文存为证据快照
+（evidence_snapshot_id → /open/evidence/{id} 可复核）；schema 解析失败立即停止整个运行
 （与主采集器一致——解析器坏了不能继续请求上千个页面）。
 """
 from __future__ import annotations
@@ -23,6 +24,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import uuid
 from datetime import timedelta
 
@@ -31,9 +33,19 @@ from sqlalchemy import select
 from app.collectors.base import CollectorError, SourceHTTPError
 from app.collectors.yingyongbao import YingyongbaoCollector
 from app.db import SessionLocal
-from app.models import DiscoveryEvent, EventType, StoreListing, YingyongbaoCheck, YingyongbaoImport
+from app.models import (
+    DiscoveryEvent,
+    EventType,
+    EvidenceSnapshot,
+    StoreListing,
+    YingyongbaoCheck,
+    YingyongbaoImport,
+)
 from app.services.collector_runner import _recent_same_entity_announcement
+from app.services.snapshots import store_snapshot
 from app.timeutil import utcnow
+
+logger = logging.getLogger(__name__)
 
 MANUAL_MODE = "manual_import"
 PRIORITY_WINDOW_DAYS = 30
@@ -133,6 +145,40 @@ async def run(*, limit: int, dry_run: bool, settings=None) -> dict:
                 break
             stats["fetched"] += 1
             now = utcnow()
+            evidence_id = None
+            body = getattr(response, "content", None)
+            if body:
+                try:
+                    stored = store_snapshot("yingyongbao", body, suffix=".html")
+                    snapshot = await session.scalar(
+                        select(EvidenceSnapshot).where(EvidenceSnapshot.sha256 == stored.sha256)
+                    )
+                    if snapshot is None:
+                        headers = getattr(response, "headers", None) or {}
+                        snapshot = EvidenceSnapshot(
+                            listing_id=listing.id,
+                            source="yingyongbao",
+                            url=str(getattr(response, "url", None) or listing.detail_url or "unknown://"),
+                            fetched_at=now,
+                            http_status=getattr(response, "status_code", None),
+                            content_type=headers.get("content-type") or "text/html",
+                            sha256=stored.sha256,
+                            storage_path=stored.path,
+                            response_headers={
+                                key: value
+                                for key, value in headers.items()
+                                if key.lower() in {"etag", "last-modified", "content-type", "date", "cache-control"}
+                            },
+                        )
+                        session.add(snapshot)
+                        await session.flush()
+                    elif snapshot.listing_id is None:
+                        snapshot.listing_id = listing.id
+                    evidence_id = snapshot.id
+                except Exception:  # 证据落盘失败不能阻断回填
+                    logger.exception(
+                        "yingyongbao icon backfill: evidence snapshot failed for %s", listing.store_item_id
+                    )
             icon_before = listing.icon_url
             if parsed.icon_url and parsed.icon_url != icon_before:
                 listing.icon_url = parsed.icon_url
@@ -158,6 +204,7 @@ async def run(*, limit: int, dry_run: bool, settings=None) -> dict:
                             new_version=parsed.version_claimed,
                             changed_fields=["version_claimed"],
                             created_at=now,
+                            evidence_snapshot_id=evidence_id,
                         )
                     )
                     stats["version_changes"] += 1

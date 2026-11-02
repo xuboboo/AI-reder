@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import uuid as uuid_module
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import desc, func, select
@@ -151,6 +154,19 @@ async def upload_daily(
         await file.close()
 
 
+def _evidence_block(batch: YingyongbaoImport) -> dict:
+    """原始证据：导入的核对表工作簿（sha256 已校验、文件已归档）。"""
+    return {
+        "type": "operator_workbook",
+        "import_id": batch.id,
+        "sha256": batch.sha256,
+        "filename": batch.filename,
+        "checked_at": ensure_utc(batch.checked_at),
+        "imported_at": ensure_utc(batch.imported_at),
+        "content_url": f"/api/v1/open/yingyongbao/imports/{batch.id}/content",
+    }
+
+
 def _event_from_check(check, listing, batch) -> dict:
     """把核对表行映射成软件雷达事件格式（与 /open/events 的 item 对齐）。"""
     return {
@@ -185,6 +201,8 @@ def _event_from_check(check, listing, batch) -> dict:
         "status_text": check.status_text,
         "baseline_version": check.baseline_version,
         "upstream_updated_on": check.upstream_updated_on,
+        # 追溯链：event.manual_import_id → 快照 → 证据原文工作簿
+        "manual_import_id": batch.id,
     }
 
 
@@ -245,6 +263,7 @@ async def daily_checks(
                 "snapshot": ImportOut.model_validate(batch),
                 "latest_cursor": latest_cursor,
                 "resume_cursor": latest_cursor,
+                "evidence": _evidence_block(batch),
             }
     conditions = [YingyongbaoCheck.import_id == batch.id]
     if huajun_id:
@@ -275,4 +294,41 @@ async def daily_checks(
         items = [CheckOut.model_validate(row) for row in rows]
     return {**offset_page(items, total, limit, offset, latest_cursor),
             "snapshot": ImportOut.model_validate(batch),
-            "resume_cursor": latest_cursor}
+            "resume_cursor": latest_cursor,
+            "evidence": _evidence_block(batch)}
+
+
+@router.get(
+    "/api/v1/open/yingyongbao/imports/{import_id}/content",
+    response_class=FileResponse,
+    summary="下载应用宝核对表原始文件（证据原文）",
+)
+async def download_snapshot(
+    import_id: str,
+    _key: Key,
+    session: Session,
+    settings: Annotated[Settings, Depends(get_settings)],
+):
+    """流式下载归档的核对表工作簿；响应头带 X-Checksum-SHA256 供调用方校验。"""
+    batch = await session.get(YingyongbaoImport, import_id)
+    if batch is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "导入快照不存在"})
+    path = Path(settings.import_dir) / "yingyongbao" / f"{batch.sha256}.xlsx"
+    if not path.is_file():
+        raise HTTPException(404, detail={"code": "evidence_missing", "message": "证据文件不在归档目录，无法下载"})
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != batch.sha256:
+        raise HTTPException(409, detail={"code": "evidence_corrupt", "message": "证据文件摘要与快照记录不一致"})
+    filename = batch.filename if batch.filename.lower().endswith(".xlsx") else f"{batch.filename}.xlsx"
+    return FileResponse(
+        path,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+            "X-Checksum-SHA256": batch.sha256,
+            "Cache-Control": "private, max-age=0, no-store",
+        },
+    )

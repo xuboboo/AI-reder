@@ -324,3 +324,36 @@ while True:
 3. 首次对照核对时间、筛选总数和分页完成情况；日期按北京时间理解，ISO时间按各自时区转换。
 
 部署完成后，本文的网页下载地址为 `https://radar.ydsdoa.cn/soft/static/yingyongbao-api.md`；也可以直接发送这份Markdown文件。地址可达性需在生产部署后实测。
+
+### 可追溯证据
+
+每次响应都带 `evidence` 对象，指向本次核对表的**原始工作簿**（证据原文）：
+
+```json
+"evidence": {
+  "type": "operator_workbook",
+  "import_id": "1a5ac50b-...",
+  "sha256": "e9f4b7ae...",
+  "filename": "华军包名_应用宝核对结果_20261101.xlsx",
+  "checked_at": "2026-11-01T00:00:00Z",
+  "imported_at": "2026-11-01T23:31:10Z",
+  "content_url": "/api/v1/open/yingyongbao/imports/1a5ac50b-.../content"
+}
+```
+
+下载证据原文（API Key 鉴权，响应头 `X-Checksum-SHA256` 可直接校验）：
+
+```bash
+curl -s -H "X-API-Key: $KEY" -OJ \
+  "$BASE/api/v1/open/yingyongbao/imports/<snapshot-id>/content"
+```
+
+追溯链：
+
+1. **核对表行 / 事件** → `manual_import_id`（事件格式）或响应 `snapshot.id`
+2. → `evidence.sha256` / `evidence.filename`（导入归档，sha256 唯一）
+3. → `evidence.content_url` 下载原始 xlsx；sha256 与记录不一致时返回 409 `evidence_corrupt`
+4. 行内另有 `baseline_version` / `upstream_updated_on` / `status_text` / `detail_url`，可与应用宝详情页人工复核
+
+图标回填任务发现的版本变化事件同样保存详情页证据快照，可通过
+`/open/evidence/{evidence_id}` 查看元信息与原文。
