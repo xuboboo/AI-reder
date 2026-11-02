@@ -24,7 +24,15 @@ def ensure(condition, message):
         raise AssertionError(message)
 
 
-def validate_item(item, *, events, reference=None):
+def validate_item(item, *, events, reference=None, observations=None):
+    ensure('upstream_updated_on' in item, 'missing application store update time')
+    ensure(item['upstream_updated_on'] is None or isinstance(item['upstream_updated_on'],str),
+        'invalid application store update time')
+    if observations is not None:
+        row=observations.get((item['huajun_id'],item['package_name']))
+        ensure(row is not None, 'update time observation absent from snapshot workbook')
+        ensure(item['upstream_updated_on']==row['upstream_updated_on'],
+            'application store update time differs from snapshot workbook')
     def expected(hid):
         if reference is None:
             return page_type_for(hid)
@@ -37,6 +45,15 @@ def validate_item(item, *, events, reference=None):
     ensure(all(m['page_type'] == expected(m['huajun_id']) for m in mappings), 'per-ID page type mismatch')
     if events:
         ensure(item['listing']['huajun_mappings'] == mappings, 'nested event mappings mismatch')
+
+
+def read_workbook_evidence(client,evidence):
+    target=httpx.URL(urljoin(str(client.base_url),evidence['content_url']))
+    ensure((target.scheme,target.host,target.port)==(client.base_url.scheme,client.base_url.host,client.base_url.port),
+        'workbook evidence must use the same server')
+    source=client.get(target);source.raise_for_status()
+    ensure(hashlib.sha256(source.content).hexdigest()==evidence['sha256'],'workbook SHA256 mismatch')
+    return parse_daily_workbook(source.content)
 
 
 def main():
@@ -55,6 +72,12 @@ def main():
             snapshot = None
             reference = None
             revision = None
+            observations = None
+            workbooks = {}
+            def source_for(evidence):
+                if evidence['sha256'] not in workbooks:
+                    workbooks[evidence['sha256']]=read_workbook_evidence(client,evidence)
+                return workbooks[evidence['sha256']]
             for kind in ('checks', 'events'):
                 params = {'format': kind, 'limit': 2000}
                 if kind == 'checks' and args.full_checks:
@@ -72,14 +95,15 @@ def main():
                         raise ValueError('当前没有可供验证的已导入快照')
                     snapshot = snapshot or data['snapshot']['id']
                     ensure(data['snapshot']['id'] == snapshot, 'snapshot changed while paging')
+                    if observations is None:
+                        observed=source_for(data['evidence'])
+                        observations={(r['huajun_id'],r['package_name']):r for r in observed.rows}
+                        report.update(observation_source_sha256=observed.sha256,observation_rows=len(observations))
+                    ensure(data['evidence']['sha256']==report['observation_source_sha256'],
+                        'observation evidence changed while paging')
                     if snapshot and revision is None and data.get('mapping_revision'):
                         evidence=data['mapping_reference']
-                        target=httpx.URL(urljoin(str(client.base_url),evidence['content_url']))
-                        ensure((target.scheme,target.host,target.port)==(client.base_url.scheme,client.base_url.host,client.base_url.port),
-                            'mapping reference must use the same server')
-                        source=client.get(target);source.raise_for_status()
-                        ensure(hashlib.sha256(source.content).hexdigest()==evidence['sha256'],'reference SHA256 mismatch')
-                        parsed=parse_daily_workbook(source.content)
+                        parsed=source_for(evidence)
                         ensure(parsed.authoritative_mappings and parsed.mapping_revision==data['mapping_revision'],
                             'mapping revision differs from original complete workbook')
                         reference={(r['huajun_id'],r['package_name']):r for r in parsed.rows}
@@ -88,7 +112,7 @@ def main():
                     ensure(data.get('mapping_revision')==revision,'mapping revision changed while paging')
                     pages += 1
                     for item in data['items']:
-                        validate_item(item, events=kind == 'events',reference=reference)
+                        validate_item(item, events=kind == 'events',reference=reference,observations=observations)
                         ensure(item['id'] not in ids, 'duplicate record across pages')
                         ids.add(item['id'])
                         types[item['page_type']] += 1
@@ -99,7 +123,7 @@ def main():
                     params['cursor'] = data['next_cursor']
                 ensure(len(ids) == data['total'], 'incomplete page coverage')
                 report['checks'].append({'format': kind, 'snapshot_id': snapshot, 'rows': len(ids),
-                    'pages': pages, 'primary_page_type_counts': dict(types)})
+                    'pages': pages, 'primary_page_type_counts': dict(types), 'update_times_match_workbook':True})
         report['status'] = 'passed'
         code = 0
     except Exception as exc:

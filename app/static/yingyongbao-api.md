@@ -45,6 +45,7 @@ curl --fail-with-body --compressed --get 'https://radar.ydsdoa.cn/soft/api/v1/op
 | --- | --- |
 | `total` / `total_estimate` | 当前快照、当前格式及筛选范围的精确总数；后者为兼容字段，并非抽样估计 |
 | `items` | 本页数据；checks 是华军 ID × 包名核对行，events 是落库事件 |
+| `items[].upstream_updated_on` | 表中“应用宝更新时间”，字符串或null；checks、events、按包合并及华军ID筛选均返回。保留当前快照原表值，空值不补成核对或导入时间 |
 | `has_more` / `next_cursor` | 是否存在下一页及下一页游标；游标固定快照，翻页期间新导入不改变当前集合 |
 | `resume_cursor` | 本页处理成功后应保存的断点；未到末页时等于 next_cursor，末页等于 latest_cursor |
 | `latest_cursor` | 本响应快照的增量检查点，形如 yyb:批次ID；读完全部分页后才可提交它 |
@@ -57,6 +58,8 @@ curl --fail-with-body --compressed --get 'https://radar.ydsdoa.cn/soft/api/v1/op
 ## 4. 事件、版本和华军映射
 
 事件 id、created_at 来自 DiscoveryEvent，checked_at 保留原表核对时间，imported_at 是入库时间。原表只有日期时 checked_at 为当日零点，不伪造抓取时间。listing 的名称优先取当前目录，版本使用事件事实，不能拿当前目录版本覆盖历史事件版本。
+
+取应用宝上游更新时间请读取 `items[].upstream_updated_on`，例如 `"2026.10.29"`。它是原表文本，不保证包含时分秒或采用ISO格式；只提供日期时不推测具体时刻。`checked_at`是人工核对时间，`imported_at`是系统入库时间，`created_at`是事件落库时间。订正版复用旧事件时，事件ID及created_at保留，upstream_updated_on取订正版核对行的值；原事件时间不会被当成应用宝更新时间。
 
 版本比较先做 NFKC、去首尾空白和 v 前缀，再做版本等价判断。新旧版本相等不生成 store_version_changed；原表明确记录的同版本上游发布保留为 store_metadata_changed，changed_fields=[upstream_updated_on]。需要纯版本升级时传 event_type=store_version_changed。
 

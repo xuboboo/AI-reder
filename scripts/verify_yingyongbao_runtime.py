@@ -384,6 +384,7 @@ asyncio.run(main())
                 expect('actual_workbook_import_http',result.status_code==200,status=result.status_code,seconds=round(time.perf_counter()-started,3))
                 result.raise_for_status()
                 imported=result.json()['snapshot']
+                expected_update_times={(r['huajun_id'],r['package_name']):r['upstream_updated_on'] for r in actual_parsed.rows}
                 expect('actual_workbook_row_count',imported['summary']['rows']==len(actual_parsed.rows))
                 large_events=get({'format':'events','limit':2000})
                 expect('actual_events_reconcile',large_events['total']==imported['summary']['events_created']+imported['summary'].get('events_reused',0))
@@ -401,6 +402,9 @@ asyncio.run(main())
                     expect('deployment_cli_retry_is_idempotent',json.loads(repeated_cli.stdout)['duplicate'])
                 expect('actual_no_false_version_events',all(i['event_type']!='store_version_changed' or i['old_version']!=i['new_version'] for i in large_events['items']))
                 expect('actual_evidence_is_non_null',all(i['evidence_id']==imported['id'] for i in large_events['items']))
+                expect('actual_event_update_times_match_workbook',all('upstream_updated_on' in i
+                    and i['upstream_updated_on']==expected_update_times[(i['huajun_id'],i['package_name'])]
+                    for i in large_events['items']))
                 expect('actual_event_page_types_match_reference',all(
                     item['page_type']==page_type_for(item['huajun_id'])
                     and item['huajun_mappings']==item['listing']['huajun_mappings']
@@ -436,6 +440,9 @@ asyncio.run(main())
                     if cursor:
                         params['cursor']=cursor
                     page=get(params); pages+=1; total=page['total']
+                    if not all('upstream_updated_on' in item and item['upstream_updated_on']==
+                        expected_update_times[(item['huajun_id'],item['package_name'])] for item in page['items']):
+                        raise AssertionError('Application store update time differs from current workbook')
                     if not all(item['page_type']==page_type_for(item['huajun_id'])
                         and all(m['page_type']==page_type_for(m['huajun_id']) for m in item['huajun_mappings'])
                         for item in page['items']):
@@ -452,6 +459,7 @@ asyncio.run(main())
                 expect('actual_full_snapshot_paging_complete',len(ids)==total==len(actual_parsed.rows),
                     rows=len(ids),pages=pages,seconds=round(time.perf_counter()-started,3))
                 expect('actual_all_check_page_types_match_reference',True,rows=len(ids))
+                expect('actual_all_check_update_times_match_workbook',True,rows=len(ids))
                 report['actual_workbook']={'sha256':actual_parsed.sha256,'rows':total,'events':large_events['total'],
                     'summary':imported['summary']}
                 repeated=upload(actual,'repeat-source.xlsx'); repeated.raise_for_status()

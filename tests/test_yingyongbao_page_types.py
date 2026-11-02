@@ -74,7 +74,7 @@ def test_shipped_reference_matches_operator_counts_and_example_types():
 
 
 def test_deployment_verifier_rejects_shared_type_for_different_ids(mapped):
-    item={'huajun_id':'1','page_type':'安卓','huajun_ids':['1','2'],
+    item={'huajun_id':'1','page_type':'安卓','upstream_updated_on':None,'huajun_ids':['1','2'],
         'huajun_mappings':[{'huajun_id':'1','page_type':'安卓'},{'huajun_id':'2','page_type':'安卓'}]}
     with pytest.raises(AssertionError,match='per-ID'):
         validate_item(item,events=False)
