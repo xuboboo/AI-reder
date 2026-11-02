@@ -203,3 +203,33 @@ async def test_recheck_accepts_operator_imported_package(monkeypatch) -> None:
     assert captured.get("ok") is True
     assert parsed.version_claimed == "9.9"
 
+
+
+async def test_version_formatting_or_downgrade_does_not_announce(db_factory, monkeypatch, fake_collector) -> None:
+    """详情页 "V2.0.0" 与工作簿 "2.0.0" 同一版本、或详情版本更旧时，不播报、不写库。"""
+    monkeypatch.setattr(backfill, "SessionLocal", db_factory)
+    monkeypatch.setattr(
+        backfill, "store_snapshot",
+        lambda source, body, suffix=".html": SimpleNamespace(sha256="f" * 64, path="/tmp/e.html.gz"),
+    )
+
+    async def _no_announcement(session, listing, version) -> bool:
+        return False
+
+    monkeypatch.setattr(backfill, "_recent_same_entity_announcement", _no_announcement)
+    async with db_factory() as session:
+        session.add(_listing("com.fmt", version="2.0.0"))
+        session.add(_listing("com.down", version="2.0.0"))
+        await session.commit()
+    FakeCollector.responses = {
+        "com.fmt": ("https://pp.myapp.com/f.png", "V2.0.0"),  # 仅格式不同
+        "com.down": ("https://pp.myapp.com/d.png", "1.9"),    # 详情更旧
+    }
+    stats = await backfill.run(limit=10, dry_run=False, settings=__import__("app").config.get_settings())
+    assert stats["version_changes"] == 0, stats
+    async with db_factory() as session:
+        fmt = await session.scalar(select(StoreListing).where(StoreListing.store_item_id == "com.fmt"))
+        down = await session.scalar(select(StoreListing).where(StoreListing.store_item_id == "com.down"))
+        assert fmt.version_claimed == "2.0.0"
+        assert down.version_claimed == "2.0.0"
+        assert (await session.scalars(select(DiscoveryEvent))).all() == []
