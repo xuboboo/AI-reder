@@ -116,6 +116,10 @@ services:
 
   api:
     <<: *app-common
+    # Stable lease identity: a container-id hostname changes on every recreate,
+    # which made the previous container's source lease look remote for the full
+    # 300-minute window. See app/services/process_identity.py.
+    hostname: pc-software-radar-api
     # PROXY_TRUSTED_IPS must list ONLY the reverse proxy. With '*' uvicorn
     # trusts the first X-Forwarded-For entry from anyone, and Caddy appends the
     # real client IP after whatever the client sent: request.client.host then
@@ -197,6 +201,11 @@ services:
 
   collector-scheduler:
     <<: *app-common
+    # Stable lease identity across recreates (see app/services/process_identity.py).
+    hostname: pc-software-radar-collector-scheduler
+    # SIGTERM now triggers the cooperative drain (release leases, close RUNNING
+    # rows). Docker's default 10s can SIGKILL mid-drain; give it room.
+    stop_grace_period: 45s
     command: ["python", "-m", "app.scheduler"]
     depends_on:
       api:

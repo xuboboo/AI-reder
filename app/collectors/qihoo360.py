@@ -670,6 +670,11 @@ class Qihoo360Collector(BaseCollector):
         title_text = title_node.get_text(strip=True) if title_node else ""
         if not title_text or "404" in title_text[:12] or len(html) < 3000:
             raise CollectorError(f"soft-404 or empty baoku detail page: {detail_url}")
+        # 360 下架的 appid 仍留在列表页，详情页会 302 到站点通用 404 壳页：
+        # 约 7.5KB、标题是站点通用标题、没有 .soft-name 商品区块、正文无“版本”。
+        # 不先判死链，这些行会被当作“已核验但无版本”长期占用详情轮换预算。
+        if "/404.html" in detail_url or soup.select_one(".soft-name") is None:
+            raise CollectorError(f"soft-404 baoku shell page: {detail_url}")
 
         # Product name: the detail page carries .soft-name (fallback h1/title);
         # backfill/audit rows arrive with an empty base.name, so adopt it here.

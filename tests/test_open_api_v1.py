@@ -643,9 +643,47 @@ async def test_huajun_mappings_in_listing_detail_and_event(harness, client):
     item = next(row for row in result.json()["items"] if row["id"] == listing_id)
     assert item["huajun_mappings"] == detail.json()["huajun_mappings"]
 
-    for path in ("events", "targeted/updates"):
-        response = await client.get(f"{OPEN}/{path}", params={"source":"yingyongbao", "event_type":"store_version_changed"}, headers=auth_header(key))
-        assert response.status_code == 200
-        events = response.json()["items"]
-        assert events
-        assert all(e["listing"]["huajun_mappings"] == detail.json()["huajun_mappings"] for e in events)
+    # 定向监控流保持可用（运营名单仍覆盖应用宝条目）
+    response = await client.get(
+        f"{OPEN}/targeted/updates",
+        params={"source": "yingyongbao", "event_type": "store_version_changed"},
+        headers=auth_header(key),
+    )
+    assert response.status_code == 200
+    events = response.json()["items"]
+    assert events
+    assert all(e["listing"]["huajun_mappings"] == detail.json()["huajun_mappings"] for e in events)
+    # 全站事件流不再含应用宝（2026-11-02 拆分）
+    blocked = await client.get(
+        f"{OPEN}/events", params={"source": "yingyongbao"}, headers=auth_header(key)
+    )
+    assert blocked.status_code == 400
+    assert blocked.json()["detail"]["code"] == "source_not_in_catalog_stream"
+
+
+async def test_catalog_events_stream_excludes_yingyongbao(harness, client):
+    """全站事件流只含三个 PC 商店；应用宝数据完全走独立接口。"""
+    raw = await harness.seed_key(scopes=["catalog:read"])
+    async with harness.maker() as session:
+        listing = StoreListing(
+            id=str(uuid4()), source="yingyongbao", store_item_id="com.demo.yyb",
+            name="应用宝应用", normalized_name="应用宝应用", content_fingerprint="yyb",
+            is_active=True, first_seen_at=datetime.now(timezone.utc), last_seen_at=datetime.now(timezone.utc),
+            raw_metadata={"monitor_mode": "manual_import"},
+        )
+        session.add(listing)
+        await session.flush()
+        session.add(DiscoveryEvent(
+            id=str(uuid4()), listing_id=listing.id, event_type=EventType.STORE_VERSION_CHANGED,
+            old_version="1.0", new_version="2.0", changed_fields=["version_claimed"],
+            created_at=datetime.now(timezone.utc),
+        ))
+        await session.commit()
+    page = (await client.get(
+        f"{OPEN}/events", params={"event_type": "store_version_changed"}, headers=auth_header(raw),
+    )).json()
+    assert all(item["listing"]["source"] != "yingyongbao" for item in page["items"])
+    assert {item["listing"]["source"] for item in page["items"]} <= set(ACTIVE_SOURCE_KEYS) - {"yingyongbao"}
+    explicit = await client.get(f"{OPEN}/events", params={"source": "yingyongbao"}, headers=auth_header(raw))
+    assert explicit.status_code == 400
+    assert explicit.json()["detail"]["code"] == "source_not_in_catalog_stream"

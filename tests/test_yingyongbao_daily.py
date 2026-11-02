@@ -220,3 +220,217 @@ def enable_legacy_automatic_unit_paths(monkeypatch):
     from app.services import collector_runner
     monkeypatch.setattr(collector_runner, "settings", collector_runner.settings.model_copy(
         update={"yingyongbao_manual_import_only": False}))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [500, 2000])
+async def test_snapshot_api_limit_upper_bound_is_2000(db_session, limit):
+    """2026-11-01: 单次拉全上调用量上限从 500 放宽到 2000。"""
+    app = FastAPI()
+    app.include_router(router)
+
+    async def session_override():
+        yield db_session
+
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        ok = await client.get("/api/v1/open/yingyongbao", params={"limit": limit})
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["limit"] == limit
+        assert (await client.get("/api/v1/open/yingyongbao", params={"limit": 2001})).status_code == 422
+        assert (await client.get("/api/v1/open/yingyongbao", params={"limit": 0})).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_snapshot_api_cursor_incremental_reads(db_session):
+    """同事的通用增量读取器：latest_cursor 未变返回空集，新快照返回新数据。"""
+    await seed(db_session)
+    first, _ = await import_daily_workbook(db_session, workbook([record(), record("2")]), "first.xlsx")
+    await db_session.commit()
+    app = FastAPI()
+    app.include_router(router)
+
+    async def session_override():
+        yield db_session
+
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        page = (await client.get("/api/v1/open/yingyongbao", params={"updated_only": True, "limit": 10})).json()
+        assert page["latest_cursor"] == f"yyb:{first.id}"
+        assert page["resume_cursor"] == page["latest_cursor"]
+        assert page["has_more"] is False and page["next_cursor"] is None
+        assert len(page["items"]) == 2
+        caught = (await client.get(
+            "/api/v1/open/yingyongbao",
+            params={"updated_only": True, "cursor": page["latest_cursor"]},
+        )).json()
+        assert caught["items"] == [] and caught["total"] == 0
+        assert caught["latest_cursor"] == page["latest_cursor"]
+        second, _ = await import_daily_workbook(
+            db_session, workbook([record("3", version="3.0", baseline="2.0")], DAY + timedelta(days=1)), "second.xlsx",
+        )
+        await db_session.commit()
+        fresh = (await client.get(
+            "/api/v1/open/yingyongbao",
+            params={"updated_only": True, "cursor": page["latest_cursor"]},
+        )).json()
+        assert fresh["latest_cursor"] == f"yyb:{second.id}"
+        assert {row["huajun_id"] for row in fresh["items"]} == {"3"}
+        assert (await client.get("/api/v1/open/yingyongbao", params={"cursor": "bogus"})).status_code == 400
+        assert (await client.get("/api/v1/open/yingyongbao", params={"cursor": "yyb:not-a-uuid"})).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_snapshot_api_event_format_for_radar_consumers(db_session):
+    """format=events：把更新行映射成软件雷达事件格式，供通用调度台直接消费。"""
+    await seed(db_session)
+    first, _ = await import_daily_workbook(db_session, workbook([record(), record("2")]), "first.xlsx")
+    await db_session.commit()
+    app = FastAPI()
+    app.include_router(router)
+
+    async def session_override():
+        yield db_session
+
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        page = (await client.get(
+            "/api/v1/open/yingyongbao", params={"updated_only": True, "format": "events", "limit": 10},
+        )).json()
+        # 两条记录是同一个包 → 事件格式默认按包名合并
+        assert page["total"] == 1
+        item = page["items"][0]
+        assert item["huajun_ids"] == ["1", "2"]
+        assert item["event_type"] == "store_version_changed"
+        assert item["old_version"] == "1.0" and item["new_version"] == "2.0"
+        assert item["changed_fields"] == ["version_claimed"]
+        assert item["listing"]["source"] == "yingyongbao"
+        assert item["listing"]["huajun_mappings"][0]["huajun_id"] in {"1", "2"}
+        assert item["huajun_id"] in {"1", "2"}
+        assert page["latest_cursor"] == f"yyb:{first.id}"
+        caught = (await client.get(
+            "/api/v1/open/yingyongbao",
+            params={"updated_only": True, "format": "events", "cursor": page["latest_cursor"]},
+        )).json()
+        assert caught["items"] == [] and caught["latest_cursor"] == page["latest_cursor"]
+        checks = (await client.get("/api/v1/open/yingyongbao", params={"limit": 1})).json()
+        assert "event_type" not in checks["items"][0] and "huajun_id" in checks["items"][0]
+
+
+@pytest.mark.asyncio
+async def test_snapshot_api_exposes_traceable_workbook_evidence(db_session, tmp_path):
+    """追溯链：响应带 evidence；可下载归档工作簿并用 X-Checksum-SHA256 校验。"""
+    from app.config import get_settings
+
+    await seed(db_session)
+    content = b"fake-xlsx-evidence-bytes"
+    digest = hashlib.sha256(content).hexdigest()
+    wb = DailyWorkbook(digest, DAY, [record()])
+    batch, _ = await import_daily_workbook(db_session, wb, "evidence.xlsx")
+    await db_session.commit()
+    archive = tmp_path / "yingyongbao"
+    archive.mkdir(parents=True, exist_ok=True)
+    (archive / f"{digest}.xlsx").write_bytes(content)
+    settings = get_settings().model_copy(update={"import_dir": tmp_path})
+
+    app = FastAPI()
+    app.include_router(router)
+
+    async def session_override():
+        yield db_session
+
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    app.dependency_overrides[get_settings] = lambda: settings
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        page = (await client.get("/api/v1/open/yingyongbao", params={"updated_only": True})).json()
+        evidence = page["evidence"]
+        assert evidence["type"] == "operator_workbook"
+        assert evidence["import_id"] == batch.id and evidence["sha256"] == digest
+        assert evidence["content_url"].endswith(f"/imports/{batch.id}/content")
+        events = (await client.get("/api/v1/open/yingyongbao", params={"updated_only": True, "format": "events"})).json()
+        assert events["items"][0]["manual_import_id"] == batch.id
+        downloaded = await client.get(evidence["content_url"])
+        assert downloaded.status_code == 200, downloaded.text
+        assert downloaded.content == content
+        assert downloaded.headers["x-checksum-sha256"] == digest
+        assert "attachment" in downloaded.headers["content-disposition"]
+        missing = await client.get("/api/v1/open/yingyongbao/imports/does-not-exist/content")
+        assert missing.status_code == 404
+        (archive / f"{digest}.xlsx").write_bytes(b"tampered")
+        corrupt = await client.get(evidence["content_url"])
+        assert corrupt.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_snapshot_api_tolerates_suffix_glued_into_format(db_session):
+    """第三方工作台把 /targeted/updates 拼进 format 时仍按 events 处理，不 422。"""
+    await seed(db_session)
+    await import_daily_workbook(db_session, workbook([record()]), "first.xlsx")
+    await db_session.commit()
+    app = FastAPI()
+    app.include_router(router)
+
+    async def session_override():
+        yield db_session
+
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        page = (await client.get("/api/v1/open/yingyongbao", params={
+            "updated_only": True, "limit": 2000, "format": "events/targeted/updates",
+            "event_type": "store_version_changed", "offset": 0,
+        })).json()
+        assert page["total"] == 1
+        assert page["items"][0]["event_type"] == "store_version_changed"
+        bad = await client.get("/api/v1/open/yingyongbao", params={"format": "xml"})
+        assert bad.status_code == 400
+        assert bad.json()["detail"]["code"] == "invalid_format"
+
+
+@pytest.mark.asyncio
+async def test_snapshot_api_dedupes_multi_huajun_mappings_per_package(db_session):
+    """一个包名映射多个华军ID时，事件格式默认合并，并给出全部华军ID。"""
+    await seed(db_session)
+    rows = [
+        record("1", package="com.same"), record("2", package="com.same"),
+        record("3", package="com.same"), record("4", package="com.other"),
+    ]
+    await import_daily_workbook(db_session, workbook(rows), "first.xlsx")
+    await db_session.commit()
+    app = FastAPI()
+    app.include_router(router)
+
+    async def session_override():
+        yield db_session
+
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        events = (await client.get("/api/v1/open/yingyongbao", params={"format": "events", "limit": 50})).json()
+        assert events["total"] == 2
+        same = next(item for item in events["items"] if item["package_name"] == "com.same")
+        assert same["huajun_ids"] == ["1", "2", "3"]
+        assert {m["huajun_id"] for m in same["listing"]["huajun_mappings"]} == {"1", "2", "3"}
+        checks = (await client.get("/api/v1/open/yingyongbao", params={"limit": 50})).json()
+        assert checks["total"] == 4
+        deduped = (await client.get(
+            "/api/v1/open/yingyongbao", params={"dedupe": "package", "limit": 50},
+        )).json()
+        assert deduped["total"] == 2
+        merged = next(item for item in deduped["items"] if item["package_name"] == "com.same")
+        assert merged["huajun_ids"] == ["1", "2", "3"]
+        raw = (await client.get(
+            "/api/v1/open/yingyongbao", params={"dedupe": "none", "limit": 50},
+        )).json()
+        assert raw["total"] == 4
+        p1 = (await client.get(
+            "/api/v1/open/yingyongbao", params={"dedupe": "package", "limit": 1, "offset": 0},
+        )).json()
+        p2 = (await client.get(
+            "/api/v1/open/yingyongbao", params={"dedupe": "package", "limit": 1, "offset": 1},
+        )).json()
+        assert p1["items"][0]["package_name"] != p2["items"][0]["package_name"]

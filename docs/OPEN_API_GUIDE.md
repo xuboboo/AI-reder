@@ -8,7 +8,7 @@
 
 ## 应用宝每日快速更新（独立接口）
 
-`GET /api/v1/open/yingyongbao?updated_only=true` 读取最新人工导入的应用宝更新数据，复用 `catalog:read` API Key。支持 `huajun_id`、`package_name`、`check_date`、`status` 过滤，`limit` 最大500。响应包含核对时间、入库时间、版本号、华军映射和快照ID；翻页传 `import_id=snapshot.id` 固定快照。
+`GET /api/v1/open/yingyongbao?updated_only=true` 读取最新人工导入的应用宝更新数据，复用 `catalog:read` API Key。支持 `huajun_id`、`package_name`、`check_date`、`status` 过滤，`limit` 最大2000。响应包含核对时间、入库时间、版本号、华军映射和快照ID；翻页传 `import_id=snapshot.id` 固定快照；增量读取保存 `latest_cursor`（`yyb:<snapshot-id>`）并在下次请求带 `cursor`，快照未变时返回空 items；`format=events` 可把更新行映射为软件雷达事件格式（含华军ID）。
 
 每日在“软件动态”上传全量核对表，入库后直接出现在“版本更新”。“今日有更新”也包含版本号未变的上游页面更新，不能全部视为版本升级。[每日导入及完整调用说明](yingyongbao-api.md)。
 
@@ -139,6 +139,8 @@ curl --fail-with-body --get "$RADAR_BASE/api/v1/open/events" \
   --data-urlencode 'event_types=store_version_changed' \
   --data-urlencode 'cursor=start' --data-urlencode 'limit=500'
 ```
+
+> 应用宝（Yingyongbao）**不在**这条事件流中：它是运营者人工导入的移动应用数据，字段口径与 PC 目录不同，统一走独立接口 `/api/v1/open/yingyongbao`；向本接口传 `source=yingyongbao` 会返回 400 `source_not_in_catalog_stream`。
 
 每页最多 500 条，两类事件合并按 created_at、id 升序，不是每类各返回 500 条。处理整页成功后保存 resume_cursor；has_more=true 时保持两个 event_types 不变并用该断点立即拉下一页。has_more=false 时结束本轮，下次仍用同一断点；空页保持断点不变。每个事件的 event_type 表示其具体类型。
 

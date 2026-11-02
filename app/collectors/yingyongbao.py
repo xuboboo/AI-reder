@@ -2,6 +2,7 @@
 from __future__ import annotations
 import asyncio
 import gzip
+import time
 import urllib.robotparser
 from urllib.parse import urlsplit
 import json
@@ -47,6 +48,32 @@ class YingyongbaoCollector(BaseCollector):
         async with SessionLocal() as session:
             await impose_cooldown(session, self.source, seconds)
 
+    async def _universe_ids(self) -> set[str]:
+        """可请求的包集合：curated 清单 ∪ 运营者已导入的应用宝条目。
+
+        清单是 2026-10-28 的固定快照，运营者每天都在导入新包；沿用“只请求
+        运营者 curated 过的包”的安全边界，同时允许边界随导入自动扩大。
+        结果缓存 10 分钟，避免每个请求都查一次数据库。
+        """
+        now = time.monotonic()
+        if getattr(self, "_universe_cache_at", 0) and now - self._universe_cache_at < 600:
+            return self._universe_cache
+        ids = {app["store_item_id"] for app in self.load_manifest()}
+        from app.db import SessionLocal
+        from sqlalchemy import select
+        from app.models import StoreListing
+        async with SessionLocal() as session:
+            rows = await session.execute(
+                select(StoreListing.store_item_id).where(
+                    StoreListing.source == "yingyongbao",
+                    StoreListing.is_active.is_(True),
+                )
+            )
+            ids |= set(rows.scalars().all())
+        self._universe_cache = ids
+        self._universe_cache_at = now
+        return ids
+
     async def _allowed_by_robots(self, url):
         if not self._robots_checked:
             await self._reserve()
@@ -65,7 +92,7 @@ class YingyongbaoCollector(BaseCollector):
         parsed = urlsplit(url)
         if method != "GET" or parsed.scheme != "https" or parsed.netloc != "sj.qq.com" or not re.fullmatch(r"/appdetail/[A-Za-z0-9_.]+", parsed.path) or parsed.query or parsed.fragment:
             raise CollectorError("Request outside curated application detail scope")
-        if parsed.path.removeprefix("/appdetail/") not in {app["store_item_id"] for app in self.load_manifest()}:
+        if parsed.path.removeprefix("/appdetail/") not in await self._universe_ids():
             raise CollectorError("Application is not in the curated universe")
         if not await self._allowed_by_robots(url):
             raise CollectorError("Application detail forbidden by robots policy")
@@ -146,11 +173,18 @@ class YingyongbaoCollector(BaseCollector):
         base.raw_metadata["detail_verified"] = True
         return base
 
+    def _item_for_listing(self, listing) -> CollectedItem:
+        """运营者导入条目的基础项（清单快照之外的包走这条路径）。"""
+        return CollectedItem(source=self.source, store_item_id=listing.store_item_id,
+            name=listing.name or "", detail_url=listing.detail_url, os_claimed="Android",
+            raw_metadata={**(listing.raw_metadata or {})})
+
     async def fetch_detail_for_recheck(self, listing):
         rows = {app["store_item_id"]: app for app in self.load_manifest()}
-        if listing.store_item_id not in rows:
-            raise CollectorError("Application removed from curated universe")
-        base = self.item_from_manifest(rows[listing.store_item_id])
+        if listing.store_item_id in rows:
+            base = self.item_from_manifest(rows[listing.store_item_id])
+        else:
+            base = self._item_for_listing(listing)
         response = await self.fetch(base.detail_url)
         return response, self.parse_detail_page(response.text, str(response.url), base)
 

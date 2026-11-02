@@ -51,6 +51,11 @@ class Settings(BaseSettings):
         return value
 
     app_name: str = "PC Software Radar"
+    # Day bucketing for "today" counters and the 14-day trend chart. The
+    # containers and PostgreSQL run in UTC, so an explicit display zone is
+    # required: without it, Beijing 00:00-08:00 events fall into the previous
+    # chart bar and the newest bar lags the operator's calendar day.
+    app_timezone: str = "Asia/Shanghai"
     app_version: str = __version__
     environment: str = "development"
     database_url: str = "sqlite+aiosqlite:///./data/radar.db"
