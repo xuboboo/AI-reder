@@ -366,17 +366,18 @@ async def daily_checks(
         raise HTTPException(409,detail={'code':'mapping_revision_changed',
             'message':'华军ID和页面类型已订正，请清除旧游标，从最新快照重新同步',
             'mapping_revision':authority.summary.get('mapping_revision')})
+    invalid_pairs = []
     if batch and not authority:
         try:
             pairs = (await session.execute(select(YingyongbaoCheck.huajun_id,
                 YingyongbaoCheck.package_name).where(YingyongbaoCheck.import_id == batch.id))).all()
-            invalid = any(mapping_pair_valid(hid, package) is False for hid, package in pairs)
+            # 基线确认错误的映射按行剔除并随响应警告，接口保持可用；
+            # 订正版导入后（出现 authority）该剔除逻辑自动让位。
+            invalid_pairs = [(hid, package) for hid, package in pairs
+                if mapping_pair_valid(hid, package) is False]
         except PageTypeRegistryError:
             raise HTTPException(503, detail={'code':'page_type_registry_unavailable',
                 'message':'华军映射基线不可用，请联系管理员'}) from None
-        if invalid:
-            raise HTTPException(409, detail={'code':'mapping_correction_required',
-                'message':'当前快照含已确认错误的华军映射，请先导入已补填的完整订正版'})
     def envelope(items, total, next_token=None):
         result = {**offset_page(items, total, limit, offset, latest),
                 "format": format_kind, "schema_version": "3" if revision else "2", "total_estimate": total,
@@ -385,7 +386,9 @@ async def daily_checks(
                 "next_cursor": next_token, "has_more": next_token is not None,
                 "resume_cursor": next_token or latest,
                 "snapshot": ImportOut.model_validate(batch) if batch else None,
-                "evidence": _evidence_block(batch, root) if batch else None}
+                "evidence": _evidence_block(batch, root) if batch else None,
+                "mapping_warnings": {"invalid_pairs_excluded": len(invalid_pairs),
+                    "note": "已剔除基线确认错误的华军映射，导入完整订正版后自动恢复"} if invalid_pairs else None}
         if format_kind == "events":
             result["summary"] = {"events_available": total,
                 "events_created_at_import": batch.summary.get("events_created", 0) if batch else 0,
@@ -407,6 +410,8 @@ async def daily_checks(
         conditions.append(YingyongbaoCheck.status == status)
     if only_updates or format_kind == "events":
         conditions.append(YingyongbaoCheck.status == "updated")
+    if invalid_pairs:
+        conditions.append(tuple_(YingyongbaoCheck.huajun_id, YingyongbaoCheck.package_name).not_in(invalid_pairs))
     if format_kind == "events":
         # Read stored facts; check rows are mapping/evidence, not new events.
         # Scoring uses the immutable snapshot names, never mutable catalog names.
