@@ -14,7 +14,10 @@ RUN apt-get update \
 
 # Complete, exact Python 3.12 runtime pins; test packages live in requirements-dev.txt.
 COPY requirements.txt requirements.lock.txt ./
-RUN pip install --no-cache-dir --no-deps -r requirements.lock.txt && pip check
+# PIP_INDEX_URL is overridable at build time so mirrors can be used where the
+# default index is slow or unreachable (e.g. --build-arg PIP_INDEX_URL=...).
+ARG PIP_INDEX_URL=https://pypi.org/simple
+RUN pip install --no-cache-dir --no-deps -i "$PIP_INDEX_URL" -r requirements.lock.txt && pip check
 
 # Allowlist runtime assets. Even newly created development/secret files cannot
 # accidentally enter a layer through a broad COPY . . operation.
