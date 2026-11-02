@@ -300,8 +300,10 @@ async def test_snapshot_api_event_format_for_radar_consumers(db_session):
         page = (await client.get(
             "/api/v1/open/yingyongbao", params={"updated_only": True, "format": "events", "limit": 10},
         )).json()
-        assert page["total"] == 2
+        # 两条记录是同一个包 → 事件格式默认按包名合并
+        assert page["total"] == 1
         item = page["items"][0]
+        assert item["huajun_ids"] == ["1", "2"]
         assert item["event_type"] == "store_version_changed"
         assert item["old_version"] == "1.0" and item["new_version"] == "2.0"
         assert item["changed_fields"] == ["version_claimed"]
@@ -387,3 +389,48 @@ async def test_snapshot_api_tolerates_suffix_glued_into_format(db_session):
         bad = await client.get("/api/v1/open/yingyongbao", params={"format": "xml"})
         assert bad.status_code == 400
         assert bad.json()["detail"]["code"] == "invalid_format"
+
+
+@pytest.mark.asyncio
+async def test_snapshot_api_dedupes_multi_huajun_mappings_per_package(db_session):
+    """一个包名映射多个华军ID时，事件格式默认合并，并给出全部华军ID。"""
+    await seed(db_session)
+    rows = [
+        record("1", package="com.same"), record("2", package="com.same"),
+        record("3", package="com.same"), record("4", package="com.other"),
+    ]
+    await import_daily_workbook(db_session, workbook(rows), "first.xlsx")
+    await db_session.commit()
+    app = FastAPI()
+    app.include_router(router)
+
+    async def session_override():
+        yield db_session
+
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        events = (await client.get("/api/v1/open/yingyongbao", params={"format": "events", "limit": 50})).json()
+        assert events["total"] == 2
+        same = next(item for item in events["items"] if item["package_name"] == "com.same")
+        assert same["huajun_ids"] == ["1", "2", "3"]
+        assert {m["huajun_id"] for m in same["listing"]["huajun_mappings"]} == {"1", "2", "3"}
+        checks = (await client.get("/api/v1/open/yingyongbao", params={"limit": 50})).json()
+        assert checks["total"] == 4
+        deduped = (await client.get(
+            "/api/v1/open/yingyongbao", params={"dedupe": "package", "limit": 50},
+        )).json()
+        assert deduped["total"] == 2
+        merged = next(item for item in deduped["items"] if item["package_name"] == "com.same")
+        assert merged["huajun_ids"] == ["1", "2", "3"]
+        raw = (await client.get(
+            "/api/v1/open/yingyongbao", params={"dedupe": "none", "limit": 50},
+        )).json()
+        assert raw["total"] == 4
+        p1 = (await client.get(
+            "/api/v1/open/yingyongbao", params={"dedupe": "package", "limit": 1, "offset": 0},
+        )).json()
+        p2 = (await client.get(
+            "/api/v1/open/yingyongbao", params={"dedupe": "package", "limit": 1, "offset": 1},
+        )).json()
+        assert p1["items"][0]["package_name"] != p2["items"][0]["package_name"]

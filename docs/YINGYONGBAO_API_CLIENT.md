@@ -70,6 +70,7 @@ print(json.dumps(page, ensure_ascii=False, indent=2))
 | `limit` | integer，默认100 | 每页1–2000条 |
 | `offset` | integer，默认0 | 从0开始的偏移量，范围0～9223372036854775807，超出返回422 |
 | `cursor` | string，可选，最长200字符 | 增量游标，取上次响应的 `latest_cursor`（格式 `yyb:<snapshot-id>`）；快照未变时返回空 items 表示已追平，有新导入批次时返回该批次数据；非法值返回400 `invalid_cursor` |
+| `dedupe` | string，默认auto | `package`=按包名合并（同一应用映射多个华军ID时只返回一行，并用 `huajun_ids` 给出全部华军ID）；`none`=逐行返回；`auto`=事件格式默认按包名合并、核对表格式保持逐行 |
 | `format` | string，默认checks | `checks`=核对表行（默认）；`events`=软件雷达事件格式（items 含 event_type/old_version/new_version/changed_fields/created_at/listing，只返回 status=updated 的行，另带 huajun_id 等华军字段），供通用更新调度台直接消费。兼容第三方工作台把路径后缀拼进该参数（如 `events/targeted/updates` 只取第一段），未知值返回400 `invalid_format` |
 
 可组合筛选，条件取交集。`updated_only=true&status=unchanged` 会得到空记录集。`import_id` 与 `check_date` 同时提供时必须匹配同一批次，否则404。
@@ -357,3 +358,23 @@ curl -s -H "X-API-Key: $KEY" -OJ \
 
 图标回填任务发现的版本变化事件同样保存详情页证据快照，可通过
 `/open/evidence/{evidence_id}` 查看元信息与原文。
+
+
+### 同一应用的多个华军映射（去重）
+
+核对表是「华军ID × 包名」粒度：一个应用包可能映射多个华军ID
+（例如 `cn.gov.tax.its` 映射 6 个、`com.deepseek.chat` 映射 19 个）。
+直接按行读取会把同一次更新重复返回给下游。
+
+- `format=events` **默认按包名合并**：一条更新=一个应用，`huajun_ids` 列出全部华军ID，
+  `listing.huajun_mappings` 给出完整映射；需要逐行时传 `dedupe=none`
+- 核对表格式默认逐行，需要合并时传 `dedupe=package`（每行带 `huajun_ids`）
+
+```bash
+# 自动化推荐：每个应用一条，含全部华军ID
+curl -s -H "X-API-Key: $KEY" \
+  "$BASE/api/v1/open/yingyongbao?updated_only=true&limit=2000&format=events"
+# → total=115（同一批 183 行按包名合并后），items[].huajun_ids 为完整华军ID列表
+```
+
+分页在合并后的集合上进行：`total` 是去重后的条数，`offset/limit` 翻页不重不漏。
