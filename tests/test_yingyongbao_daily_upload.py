@@ -71,7 +71,8 @@ async def test_real_auth_upload_api_and_version_activity(harness, client):
     assert events.status_code == 200
     assert events.json()[0]['manual_import_id'] == data['snapshot']['id']
     opened = await client.get('/api/v1/open/events',params={'source':'yingyongbao'},headers=auth_header(read_key))
-    assert opened.json()['items'][0]['manual_import_id'] == data['snapshot']['id']
+    assert opened.status_code == 400
+    assert opened.json()['detail']['code'] == 'source_not_in_catalog_stream'
     repeat = await client.post('/api/v1/yingyongbao/imports',files={'file':('daily.xlsx',payload)},headers=headers)
     assert repeat.json()['duplicate'] is True
     invalid = await client.post('/api/v1/yingyongbao/imports',files={'file':('bad.xlsx',xlsx_bytes(conflicting=True))},headers=headers)

@@ -71,6 +71,13 @@ from app.timeutil import ensure_utc, utcnow
 
 router = APIRouter(prefix="/api/v1/open", tags=["open-data"])
 
+# 全站事件流只覆盖三个 PC 商店；应用宝是运营者人工导入的移动应用数据，
+# 字段口径与 PC 目录不同，统一走独立接口 /api/v1/open/yingyongbao，
+# 避免两套数据混在同一条事件流里（2026-11-02 按运营方要求拆开）。
+CATALOG_EVENT_SOURCE_KEYS = tuple(
+    source for source in ACTIVE_SOURCE_KEYS if source != "yingyongbao"
+)
+
 _PAGE_SESSION = Annotated[AsyncSession, Depends(get_session)]
 _KEY = Annotated[ApiKey, Depends(get_open_api_key)]
 _SETTINGS = Annotated[Settings, Depends(get_settings)]
@@ -245,17 +252,25 @@ async def open_events(
     offset: Annotated[int, Query(ge=0)] = 0,
     cursor: str | None = None,
 ) -> dict:
-    """Discovery timeline for the shared catalog (store events only).
+    """Discovery timeline for the shared PC catalog (three store sources only).
 
     The stream is a historical ledger: events on delisted (is_active=false)
     listings stay visible — the ``store_disappeared`` tombstones are exactly
     how consumers learn an item ended — so only ``source in
-    ACTIVE_SOURCE_KEYS`` applies here. The listing/detail endpoints are the
-    ones restricted to active entries. Per-workspace monitor-library events
-    are private to the internal API and never appear here.
+    CATALOG_EVENT_SOURCE_KEYS`` applies here. Yingyongbao (operator-imported
+    mobile data) is deliberately excluded; use /api/v1/open/yingyongbao for
+    it. The listing/detail endpoints are the ones restricted to active
+    entries. Per-workspace monitor-library events are private to the internal
+    API and never appear here.
     """
     _check_source(source)
-    conditions = [StoreListing.source.in_(ACTIVE_SOURCE_KEYS)]
+    if source == "yingyongbao":
+        raise _error(
+            400,
+            "source_not_in_catalog_stream",
+            "应用宝数据不在全站事件流中，请使用 /api/v1/open/yingyongbao 接口",
+        )
+    conditions = [StoreListing.source.in_(CATALOG_EVENT_SOURCE_KEYS)]
     if source:
         conditions.append(StoreListing.source == source)
     kinds = selected_event_types(event_type, event_types)

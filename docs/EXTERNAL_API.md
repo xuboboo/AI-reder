@@ -430,7 +430,7 @@ X-RateLimit-Remaining: 194
 
 ### 5.6 `GET /api/v1/open/events` —— 全局事件流（增量游标）
 
-全平台目录事件的时间线，是**历史事实账本**：已下架条目的事件保持可见——`store_disappeared`（tombstone）正是消费方得知条目终结的唯一渠道。参数与增量消费配方见第 8 节。
+三个 PC 商店（腾讯/360/联想）目录事件的时间线——应用宝为人工导入数据，走独立接口 `/api/v1/open/yingyongbao`，不在本流中。这是**历史事实账本**：已下架条目的事件保持可见——`store_disappeared`（tombstone）正是消费方得知条目终结的唯一渠道。参数与增量消费配方见第 8 节。
 
 **参数（query）**
 

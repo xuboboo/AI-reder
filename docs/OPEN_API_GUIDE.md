@@ -140,6 +140,8 @@ curl --fail-with-body --get "$RADAR_BASE/api/v1/open/events" \
   --data-urlencode 'cursor=start' --data-urlencode 'limit=500'
 ```
 
+> 应用宝（Yingyongbao）**不在**这条事件流中：它是运营者人工导入的移动应用数据，字段口径与 PC 目录不同，统一走独立接口 `/api/v1/open/yingyongbao`；向本接口传 `source=yingyongbao` 会返回 400 `source_not_in_catalog_stream`。
+
 每页最多 500 条，两类事件合并按 created_at、id 升序，不是每类各返回 500 条。处理整页成功后保存 resume_cursor；has_more=true 时保持两个 event_types 不变并用该断点立即拉下一页。has_more=false 时结束本轮，下次仍用同一断点；空页保持断点不变。每个事件的 event_type 表示其具体类型。
 
 自动分页、写入调用方 SQLite 和下次增量续拉：
