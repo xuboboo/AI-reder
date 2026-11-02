@@ -29,9 +29,9 @@ import uuid
 from datetime import timedelta
 
 from sqlalchemy import select
-from app.algorithms.versions import versions_equal
 from app.services.yingyongbao_daily import daily_version
 
+from app.algorithms.versions import version_is_newer, versions_equal
 from app.collectors.base import CollectorError, SourceHTTPError
 from app.collectors.yingyongbao import YingyongbaoCollector
 from app.db import SessionLocal
@@ -185,11 +185,19 @@ async def run(*, limit: int, dry_run: bool, settings=None) -> dict:
             if parsed.icon_url and parsed.icon_url != icon_before:
                 listing.icon_url = parsed.icon_url
                 stats["icons_set"] += 1
+            # 详情页常把版本写成 "V1.4.10"，工作簿是 "1.4.10"：必须归一化后
+            # 比较，只有真正更新的版本才写库并播报，否则图标回填会制造假更新
+            # （1.4.10 -> V1.4.10），并与每日导入互相翻转、反复播报。
+            incoming = (parsed.version_claimed or "").strip()
+            old_version = listing.version_claimed
             version_changed = bool(
-                parsed.version_claimed
-                and listing.version_claimed
-                and not versions_equal(daily_version(parsed.version_claimed), daily_version(listing.version_claimed))
+                incoming
+                and old_version
+                and not versions_equal(daily_version(incoming), daily_version(old_version))
+                and version_is_newer(daily_version(incoming), daily_version(old_version))
             )
+            # 注意：clean_version 会剥掉尾部括号（1.2.3(456) -> 1.2.3(456），
+            # 只能用于比较，不能用于写回存储的版本号。
             listing.detail_verified_at = now
             listing.raw_metadata = {
                 **(listing.raw_metadata or {}),
@@ -202,15 +210,15 @@ async def run(*, limit: int, dry_run: bool, settings=None) -> dict:
                             id=str(uuid.uuid4()),
                             listing_id=listing.id,
                             event_type=EventType.STORE_VERSION_CHANGED,
-                            old_version=listing.version_claimed,
-                            new_version=parsed.version_claimed,
+                            old_version=old_version,
+                            new_version=incoming,
                             changed_fields=["version_claimed"],
                             created_at=now,
                             evidence_snapshot_id=evidence_id,
                         )
                     )
                     stats["version_changes"] += 1
-                listing.version_claimed = parsed.version_claimed.strip()
+                listing.version_claimed = incoming
             await session.commit()
             if index % 10 == 0:
                 print(

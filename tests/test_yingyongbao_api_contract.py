@@ -14,6 +14,11 @@ from app.services.yingyongbao_daily import import_daily_workbook
 from app.timeutil import ensure_utc
 
 
+def test_version_normalization_preserves_build_parentheses():
+    from app.services.yingyongbao_daily import daily_version
+    assert daily_version(' Ｖ１.２.３(456) ') == '1.2.3(456)'
+
+
 @pytest.fixture
 async def client(db_session):
     app = FastAPI()

@@ -24,7 +24,7 @@ from openpyxl.xml import DEFUSEDXML
 from sqlalchemy import and_, insert, or_, select, text
 from rapidfuzz.fuzz import ratio
 
-from app.algorithms.versions import clean_version, version_is_newer, versions_equal
+from app.algorithms.versions import version_is_newer, versions_equal
 from app.models import (
     DiscoveryEvent,
     EventType,
@@ -45,7 +45,12 @@ MAX_BYTES = 20 * 1024 * 1024
 
 
 def daily_version(value):
-    return clean_version(unicodedata.normalize("NFKC", value)) if value else None
+    if not value:
+        return None
+    text = unicodedata.normalize("NFKC", value).strip()
+    # Normalize formatting without trimming a real build suffix such as (456).
+    text = re.sub(r"^[vV](?=[\d.:#\-\s])\s*[:#\-]?\s*", "", text).strip()
+    return text or None
 
 
 def mapping_quality(record) -> dict:
