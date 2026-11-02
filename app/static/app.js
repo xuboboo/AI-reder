@@ -626,17 +626,22 @@ async function importYingyongbaoDaily(file) {
     const data = await api('/yingyongbao/imports', {method:'POST', body:form});
     const summary = data.snapshot.summary;
     const created = data.duplicate ? 0 : summary.events_created;
-    result.textContent = `${data.duplicate ? '此表已导入，未重复生成动态' : '导入完成'}：${summary.rows} 条核对记录，${summary.packages} 个应用，本次新增 ${created} 条版本更新。核对时间：${formatDate(data.snapshot.checked_at)}。`;
+    const hasBreakdown = Number.isInteger(summary.version_events_created) && Number.isInteger(summary.metadata_events_created);
+    const versions = data.duplicate ? 0 : summary.version_events_created;
+    const metadata = data.duplicate ? 0 : summary.metadata_events_created;
+    const createdText = `${created} 条动态${hasBreakdown ? `（${versions} 条版本更新，${metadata} 条同版本上游更新）` : ''}`;
+    result.textContent = `${data.duplicate ? '此表已导入，未重复生成动态' : '导入完成'}：${summary.rows} 条核对记录，${summary.packages} 个应用，本次新增 ${createdText}。核对时间：${formatDate(data.snapshot.checked_at)}。`;
     $('#events-source').value = 'yingyongbao';
-    $('#events-type').value = 'store_version_changed';
+    $('#events-type').value = '';
+    $('#events-important-only').checked = false;
     $('#events-query').value = ''; $('#events-range').value = '';
     try {
-      await loadEvents();
+      if (await loadEvents() === false) throw new Error('动态列表未能刷新，请重试');
     } catch (error) {
       toast('数据已入库，动态刷新失败', `请点击刷新查看：${error.message}`, 'error');
       return;
     }
-    toast('应用宝核对表已入库', data.duplicate ? '同一份表不会重复生成动态' : `新增 ${summary.events_created} 条版本更新`, 'success');
+    toast('应用宝核对表已入库', data.duplicate ? '同一份表不会重复生成动态' : `新增 ${createdText}`, 'success');
   } catch (error) {
     result.textContent = `导入失败：${error.message}`;
     toast('应用宝导入失败', error.message, 'error');
@@ -671,7 +676,7 @@ async function loadEvents(keepPage = false) {
   });
   try {
     const rows = await api(`/events?${params}`);
-    if (request !== eventsRequest) return;
+    if (request !== eventsRequest) return false;
     state.events = rows.slice(0, EVENTS_PAGE_SIZE); renderEventsTable();
     eventsLastGoodOffset = offset;
     eventsLastGoodHasNext = rows.length > EVENTS_PAGE_SIZE;
@@ -679,8 +684,9 @@ async function loadEvents(keepPage = false) {
     $('#events-page').textContent = `第 ${Math.floor(offset / EVENTS_PAGE_SIZE)+1} 页`;
     $('#events-prev').disabled = offset === 0;
     $('#events-next').disabled = rows.length <= EVENTS_PAGE_SIZE;
+    return true;
   } catch (error) {
-    if (request !== eventsRequest) return;
+    if (request !== eventsRequest) return false;
     // 失败时回到上一张成功渲染的页并恢复双按钮：offset 停在失败页会让
     // 页码标签失真，且用户重试「下一页」会跳过这页（此前下一页还被
     // 永久禁用，只能靠上一页或刷新逃生）。重置加载的 lastGood 已在
@@ -695,6 +701,7 @@ async function loadEvents(keepPage = false) {
     $('#events-page').textContent = `第 ${Math.floor(eventsOffset / EVENTS_PAGE_SIZE)+1} 页`;
     $('#events-prev').disabled = eventsOffset === 0;
     $('#events-next').disabled = !eventsLastGoodHasNext;
+    return false;
   }
 }
 async function loadVersionCandidates() {

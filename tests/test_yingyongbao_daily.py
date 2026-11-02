@@ -43,6 +43,8 @@ async def test_daily_import_catalog_events_multiple_ids_and_idempotency(db_sessi
     assert not duplicate
     assert batch.summary["rows"] == 2 and batch.summary["packages"] == 1
     assert batch.summary["events_created"] == 1
+    assert batch.summary["version_events_created"] == 1
+    assert batch.summary["metadata_events_created"] == 0
     row = await db_session.scalar(select(StoreListing))
     assert row.version_claimed == "2.0" and row.detail_verified_at is None
     assert len(row.huajun_mappings) == 2

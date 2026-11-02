@@ -192,7 +192,7 @@
 
         <section class="page" data-page-panel="events">
           <div class="page-heading compact"><div><span class="eyebrow">动态追踪</span><h1>软件动态</h1><p>优先查看新软件和版本更新；其他目录变动可切换查看。</p></div><div class="heading-actions owner-only"><button class="button primary" id="yingyongbao-import">导入应用宝核对表</button><input type="file" id="yingyongbao-file" accept=".xlsx" hidden></div></div>
-          <p class="data-note owner-only" id="yingyongbao-import-result" aria-live="polite">每日上传全量核对表，导入后直接显示版本更新。独立接口：/api/v1/open/yingyongbao</p>
+          <p class="data-note owner-only" id="yingyongbao-import-result" aria-live="polite">每日上传全量核对表，导入后显示版本升级和同版本上游更新。独立接口：/api/v1/open/yingyongbao</p>
           <article class="card table-card discovery-card"><div class="card-header"><div><h2>新软件发现</h2><p id="discovery-summary" aria-live="polite">正在检查发现时效…</p></div><button class="button primary" id="discovery-only-new">只看新软件</button></div><div class="table-wrap"><table><thead><tr><th>来源</th><th>发现链路</th><th>最近完整巡检</th><th>周期 / 本轮耗时</th><th>近 24 小时新发现</th><th>等待核验 / 公告</th></tr></thead><tbody id="discovery-sources"></tbody></table></div><p class="discovery-note" id="discovery-delivery" aria-live="polite"></p><p class="discovery-note">首次发现表示首次进入雷达，不等于全球首发。完整巡检与详情核验均会耗时；无新增不代表采集停滞。详情核验仅证明当时页面可解析，不保证安装包可用。</p></article>
           <div class="filter-bar">
             <div class="search-input"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="events-query" placeholder="搜索软件名称"></div>

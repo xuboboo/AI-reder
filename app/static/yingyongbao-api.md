@@ -9,9 +9,8 @@
 正式 Base URL：`https://radar.ydsdoa.cn/soft`。实际可用版本以部署者验证为准。签发带 `catalog:read` scope 的 API Key；使用 `X-API-Key` 或 `Authorization: Bearer`，不要写入 URL、代码或日志。
 
 ```bash
-curl --fail-with-body --get 'https://radar.ydsdoa.cn/soft/api/v1/open/yingyongbao' \
+curl --fail-with-body --compressed --get 'https://radar.ydsdoa.cn/soft/api/v1/open/yingyongbao' \
   --header "X-API-Key: ${RADAR_API_KEY}" \
-  --header 'Accept-Encoding: gzip' \
   --data-urlencode 'format=events' --data-urlencode 'limit=2000'
 ```
 
@@ -51,7 +50,7 @@ curl --fail-with-body --get 'https://radar.ydsdoa.cn/soft/api/v1/open/yingyongba
 | `summary` | events 专有：events_available 与 total 对账；events_created_at_import 是历史入库数，count_basis 解释统计口径 |
 | `evidence` | 原始工作簿证据；content_url 已包含实际挂载前缀，按响应 URL 下载，不再自行补 /soft |
 
-`snapshot.summary.rows` 是核对行数，packages 是包名数，status_counts 是按行状态数，events_created 是该批真实新增事件数。修订表、同日重复通报、无效包名、待复核映射不会凭核对行数重复生成事件。ambiguous_mapping_rows 是名称置信度不足的核对行数。历史统计不覆写；筛选、映射复核和历史重复过滤后的事件数以顶层 summary.events_available 为准，不与整批原表行数混算。
+`snapshot.summary.rows` 是核对行数，packages 是包名数，status_counts 是按行状态数，events_created 是该批真实新增动态数。新批次另含 version_events_created（版本升级）和 metadata_events_created（同版本上游更新），两者之和等于 events_created；旧批次可能缺少细分计数，不能把旧 events_created 全部当成版本升级。修订表、同日重复通报、无效包名、待复核映射不会凭核对行数重复生成事件。ambiguous_mapping_rows 是名称置信度不足的核对行数。历史统计不覆写；筛选、映射复核和历史重复过滤后的事件数以顶层 summary.events_available 为准，不与整批原表行数混算。
 
 ## 4. 事件、版本和华军映射
 

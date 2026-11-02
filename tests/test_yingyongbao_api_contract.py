@@ -85,6 +85,8 @@ async def test_normalized_equal_versions_are_metadata_updates(client, db_session
     page = (await client.get('/api/v1/open/yingyongbao', params={'format': 'events'})).json()
     assert page['items'][0]['event_type'] == 'store_metadata_changed'
     assert page['items'][0]['changed_fields'] == ['upstream_updated_on']
+    assert page['snapshot']['summary']['version_events_created'] == 0
+    assert page['snapshot']['summary']['metadata_events_created'] == 1
 
 
 async def test_ambiguous_mapping_remains_auditable_but_cannot_emit_events(client, db_session):

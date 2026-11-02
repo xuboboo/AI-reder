@@ -259,6 +259,7 @@ async def import_daily_workbook(session, workbook: DailyWorkbook, filename: str)
     counts = dict(Counter(r["status"] for r in workbook.rows))
     stats = {"rows": len(workbook.rows), "packages": len(grouped), "status_counts": counts,
              "new_listings": 0, "catalog_versions_written": 0, "events_created": 0,
+             "version_events_created": 0, "metadata_events_created": 0,
              "ambiguous_mapping_rows": sum(mapping_quality(r)["mapping_status"] == "ambiguous" for r in workbook.rows),
              "invalid_package_rows": sum(not r["package_valid"] for r in workbook.rows)}
     # Stable lock order across processes. Only lock this source's catalog.
@@ -347,6 +348,7 @@ async def import_daily_workbook(session, workbook: DailyWorkbook, filename: str)
                     manual_import_id=batch.id, created_at=now))
                 announced[listing.id].append(incoming)
                 stats["events_created"] += 1
+                stats["metadata_events_created" if same_version else "version_events_created"] += 1
         for record in records:
             checks.append({**record, "id": str(uuid.uuid4()), "import_id": batch.id,
                            "listing_id": listing.id if listing else None})

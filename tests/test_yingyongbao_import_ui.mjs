@@ -8,28 +8,42 @@ const end = source.indexOf('async function loadEvents(', start);
 assert(start >= 0 && end > start);
 const handler = source.slice(start, end);
 
-async function scenario({duplicate = false, refreshFailure = false}) {
+const loaderEnd = source.indexOf('async function loadVersionCandidates(', end);
+const realLoader = source.slice(end, loaderEnd);
+
+async function scenario({duplicate = false, refreshFailure = false, actualLoader = false,
+  summary = {rows: 2, packages: 1, events_created: 1}}) {
   const nodes = new Map();
   const toasts = [];
   const loading = [];
   const context = vm.createContext({
     $: id => {
-      if (!nodes.has(id)) nodes.set(id, {value: '', textContent: ''});
+      if (!nodes.has(id)) nodes.set(id, {value: '', textContent: '', innerHTML: '', checked: true});
       return nodes.get(id);
     },
     FormData: class {append() {}},
     setLoading: (_button, value) => loading.push(value),
-    api: async () => ({duplicate, snapshot: {checked_at: '2026-10-30T08:30:00Z',
-      summary: {rows: 2, packages: 1, events_created: 1}}}),
+    api: async path => {
+      if (path.startsWith('/events?')) {
+        if (refreshFailure) throw Error('real loader HTTP 503');
+        return [];
+      }
+      return {duplicate, snapshot: {checked_at: '2026-10-30T08:30:00Z', summary}};
+    },
     formatDate: value => value,
     loadEvents: async () => {if (refreshFailure) throw Error('test refresh failure');},
     toast: (title, message, type) => toasts.push({title, message, type}),
+    URLSearchParams,
+    state: {events: []}, eventsOffset: 0, eventsLastGoodOffset: 0,
+    eventsLastGoodHasNext: true, eventsRequest: 0, eventsUntil: null, eventsSince: null,
+    EVENTS_PAGE_SIZE: 50, renderEventsTable: () => {},
+    loadDiscoveryStatus: async () => {}, loadVersionCandidates: async () => {},
   });
-  vm.runInContext(handler, context);
+  vm.runInContext(handler + (actualLoader ? realLoader : ''), context);
   await context.importYingyongbaoDaily({name: 'daily.xlsx'});
   assert.deepEqual(loading, [true, false]);
   assert.equal(nodes.get('#yingyongbao-file').value, '');
-  return {message: nodes.get('#yingyongbao-import-result').textContent, toasts};
+  return {message: nodes.get('#yingyongbao-import-result').textContent, toasts, nodes};
 }
 
 const committed = await scenario({refreshFailure: true});
@@ -38,5 +52,23 @@ assert.doesNotMatch(committed.message, /导入失败/);
 assert(committed.toasts.some(t => /已入库/.test(t.title) && /刷新失败/.test(t.title)));
 
 const repeated = await scenario({duplicate: true});
-assert.match(repeated.message, /本次新增 0 条版本更新/);
-console.log('UI handler: committed upload survives refresh error; duplicate displays zero new events; controls restored.');
+assert.match(repeated.message, /本次新增 0 条动态/);
+
+const failures = [];
+try {
+  const actualFailure = await scenario({actualLoader: true, refreshFailure: true});
+  assert(actualFailure.toasts.some(t => /已入库/.test(t.title) && /刷新失败/.test(t.title)),
+    'real loadEvents failure must reach the committed-upload warning');
+  assert(!actualFailure.toasts.some(t => t.type === 'success'), 'refresh failure must not display a success toast');
+} catch (error) { failures.push(error.message); }
+try {
+  const metadata = await scenario({summary: {rows: 1, packages: 1, events_created: 1,
+    version_events_created: 0, metadata_events_created: 1}});
+  assert.match(metadata.message, /本次新增 1 条动态/);
+  assert.match(metadata.message, /0 条版本更新/);
+  assert.match(metadata.message, /1 条同版本上游更新/);
+  assert.equal(metadata.nodes.get('#events-type').value, '');
+  assert.equal(metadata.nodes.get('#events-important-only').checked, false);
+} catch (error) { failures.push(error.message); }
+assert.deepEqual(failures, []);
+console.log('UI handler: real loader failure preserves committed upload; metadata is visible and counted separately; duplicate displays zero new events; controls restored.');
