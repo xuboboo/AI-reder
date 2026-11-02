@@ -45,6 +45,30 @@ def test_parser_and_conflicting_rows():
     assert parsed.rows[0]['version'] == '2.0'
     with pytest.raises(ValueError,match='公式'):
         parse_daily_workbook(xlsx_bytes(formula=True))
+
+
+@pytest.mark.asyncio
+async def test_page_type_source_failure_rolls_back_import_and_can_retry(harness,client,monkeypatch):
+    from sqlalchemy import select,func
+    from app.models import YingyongbaoImport,YingyongbaoCheck,DiscoveryEvent
+    from app.services import yingyongbao_page_types as types
+    harness.application.include_router(router)
+    harness.settings.bootstrap_workspace_slug='open-api'
+    key=await harness.seed_key(scopes=['full'])
+    original=types.load_page_types
+    def unavailable():raise types.PageTypeRegistryError('private internal filename')
+    monkeypatch.setattr(types,'load_page_types',unavailable)
+    response=await client.post('/api/v1/yingyongbao/imports',files={'file':('daily.xlsx',xlsx_bytes())},headers=auth_header(key))
+    assert response.status_code==503
+    assert response.json()['detail']['code']=='page_type_registry_unavailable'
+    assert 'private internal filename' not in response.text
+    async with harness.maker() as session:
+        assert await session.scalar(select(func.count()).select_from(YingyongbaoImport))==0
+        assert await session.scalar(select(func.count()).select_from(YingyongbaoCheck))==0
+        assert await session.scalar(select(func.count()).select_from(DiscoveryEvent).where(DiscoveryEvent.manual_import_id.is_not(None)))==0
+    monkeypatch.setattr(types,'load_page_types',original)
+    retried=await client.post('/api/v1/yingyongbao/imports',files={'file':('daily.xlsx',xlsx_bytes())},headers=auth_header(key))
+    assert retried.status_code==200 and not retried.json()['duplicate']
     with pytest.raises(ValueError,match='冲突'):
         parse_daily_workbook(xlsx_bytes(conflicting=True))
     with pytest.raises(ValueError,match='xlsx'):

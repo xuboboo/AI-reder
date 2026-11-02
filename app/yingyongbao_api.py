@@ -28,6 +28,9 @@ from app.algorithms.versions import versions_equal
 from app.security import get_open_api_key, require_role_csrf
 from app.services.api_access import can_manage_shared_runtime
 from app.services.audit import write_audit
+from app.services.yingyongbao_page_types import (
+    PageTypeRegistryError, load_page_types, huajun_mapping, page_type_for,
+)
 from app.services.yingyongbao_daily import (
     MAX_BYTES,
     archive_daily_workbook,
@@ -109,6 +112,8 @@ class CheckOut(BaseModel):
     package_valid: bool
     # dedupe=package 时给出该包名在本快照内的全部华军ID（按 huajun_id 升序）
     huajun_ids: list[str] = []
+    page_type: str = "未注明"
+    huajun_mappings: list[dict[str, str]] = []
     mapping_status: str = "ambiguous"
     mapping_score: float = 0.0
 
@@ -158,6 +163,9 @@ async def upload_daily(
                 metadata={"sha256": batch.sha256, **batch.summary})
         await session.commit()
         return {"duplicate": duplicate, "snapshot": ImportOut.model_validate(batch)}
+    except PageTypeRegistryError:
+        await session.rollback()
+        raise HTTPException(503, detail={"code": "page_type_registry_unavailable", "message": "华军页面类型表不可用，请联系管理员"}) from None
     except ValueError as exc:
         await session.rollback()
         raise HTTPException(400, str(exc)) from exc
@@ -186,6 +194,7 @@ def _event_from_check(check, listing, batch, mappings=None, *, event, root="") -
     用于在 listing.huajun_mappings / huajun_ids 中给出完整的华军映射。
     """
     mapping_rows = mappings or [check]
+    typed_mappings = [huajun_mapping(row) for row in mapping_rows]
     old, new = daily_version(event.old_version), daily_version(event.new_version)
     same = versions_equal(old, new)
     return {
@@ -212,10 +221,7 @@ def _event_from_check(check, listing, batch, mappings=None, *, event, root="") -
             "detail_url": check.detail_url,
             "first_seen_at": listing.first_seen_at if listing else None,
             "last_seen_at": listing.last_seen_at if listing else None,
-            "huajun_mappings": [
-                {"huajun_id": row.huajun_id, "huajun_name": row.huajun_name, "page_type": "未注明"}
-                for row in mapping_rows
-            ],
+            "huajun_mappings": typed_mappings,
         },
         # 保留华军字段，便于按华军ID直接匹配。
         "huajun_id": check.huajun_id,
@@ -229,6 +235,8 @@ def _event_from_check(check, listing, batch, mappings=None, *, event, root="") -
         "manual_import_id": batch.id,
         # 同一包名在该快照内的全部华军ID（dedupe=package 时用于下游匹配）
         "huajun_ids": [row.huajun_id for row in mapping_rows],
+        "page_type": page_type_for(check.huajun_id),
+        "huajun_mappings": typed_mappings,
         "mapping_status": "matched",
     }
 
@@ -358,6 +366,10 @@ async def daily_checks(
         return result
     if batch is None or caught_up:
         return envelope([], 0)
+    try:
+        load_page_types()
+    except PageTypeRegistryError:
+        raise HTTPException(503, detail={"code": "page_type_registry_unavailable", "message": "华军页面类型表不可用，请联系管理员"}) from None
     conditions = [YingyongbaoCheck.import_id == batch.id]
     if huajun_id:
         conditions.append(YingyongbaoCheck.huajun_id == huajun_id)
@@ -427,6 +439,8 @@ async def daily_checks(
     for row in rows:
         item = CheckOut.model_validate(row)
         item.huajun_ids = [m.huajun_id for m in mappings.get(row.package_name) or [row]]
+        item.page_type = page_type_for(row.huajun_id)
+        item.huajun_mappings = [huajun_mapping(m) for m in mappings.get(row.package_name) or [row]]
         quality = mapping_quality(row)
         item.mapping_status, item.mapping_score = quality["mapping_status"], quality["mapping_score"]
         items.append(item)

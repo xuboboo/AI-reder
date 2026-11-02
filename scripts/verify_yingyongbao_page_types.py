@@ -1,0 +1,91 @@
+"""Read-only HTTP acceptance for Huajun page types. Key comes from RADAR_API_KEY."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import sys
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[1] if __file__ != '<stdin>' else Path.cwd()
+sys.path.insert(0, str(ROOT))
+from app.services.yingyongbao_page_types import page_type_for
+
+
+def ensure(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def validate_item(item, *, events):
+    ensure(item['page_type'] == page_type_for(item['huajun_id']), 'primary Huajun page type mismatch')
+    mappings = item['huajun_mappings']
+    ensure([m['huajun_id'] for m in mappings] == item['huajun_ids'], 'Huajun ID/mapping mismatch')
+    ensure(all(m['page_type'] == page_type_for(m['huajun_id']) for m in mappings), 'per-ID page type mismatch')
+    if events:
+        ensure(item['listing']['huajun_mappings'] == mappings, 'nested event mappings mismatch')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--base-url', default='https://radar.ydsdoa.cn/soft')
+    parser.add_argument('--full-checks', action='store_true')
+    parser.add_argument('--report', type=Path, default=Path('outputs/page-types-verification') /
+        (datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '.json'))
+    args = parser.parse_args()
+    report = {'production_writes': False, 'base_url': args.base_url, 'checks': []}
+    key = os.environ.get('RADAR_API_KEY')
+    try:
+        if not key:
+            raise ValueError('请通过环境变量 RADAR_API_KEY 提供现有读取Key')
+        with httpx.Client(base_url=args.base_url.rstrip('/'), timeout=60, headers={'X-API-Key': key}) as client:
+            snapshot = None
+            for kind in ('checks', 'events'):
+                params = {'format': kind, 'limit': 2000}
+                if kind == 'checks' and args.full_checks:
+                    params['updated_only'] = 'false'
+                ids = set()
+                types = Counter()
+                pages = 0
+                while True:
+                    if snapshot:
+                        params['import_id'] = snapshot
+                    response = client.get('/api/v1/open/yingyongbao', params=params)
+                    response.raise_for_status()
+                    data = response.json()
+                    if not data.get('snapshot'):
+                        raise ValueError('当前没有可供验证的已导入快照')
+                    snapshot = snapshot or data['snapshot']['id']
+                    ensure(data['snapshot']['id'] == snapshot, 'snapshot changed while paging')
+                    pages += 1
+                    for item in data['items']:
+                        validate_item(item, events=kind == 'events')
+                        ensure(item['id'] not in ids, 'duplicate record across pages')
+                        ids.add(item['id'])
+                        types[item['page_type']] += 1
+                    if not data['has_more']:
+                        ensure(data['next_cursor'] is None, 'terminal cursor must be null')
+                        break
+                    ensure(data['next_cursor'] and pages <= 200, 'missing cursor or paging loop')
+                    params['cursor'] = data['next_cursor']
+                ensure(len(ids) == data['total'], 'incomplete page coverage')
+                report['checks'].append({'format': kind, 'snapshot_id': snapshot, 'rows': len(ids),
+                    'pages': pages, 'primary_page_type_counts': dict(types)})
+        report['status'] = 'passed'
+        code = 0
+    except Exception as exc:
+        report.update(status='failed', error=type(exc).__name__ + ': ' + str(exc))
+        code = 1
+    report['finished_at'] = datetime.now(timezone.utc).isoformat()
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+    print(json.dumps(report, ensure_ascii=False))
+    return code
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -62,6 +62,30 @@ curl --fail-with-body --compressed --get 'https://radar.ydsdoa.cn/soft/api/v1/op
 
 事件 huajun_ids 与 listing.huajun_mappings 来自同一快照、同一筛选范围的可信映射，按华军 ID 排序；一个事件包含多个华军 ID，不能拆成多个升级任务。checks 的 huajun_ids 保留原表映射，同时提供 mapping_status / mapping_score，不能把 ambiguous 当成确认关系。错配应回到来源表核查并导入修订版，不根据名称自动编造正确 ID。
 
+### 华军 ID 对应的页面类型
+
+`checks` 和 `events` 都返回顶层 `page_type`，对应当前项的 `huajun_id`。两种格式都提供 `huajun_mappings` 数组，每个对象包含 `huajun_id`、`huajun_name`、`page_type`。`events` 中该数组与 `listing.huajun_mappings` 一致。
+
+同一包名可能同时对应安卓页和移动电脑版页。消费方应遍历 `huajun_mappings`，逐个读取 ID 与类型，不要把顶层单个 `page_type` 套给整个 `huajun_ids` 数组。`dedupe=package` 合并核对行时仍保留每个映射的类型；传 `huajun_id` 筛选后，数组仅包含当前筛选范围内的映射。
+
+```json
+{
+  "huajun_id": "示例ID-A",
+  "page_type": "安卓",
+  "huajun_ids": ["示例ID-A", "示例ID-B"],
+  "huajun_mappings": [
+    {"huajun_id": "示例ID-A", "huajun_name": "示例软件", "page_type": "安卓"},
+    {"huajun_id": "示例ID-B", "huajun_name": "示例软件电脑版", "page_type": "移动电脑版"}
+  ]
+}
+```
+
+页面类型取自运营者提供的独立 `华军ID、页面类型` 对照表，可为 `安卓`、`移动电脑版`；对照表没有该 ID 时返回 `未注明`，不按名称或 ID 规则猜测，也不借用同包的另一个 ID 的类型。上述 JSON 仅示意字段结构。新增类型信息不会改变映射置信度，低置信度事件仍不输出。
+
+本次随镜像发布的类型表含53,010个ID：安卓30,129个、移动电脑版22,881个。对2026-11-01的52,833行原核对表，342行未匹配类型（其中4行标记更新），接口明确返回 `未注明`；此前公网可消费的100条动态及其全部华军映射均能找到类型。旧批次在读取时关联类型表，不需要重导，不写事件，也不改原始工作簿。类型是独立维护的参考信息，其更新不改变批次ID、事件ID或版本事实。
+
+类型表缺失或损坏时，有数据的查询返回503 `page_type_registry_unavailable`，不会把整张类型表失效伪装成所有ID都未知。部署与后续更新步骤见 [页面类型发布说明](YINGYONGBAO_PAGE_TYPES_DEPLOY.md)。
+
 事件分页以 created_at DESC、id DESC 为稳定键；核对行分页使用华军 ID、包名、行 ID 升序，按包合并时使用包名升序。游标绑定快照及查询条件并签名；保存完整字符串。
 
 ## 5. 下载证据

@@ -28,6 +28,7 @@ from openpyxl import Workbook
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.services.yingyongbao_daily import HEADERS, parse_daily_workbook
+from app.services.yingyongbao_page_types import page_type_for
 
 
 def docker(*args, env=None, stdin=None, check=True, timeout=180):
@@ -173,6 +174,8 @@ def main():
             else:
                 raise RuntimeError('Two-worker HTTP service did not start')
             expect('nginx_config_valid',docker('exec',prefix+'-proxy','nginx','-t',check=False).returncode==0)
+            guide=owner.get('/soft/static/YINGYONGBAO_PAGE_TYPES_DEPLOY.md')
+            expect('page_type_deployment_guide_is_shipped',guide.status_code==200 and '53010' in guide.text)
             expect('runtime_non_root',docker('exec',prefix+'-api','id','-u').stdout.strip()=='10001')
             hash_code="import pathlib,hashlib,json; root=pathlib.Path('/app/app'); print(json.dumps({p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix not in {'.pyc','.pyo'}}))"
             image_files=json.loads(docker('exec',prefix+'-api','python','-c',hash_code).stdout)
@@ -329,12 +332,45 @@ asyncio.run(main())
                 expect('actual_events_reconcile',large_events['total']==imported['summary']['events_created'])
                 expect('actual_no_false_version_events',all(i['event_type']!='store_version_changed' or i['old_version']!=i['new_version'] for i in large_events['items']))
                 expect('actual_evidence_is_non_null',all(i['evidence_id']==imported['id'] for i in large_events['items']))
+                expect('actual_event_page_types_match_reference',all(
+                    item['page_type']==page_type_for(item['huajun_id'])
+                    and item['huajun_mappings']==item['listing']['huajun_mappings']
+                    and [m['huajun_id'] for m in item['huajun_mappings']]==item['huajun_ids']
+                    and all(m['page_type']==page_type_for(m['huajun_id']) for m in item['huajun_mappings'])
+                    for item in large_events['items']))
+                legacy_counts=sql(counts_sql)
+                # Simulate the pre-release metadata without reimporting the
+                # workbook or changing any IDs/versions/events in this test DB.
+                sql("UPDATE store_listings SET raw_metadata=jsonb_set(raw_metadata::jsonb,'{huajun_mappings}',"
+                    "COALESCE((SELECT jsonb_agg(value || '{\"page_type\":\"未注明\"}'::jsonb) "
+                    "FROM jsonb_array_elements(raw_metadata::jsonb->'huajun_mappings') AS elems(value)),'[]'::jsonb))::json "
+                    "WHERE source='yingyongbao' AND jsonb_typeof(raw_metadata::jsonb->'huajun_mappings')='array';")
+                legacy=get({'format':'events','limit':2000})
+                expect('legacy_page_types_enriched_without_reimport',
+                    {x['id'] for x in legacy['items']}=={x['id'] for x in large_events['items']}
+                    and sql(counts_sql)==legacy_counts
+                    and any(x['page_type']!='未注明' for x in legacy['items'])
+                    and all(x['page_type']==page_type_for(x['huajun_id']) for x in legacy['items']))
+                expect('legacy_reads_do_not_rewrite_listing_metadata',int(sql(
+                    "SELECT count(*) FROM store_listings WHERE source='yingyongbao' "
+                    "AND raw_metadata->'huajun_mappings'->0->>'page_type'='未注明';"))>0)
+                multi=next((item for item in large_events['items'] if len(item['huajun_ids'])>1),None)
+                if multi:
+                    selected=multi['huajun_ids'][-1]
+                    filtered=get({'format':'events','package_name':multi['package_name'],'huajun_id':selected})
+                    expect('filtered_event_keeps_selected_id_page_type',filtered['total']==1
+                        and filtered['items'][0]['huajun_ids']==[selected]
+                        and filtered['items'][0]['page_type']==page_type_for(selected))
                 ids=set(); cursor=None; pages=0; total=None; started=time.perf_counter()
                 while True:
                     params={'updated_only':'false','limit':2000}
                     if cursor:
                         params['cursor']=cursor
                     page=get(params); pages+=1; total=page['total']
+                    if not all(item['page_type']==page_type_for(item['huajun_id'])
+                        and all(m['page_type']==page_type_for(m['huajun_id']) for m in item['huajun_mappings'])
+                        for item in page['items']):
+                        raise AssertionError('Raw check page types disagree with the operator reference')
                     fresh={i['id'] for i in page['items']}
                     if ids.intersection(fresh):
                         raise AssertionError('Duplicate records across actual workbook pages')
@@ -346,6 +382,7 @@ asyncio.run(main())
                     cursor=page['next_cursor']
                 expect('actual_full_snapshot_paging_complete',len(ids)==total==len(actual_parsed.rows),
                     rows=len(ids),pages=pages,seconds=round(time.perf_counter()-started,3))
+                expect('actual_all_check_page_types_match_reference',True,rows=len(ids))
                 report['actual_workbook']={'sha256':actual_parsed.sha256,'rows':total,'events':large_events['total'],
                     'summary':imported['summary']}
                 repeated=upload(actual,'repeat-source.xlsx'); repeated.raise_for_status()
@@ -383,6 +420,18 @@ asyncio.run(main())
                 preserved=owner.get(large_events['evidence']['content_url'],headers=read_headers)
                 expect('recreate_preserves_archived_workbook',preserved.status_code==200
                     and hashlib.sha256(preserved.content).hexdigest()==actual_parsed.sha256)
+                # Exercise the production guide's stdin invocation in the
+                # non-root application image, with a test-only read key.
+                verification=docker('exec','-i','-e','RADAR_API_KEY',prefix+'-api','python','-',
+                    '--base-url','http://'+prefix+'-proxy/soft','--full-checks',
+                    '--report','/app/data/artifacts/page-type-client-verification.json',
+                    env={'RADAR_API_KEY':read_headers['X-API-Key']},
+                    stdin=(ROOT/'scripts/verify_yingyongbao_page_types.py').read_text(encoding='utf-8'),check=False)
+                (output/'page-type-client-verification.log').write_text(verification.stdout+verification.stderr,encoding='utf-8')
+                if verification.returncode==0:
+                    (output/'page-type-client-verification.json').write_text(verification.stdout,encoding='utf-8')
+                expect('deployment_verifier_passes_via_container_stdin',verification.returncode==0,
+                    exit_code=verification.returncode)
             revoked=owner.delete('/soft/api/v1/api-keys/'+key['id'],headers=csrf)
             expect('key_revocation_takes_effect',revoked.status_code==200
                 and owner.get('/soft/api/v1/open/yingyongbao',headers=read_headers).status_code==401)

@@ -34,6 +34,7 @@ from app.models import (
     YingyongbaoImport,
 )
 from app.services.normalization import normalize_name, stable_fingerprint
+from app.services.yingyongbao_page_types import huajun_mapping, UNKNOWN_PAGE_TYPE
 from app.timeutil import ensure_utc, utcnow
 
 HEADERS = ("华军id", "华军软件名称", "应用标识(package)", "应用宝URL", "应用宝名称",
@@ -310,10 +311,14 @@ async def import_daily_workbook(session, workbook: DailyWorkbook, filename: str)
                 if mapping_quality(record)["mapping_status"] != "matched":
                     continue
                 if record["huajun_id"] not in mapped:
-                    old_mappings.append({"huajun_id": record["huajun_id"], "huajun_name": record["huajun_name"], "page_type": "未注明"})
+                    old_mappings.append(huajun_mapping(record))
                     mapped.add(record["huajun_id"])
+                else:
+                    incoming_mapping = huajun_mapping(record)
+                    if incoming_mapping["page_type"] != UNKNOWN_PAGE_TYPE:
+                        old_mappings = [incoming_mapping if m["huajun_id"] == record["huajun_id"] else m for m in old_mappings]
             meta["huajun_mappings"] = old_mappings
-            meta["manual_huajun_mappings"] = [{"huajun_id": r["huajun_id"], "huajun_name": r["huajun_name"], "page_type": "未注明"} for r in records if mapping_quality(r)["mapping_status"] == "matched"]
+            meta["manual_huajun_mappings"] = [huajun_mapping(r) for r in records if mapping_quality(r)["mapping_status"] == "matched"]
             meta["manual_daily_check"] = {"import_id": batch.id, "checked_at": workbook.checked_at.isoformat(),
                 "status": first["status"], "version": first["version"], "source_sha256": workbook.sha256}
             listing.raw_metadata = meta
