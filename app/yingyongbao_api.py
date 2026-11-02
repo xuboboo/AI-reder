@@ -218,7 +218,7 @@ async def daily_checks(
     limit: Annotated[int, Query(ge=1, le=2000)] = 100,
     offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
     cursor: Annotated[str | None, Query(max_length=200)] = None,
-    format: Literal["checks", "events"] = "checks",
+    format: Annotated[str, Query(max_length=60)] = "checks",
 ):
     """默认最近一次完整快照，updated_only=true取表中有更新的华军映射。
 
@@ -240,6 +240,11 @@ async def daily_checks(
         if check_date < date.max:
             query = query.where(YingyongbaoImport.checked_at < start + timedelta(days=1))
     batch = await session.scalar(query.order_by(desc(YingyongbaoImport.checked_at), desc(YingyongbaoImport.imported_at)).limit(1))
+    # 第三方工作台会把路径后缀拼进 URL（如 format=events/targeted/updates），
+    # 这里只认第一段，避免因为客户端拼接方式不同而 422。
+    format_kind = format.split("/", 1)[0].strip().lower()
+    if format_kind not in {"checks", "events"}:
+        raise HTTPException(400, detail={"code": "invalid_format", "message": "format 仅支持 checks 或 events"})
     if batch is None:
         if import_id:
             raise HTTPException(404, detail={"code": "not_found", "message": "导入快照不存在"})
@@ -274,14 +279,14 @@ async def daily_checks(
         conditions.append(YingyongbaoCheck.status == status)
     if updated_only:
         conditions.append(YingyongbaoCheck.status == "updated")
-    if format == "events":
+    if format_kind == "events":
         # 事件语义：只有"今日有更新"的行才构成事件。
         conditions.append(YingyongbaoCheck.status == "updated")
     total = await session.scalar(select(func.count()).select_from(YingyongbaoCheck).where(*conditions))
     rows = (await session.scalars(select(YingyongbaoCheck).where(*conditions)
         .order_by(YingyongbaoCheck.huajun_id, YingyongbaoCheck.package_name)
         .offset(offset).limit(limit))).all()
-    if format == "events":
+    if format_kind == "events":
         listing_ids = [row.listing_id for row in rows if row.listing_id]
         listings = {}
         if listing_ids:

@@ -70,7 +70,7 @@ print(json.dumps(page, ensure_ascii=False, indent=2))
 | `limit` | integer，默认100 | 每页1–2000条 |
 | `offset` | integer，默认0 | 从0开始的偏移量，范围0～9223372036854775807，超出返回422 |
 | `cursor` | string，可选，最长200字符 | 增量游标，取上次响应的 `latest_cursor`（格式 `yyb:<snapshot-id>`）；快照未变时返回空 items 表示已追平，有新导入批次时返回该批次数据；非法值返回400 `invalid_cursor` |
-| `format` | string，默认checks | `checks`=核对表行（默认）；`events`=软件雷达事件格式（items 含 event_type/old_version/new_version/changed_fields/created_at/listing，只返回 status=updated 的行，另带 huajun_id 等华军字段），供通用更新调度台直接消费 |
+| `format` | string，默认checks | `checks`=核对表行（默认）；`events`=软件雷达事件格式（items 含 event_type/old_version/new_version/changed_fields/created_at/listing，只返回 status=updated 的行，另带 huajun_id 等华军字段），供通用更新调度台直接消费。兼容第三方工作台把路径后缀拼进该参数（如 `events/targeted/updates` 只取第一段），未知值返回400 `invalid_format` |
 
 可组合筛选，条件取交集。`updated_only=true&status=unchanged` 会得到空记录集。`import_id` 与 `check_date` 同时提供时必须匹配同一批次，否则404。
 

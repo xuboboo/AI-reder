@@ -361,3 +361,29 @@ async def test_snapshot_api_exposes_traceable_workbook_evidence(db_session, tmp_
         (archive / f"{digest}.xlsx").write_bytes(b"tampered")
         corrupt = await client.get(evidence["content_url"])
         assert corrupt.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_snapshot_api_tolerates_suffix_glued_into_format(db_session):
+    """第三方工作台把 /targeted/updates 拼进 format 时仍按 events 处理，不 422。"""
+    await seed(db_session)
+    await import_daily_workbook(db_session, workbook([record()]), "first.xlsx")
+    await db_session.commit()
+    app = FastAPI()
+    app.include_router(router)
+
+    async def session_override():
+        yield db_session
+
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        page = (await client.get("/api/v1/open/yingyongbao", params={
+            "updated_only": True, "limit": 2000, "format": "events/targeted/updates",
+            "event_type": "store_version_changed", "offset": 0,
+        })).json()
+        assert page["total"] == 1
+        assert page["items"][0]["event_type"] == "store_version_changed"
+        bad = await client.get("/api/v1/open/yingyongbao", params={"format": "xml"})
+        assert bad.status_code == 400
+        assert bad.json()["detail"]["code"] == "invalid_format"
