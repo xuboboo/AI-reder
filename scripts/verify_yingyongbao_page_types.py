@@ -2,18 +2,21 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 from collections import Counter
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import sys
+from urllib.parse import urljoin
 
 import httpx
 
 ROOT = Path(__file__).resolve().parents[1] if __file__ != '<stdin>' else Path.cwd()
 sys.path.insert(0, str(ROOT))
 from app.services.yingyongbao_page_types import page_type_for
+from app.services.yingyongbao_daily import parse_daily_workbook
 
 
 def ensure(condition, message):
@@ -21,11 +24,17 @@ def ensure(condition, message):
         raise AssertionError(message)
 
 
-def validate_item(item, *, events):
-    ensure(item['page_type'] == page_type_for(item['huajun_id']), 'primary Huajun page type mismatch')
+def validate_item(item, *, events, reference=None):
+    def expected(hid):
+        if reference is None:
+            return page_type_for(hid)
+        row = reference.get((hid,item['package_name']))
+        ensure(row is not None, 'Huajun ID/package absent from corrected reference')
+        return row['page_type']
+    ensure(item['page_type'] == expected(item['huajun_id']), 'primary Huajun page type mismatch')
     mappings = item['huajun_mappings']
     ensure([m['huajun_id'] for m in mappings] == item['huajun_ids'], 'Huajun ID/mapping mismatch')
-    ensure(all(m['page_type'] == page_type_for(m['huajun_id']) for m in mappings), 'per-ID page type mismatch')
+    ensure(all(m['page_type'] == expected(m['huajun_id']) for m in mappings), 'per-ID page type mismatch')
     if events:
         ensure(item['listing']['huajun_mappings'] == mappings, 'nested event mappings mismatch')
 
@@ -44,6 +53,8 @@ def main():
             raise ValueError('请通过环境变量 RADAR_API_KEY 提供现有读取Key')
         with httpx.Client(base_url=args.base_url.rstrip('/'), timeout=60, headers={'X-API-Key': key}) as client:
             snapshot = None
+            reference = None
+            revision = None
             for kind in ('checks', 'events'):
                 params = {'format': kind, 'limit': 2000}
                 if kind == 'checks' and args.full_checks:
@@ -61,9 +72,23 @@ def main():
                         raise ValueError('当前没有可供验证的已导入快照')
                     snapshot = snapshot or data['snapshot']['id']
                     ensure(data['snapshot']['id'] == snapshot, 'snapshot changed while paging')
+                    if snapshot and revision is None and data.get('mapping_revision'):
+                        evidence=data['mapping_reference']
+                        target=httpx.URL(urljoin(str(client.base_url),evidence['content_url']))
+                        ensure((target.scheme,target.host,target.port)==(client.base_url.scheme,client.base_url.host,client.base_url.port),
+                            'mapping reference must use the same server')
+                        source=client.get(target);source.raise_for_status()
+                        ensure(hashlib.sha256(source.content).hexdigest()==evidence['sha256'],'reference SHA256 mismatch')
+                        parsed=parse_daily_workbook(source.content)
+                        ensure(parsed.authoritative_mappings and parsed.mapping_revision==data['mapping_revision'],
+                            'mapping revision differs from original complete workbook')
+                        reference={(r['huajun_id'],r['package_name']):r for r in parsed.rows}
+                        revision=parsed.mapping_revision
+                        report.update(mapping_revision=revision,reference_sha256=parsed.sha256,reference_rows=len(reference))
+                    ensure(data.get('mapping_revision')==revision,'mapping revision changed while paging')
                     pages += 1
                     for item in data['items']:
-                        validate_item(item, events=kind == 'events')
+                        validate_item(item, events=kind == 'events',reference=reference)
                         ensure(item['id'] not in ids, 'duplicate record across pages')
                         ids.add(item['id'])
                         types[item['page_type']] += 1

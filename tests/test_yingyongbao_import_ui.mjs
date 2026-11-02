@@ -70,5 +70,9 @@ try {
   assert.equal(metadata.nodes.get('#events-type').value, '');
   assert.equal(metadata.nodes.get('#events-important-only').checked, false);
 } catch (error) { failures.push(error.message); }
+const corrected = await scenario({summary: {rows: 52918, packages: 43970, events_created: 0,
+  events_reused: 196, mapping_revision: 'yybm:test'}});
+assert.match(corrected.message, /本次新增 0 条动态/);
+assert.match(corrected.message, /本批沿用 196 条已有动态/);
 assert.deepEqual(failures, []);
 console.log('UI handler: real loader failure preserves committed upload; metadata is visible and counted separately; duplicate displays zero new events; controls restored.');

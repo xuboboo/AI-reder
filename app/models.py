@@ -380,6 +380,8 @@ class StoreListing(Base):
     software: Mapped[SoftwareEntity | None] = relationship(back_populates="listings")
     @property
     def huajun_mappings(self) -> list[dict]:
+        if self.source == 'yingyongbao' and (self.raw_metadata or {}).get('mapping_revision'):
+            return list((self.raw_metadata or {}).get('manual_huajun_mappings') or [])
         value = (self.raw_metadata or {}).get("huajun_mappings", [])
         result = list(value) if isinstance(value, list) else []
         seen = {r.get("huajun_id") for r in result}
@@ -400,6 +402,7 @@ class YingyongbaoImport(Base):
     sha256: Mapped[str] = mapped_column(String(64), unique=True)
     filename: Mapped[str] = mapped_column(String(500))
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    sequence_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
@@ -416,6 +419,7 @@ class YingyongbaoCheck(Base):
     listing_id: Mapped[str | None] = mapped_column(ForeignKey("store_listings.id"), nullable=True)
     huajun_id: Mapped[str] = mapped_column(String(100), index=True)
     huajun_name: Mapped[str] = mapped_column(String(500))
+    page_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
     package_name: Mapped[str] = mapped_column(String(300), index=True)
     detail_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     app_name: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -425,6 +429,13 @@ class YingyongbaoCheck(Base):
     status: Mapped[str] = mapped_column(String(32))
     status_text: Mapped[str] = mapped_column(String(100))
     package_valid: Mapped[bool] = mapped_column(Boolean)
+
+
+class YingyongbaoImportEvent(Base):
+    """A corrected mapping snapshot can reuse an existing, unchanged event fact."""
+    __tablename__ = "yingyongbao_import_events"
+    import_id: Mapped[str] = mapped_column(ForeignKey("yingyongbao_imports.id", ondelete="CASCADE"), primary_key=True)
+    event_id: Mapped[str] = mapped_column(ForeignKey("discovery_events.id", ondelete="CASCADE"), primary_key=True, index=True)
 
 
 class DiscoveryEvent(Base):

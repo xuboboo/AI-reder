@@ -1,5 +1,8 @@
 # 每日应用宝核对表与独立查询接口
 
+2026-11-02：本次包含华军ID和页面类型订正，除迁移外还须导入已核验的十列完整表。具体顺序以 [本次发布说明](YINGYONGBAO_PAGE_TYPES_DEPLOY.md) 为准。
+
+
 **发给同事请使用 [应用宝接口接入说明](YINGYONGBAO_API_CLIENT.md)**：包含调用示例、完整JSON与返回字段、固定快照分页、空结果和错误处理；无需发送本文中的导入和运维部分。
 
 **部署者先看 [应用宝部署与使用](YINGYONGBAO_DEPLOYMENT.md)**：包含Docker/Windows升级命令、首次上线验收和常见故障。部署完成后按本文日常导入即可。
@@ -100,7 +103,7 @@ while True:
 - 不存在的 `import_id` 返回404；没有符合日期的快照返回空列表与 `snapshot: null`。
 - 文件要求 `.xlsx` 且不超过20MiB；multipart请求总量上限为20MiB加256KiB，超限在正文读取前或流式累计时返回413。列名错误、成功行缺版本、数字型版本、包名与URL不符、公式、同包名新旧版本冲突、汇总行数不符或倒序快照均拒绝整批导入。
 - 表里的非法包名保留为 `package_valid: false`，不由它创建软件目录或更新动态。
-- 同步服务器时先安装 `requirements.lock.txt`（包含新增 `defusedxml==0.7.1`），再执行 `alembic upgrade head` 至 `20261030_0025`，然后更新API及采集调度服务。安全XML解析未启用时，导入会拒绝处理。
+- 同步服务器时先安装 `requirements.lock.txt`（包含新增 `defusedxml==0.7.1`），再执行 `alembic upgrade head` 至 `20261102_0026`，然后更新API及采集调度服务。安全XML解析未启用时，导入会拒绝处理。
 
 ## 2026-10-30 本机验收
 

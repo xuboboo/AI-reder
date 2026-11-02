@@ -8,6 +8,7 @@ Generated test credentials stay in an ignored output file, never in the report.
 from __future__ import annotations
 
 import argparse
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import hashlib
@@ -91,6 +92,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', default='ai-reader:runtime-audit-20261102')
     parser.add_argument('--workbook', type=Path)
+    parser.add_argument('--legacy-workbook', type=Path)
+    parser.add_argument('--legacy-image', default='ai-reader:page-types-20261102')
     parser.add_argument('--keep', action='store_true')
     parser.add_argument('--cleanup', type=Path)
     args = parser.parse_args()
@@ -146,6 +149,40 @@ def main():
         manifest['volumes'].append(prefix+'-data')
         docker('volume','create','--label','radar.runtime.audit='+prefix,prefix+'-data')
         save()
+        def legacy_import(content, *, migrate=False):
+            encoded=base64.b64encode(content).decode()
+            code="""
+import asyncio,base64,json
+from pathlib import Path
+from app.config import get_settings
+from app.db import SessionLocal,engine
+from app.services.yingyongbao_daily import parse_daily_workbook,archive_daily_workbook,import_daily_workbook
+"""
+            if migrate:
+                code+="from alembic import command\nfrom alembic.config import Config\ncommand.upgrade(Config('alembic.ini'),'head')\n"
+            code+=f"content=base64.b64decode({encoded!r})\n"
+            code+="""
+async def main():
+    workbook=parse_daily_workbook(content)
+    archive_daily_workbook(Path(get_settings().import_dir)/'yingyongbao',workbook,content)
+    async with SessionLocal.begin() as session:
+        batch,_=await import_daily_workbook(session,workbook,'legacy-before-correction.xlsx')
+        result={'import_id':batch.id,'summary':batch.summary}
+    await engine.dispose()
+    print(json.dumps(result))
+asyncio.run(main())
+"""
+            result=docker('run','--rm','--network',manifest['network'],'--label','radar.runtime.audit='+prefix,
+                '--mount',f'type=volume,source={prefix}-data,target=/app/data','-i',
+                *[arg for key in app_env for arg in ('--env',key)],args.legacy_image,'python','-',
+                env=app_env,stdin=code,timeout=360)
+            return json.loads(result.stdout.strip().splitlines()[-1])
+        if args.legacy_workbook:
+            print('Create revision 0025 schema and populated legacy snapshot before upgrade',flush=True)
+            actual_date=parse_daily_workbook(args.workbook.read_bytes()).checked_at.date()
+            baseline=legacy_import(workbook(actual_date-timedelta(days=6)),migrate=True)
+            expect('legacy_schema_contains_existing_data',int(sql('select count(*) from yingyongbao_checks;'))==7)
+            expect('old_revision_is_0025',sql('select version_num from alembic_version;')=='20261030_0025')
         run_container(prefix+'-api',args.image,'sh','-c',
             'alembic upgrade head && uvicorn app.entrypoint:app --host 0.0.0.0 --port 8000 --workers 2',environment=app_env,
             options=('--mount',f'type=volume,source={prefix}-data,target=/app/data'))
@@ -175,7 +212,8 @@ def main():
                 raise RuntimeError('Two-worker HTTP service did not start')
             expect('nginx_config_valid',docker('exec',prefix+'-proxy','nginx','-t',check=False).returncode==0)
             guide=owner.get('/soft/static/YINGYONGBAO_PAGE_TYPES_DEPLOY.md')
-            expect('page_type_deployment_guide_is_shipped',guide.status_code==200 and '53010' in guide.text)
+            expect('page_type_deployment_guide_is_shipped',guide.status_code==200
+                and 'rows=52918' in guide.text and '20261102_0026' in guide.text)
             expect('runtime_non_root',docker('exec',prefix+'-api','id','-u').stdout.strip()=='10001')
             hash_code="import pathlib,hashlib,json; root=pathlib.Path('/app/app'); print(json.dumps({p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix not in {'.pyc','.pyo'}}))"
             image_files=json.loads(docker('exec',prefix+'-api','python','-c',hash_code).stdout)
@@ -185,6 +223,9 @@ def main():
             expect('runtime_image_matches_current_app_source',image_files==source_files,files=len(source_files))
             report['image_id']=docker('inspect','--format','{{.Image}}',prefix+'-api').stdout.strip()
             expect('database_postgresql16','PostgreSQL 16' in sql('select version();'))
+            if args.legacy_workbook:
+                expect('upgrade_to_0026_preserves_legacy_rows',sql('select version_num from alembic_version;')=='20261102_0026'
+                    and int(sql('select count(*) from yingyongbao_checks where page_type is null;'))==7)
             response=owner.post('/soft/api/v1/auth/login',json=credentials)
             expect('real_http_login',response.status_code==200,status=response.status_code)
             response.raise_for_status()
@@ -321,15 +362,43 @@ asyncio.run(main())
             expect('database_failure_retry_commits_once',not recovered.json()['duplicate']
                 and upload(transaction_payload,'transaction-failure.xlsx').json()['duplicate'])
             if actual:
+                previous=None
+                if args.legacy_workbook:
+                    print('Seed original wrong-ID daily workbook through the previous release',flush=True)
+                    previous=legacy_import(args.legacy_workbook.read_bytes())
+                    old_event_ids=set(json.loads(sql("select coalesce(json_agg(id),'[]'::json) from discovery_events where manual_import_id='"+previous['import_id']+"';")))
+                    (output/'legacy-import.json').write_text(json.dumps(previous,ensure_ascii=False,indent=2),encoding='utf-8')
+                    stale=owner.get('/soft/api/v1/open/yingyongbao',headers=read_headers,params={'import_id':previous['import_id']})
+                    expect('known_wrong_mapping_is_blocked_before_correction',stale.status_code==409)
+                    preview=docker('exec',prefix+'-api','python','-m','app.services.yingyongbao_reconcile')
+                    expect('deployment_preview_is_read_only',json.loads(preview.stdout)['database_written'] is False)
                 print(f'Import actual workbook: {len(actual_parsed.rows)} rows',flush=True)
                 started=time.perf_counter()
-                result=upload(actual,'source-workbook.xlsx')
+                if previous:
+                    applied=docker('exec',prefix+'-api','python','-m','app.services.yingyongbao_reconcile','--apply',timeout=360)
+                    applied_data=json.loads(applied.stdout)
+                    expect('deployment_cli_apply_commits_correction',applied_data['status']=='passed' and not applied_data['duplicate'])
+                    result=upload(actual,'source-workbook.xlsx')
+                else:
+                    result=upload(actual,'source-workbook.xlsx')
                 expect('actual_workbook_import_http',result.status_code==200,status=result.status_code,seconds=round(time.perf_counter()-started,3))
                 result.raise_for_status()
                 imported=result.json()['snapshot']
                 expect('actual_workbook_row_count',imported['summary']['rows']==len(actual_parsed.rows))
                 large_events=get({'format':'events','limit':2000})
-                expect('actual_events_reconcile',large_events['total']==imported['summary']['events_created'])
+                expect('actual_events_reconcile',large_events['total']==imported['summary']['events_created']+imported['summary'].get('events_reused',0))
+                if previous:
+                    reused=[e for e in large_events['items'] if e.get('mapping_correction')]
+                    expect('same_day_original_event_ids_are_reused',len(reused)==imported['summary']['events_reused']>0
+                        and {e['id'] for e in reused}.issubset(old_event_ids)
+                        and all(e['event_import_id']==previous['import_id'] for e in reused))
+                    expect('correction_does_not_duplicate_version_facts',int(sql("select count(*) from discovery_events where manual_import_id in ('"+
+                        previous['import_id']+"','"+imported['id']+"');"))==len(old_event_ids)+imported['summary']['events_created'])
+                    stale=owner.get('/soft/api/v1/open/yingyongbao',headers=read_headers,params={'import_id':previous['import_id']})
+                    expect('superseded_import_returns_revision_conflict',stale.status_code==409
+                        and stale.json()['detail']['code']=='mapping_revision_changed')
+                    repeated_cli=docker('exec',prefix+'-api','python','-m','app.services.yingyongbao_reconcile','--apply',timeout=360)
+                    expect('deployment_cli_retry_is_idempotent',json.loads(repeated_cli.stdout)['duplicate'])
                 expect('actual_no_false_version_events',all(i['event_type']!='store_version_changed' or i['old_version']!=i['new_version'] for i in large_events['items']))
                 expect('actual_evidence_is_non_null',all(i['evidence_id']==imported['id'] for i in large_events['items']))
                 expect('actual_event_page_types_match_reference',all(

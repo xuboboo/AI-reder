@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from app.services.yingyongbao_daily import parse_daily_workbook
-from app.services.yingyongbao_page_types import load_page_types, page_type_for
+from app.services.yingyongbao_page_types import load_page_types, huajun_mapping
 
 
 def main():
@@ -19,10 +19,10 @@ def main():
     args=parser.parse_args()
     workbook=parse_daily_workbook(args.workbook.read_bytes())
     mapping=load_page_types()
-    missing=[r for r in workbook.rows if r['huajun_id'] not in mapping]
+    missing=[r for r in workbook.rows if not r.get('page_type') and r['huajun_id'] not in mapping]
     report={'source_sha256':workbook.sha256,'rows':len(workbook.rows),
         'known_page_type_rows':len(workbook.rows)-len(missing),'unknown_page_type_rows':len(missing),
-        'page_type_counts':dict(Counter(page_type_for(r['huajun_id']) for r in workbook.rows)),
+        'page_type_counts':dict(Counter(huajun_mapping(r)['page_type'] for r in workbook.rows)),
         'unknown_status_counts':dict(Counter(r['status'] for r in missing))}
     args.output_dir.mkdir(parents=True,exist_ok=True)
     (args.output_dir/'coverage.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')

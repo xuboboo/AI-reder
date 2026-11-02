@@ -10,7 +10,7 @@
 
 `GET /api/v1/open/yingyongbao?updated_only=true` 读取最新人工导入的应用宝更新数据，复用 `catalog:read` API Key。支持 `huajun_id`、`package_name`、`check_date`、`status` 过滤，`limit` 最大2000。响应包含核对时间、入库时间、版本号、华军映射和快照ID；默认只取更新；需要全量请传 `updated_only=false`。翻页传返回的 `next_cursor`；每页成功处理后保存 `resume_cursor`，末页才提交快照增量检查点。`format=events` 读取真实落库事件，多华军ID聚合到同一条事件，低置信度映射进入复核；同版本上游发布为 `store_metadata_changed`。
 
-每日在“软件动态”上传全量核对表，入库后直接出现在“版本更新”。“今日有更新”也包含版本号未变的上游页面更新，不能全部视为版本升级。[每日导入及完整调用说明](yingyongbao-api.md)。
+每日在“软件动态”上传全量核对表，入库后直接出现在“版本更新”。“今日有更新”也包含版本号未变的上游页面更新，不能全部视为版本升级。[每日导入及完整调用说明](yingyongbao-api.md)。含页面类型的完整订正版按原值冻结ID映射，返回 schema_version=3、mapping_revision 和 mapping_reference；同日复用原事件ID，旧映射快照返回409，调用方应重置旧游标并按事件ID更新映射。
 
 ## A. 完整业务 API 接入
 

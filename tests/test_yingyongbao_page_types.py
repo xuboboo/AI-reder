@@ -55,19 +55,21 @@ def test_invalid_reference_is_rejected(rows):
 
 def test_registry_failure_is_not_silently_treated_as_unknown(tmp_path,monkeypatch):
     types.load_page_types.cache_clear()
+    types.load_reference.cache_clear()
     monkeypatch.setattr(types,'REGISTRY_PATH',tmp_path/'missing.gz')
     with pytest.raises(types.PageTypeRegistryError):types.load_page_types()
     (tmp_path/'missing.gz').write_bytes(gzip.compress(b'{"schema_version":1,"mapping_count":2,"page_types":{"1":"x","1":"y"}}'))
     with pytest.raises(types.PageTypeRegistryError):types.load_page_types()
     types.load_page_types.cache_clear()
+    types.load_reference.cache_clear()
 
 
 def test_shipped_reference_matches_operator_counts_and_example_types():
     mapping=types.load_page_types()
-    assert len(mapping)==53010
-    assert sum(v=='安卓' for v in mapping.values())==30129
-    assert sum(v=='移动电脑版' for v in mapping.values())==22881
-    assert types.page_type_for('27384')=='安卓'
+    assert len(mapping)==52918
+    assert sum(v=='Android软件' for v in mapping.values())==30116
+    assert sum(v=='移动电脑版' for v in mapping.values())==22802
+    assert types.page_type_for('20271528')=='Android软件'
     assert types.page_type_for('unlisted-id')=='未注明'
 
 

@@ -22,10 +22,10 @@ sys.path.insert(0, str(ROOT))
 from openpyxl import load_workbook
 from openpyxl.xml import DEFUSEDXML
 
-from app.services.yingyongbao_page_types import PAGE_TYPES, REGISTRY_PATH
+from app.services.yingyongbao_page_types import PAGE_TYPES, REGISTRY_PATH, mapping_revision_for
 
 
-def parse_page_types(content: bytes) -> dict[str, str]:
+def parse_page_types(content: bytes, *, with_rows=False):
     if not DEFUSEDXML:
         raise ValueError('安全XML解析未启用')
     if not content or len(content) > 20 * 1024 * 1024:
@@ -35,6 +35,11 @@ def parse_page_types(content: bytes) -> dict[str, str]:
             raise ValueError('类型表解压后过大')
     book = load_workbook(io.BytesIO(content), read_only=True, data_only=False, keep_links=False)
     try:
+        if '完整表(已补填)' in book.sheetnames or '全部核对' in book.sheetnames:
+            from app.services.yingyongbao_daily import parse_daily_workbook
+            rows=parse_daily_workbook(content).rows
+            mapping={r['huajun_id']:r['page_type'] for r in rows}
+            return (mapping,rows) if with_rows else mapping
         if len(book.worksheets) != 1:
             raise ValueError('类型表必须仅包含一个工作表')
         sheet = book.worksheets[0]
@@ -68,15 +73,21 @@ def parse_page_types(content: bytes) -> dict[str, str]:
             result[hid] = kind
         if not result:
             raise ValueError('类型表为空')
-        return result
+        return (result,None) if with_rows else result
     finally:
         book.close()
 
 
 def build_reference(content: bytes, output: Path) -> dict:
-    mapping = parse_page_types(content)
+    mapping,rows = parse_page_types(content,with_rows=True)
     payload = {'schema_version': 1, 'source_sha256': hashlib.sha256(content).hexdigest(),
                'mapping_count': len(mapping), 'page_types': dict(sorted(mapping.items()))}
+    if rows is not None:
+        packages={}
+        for r in rows:
+            packages.setdefault(r['package_name'],[]).append({k:r[k] for k in ('huajun_id','huajun_name','page_type')})
+        payload.update(schema_version=2,mapping_revision=mapping_revision_for(rows),
+            package_mappings={p:sorted(ms,key=lambda m:m['huajun_id']) for p,ms in sorted(packages.items())})
     data = gzip.compress(json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode(), mtime=0)
     output.parent.mkdir(parents=True, exist_ok=True)
     # Validate everything first; never truncate a working registry on failure.

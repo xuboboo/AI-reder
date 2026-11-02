@@ -1,5 +1,8 @@
 # 应用宝每日核对表：部署与使用
 
+2026-11-02：本次包含华军ID和页面类型订正，除迁移外还须导入已核验的十列完整表。具体顺序以 [本次发布说明](YINGYONGBAO_PAGE_TYPES_DEPLOY.md) 为准。
+
+
 ## 当前采用手工导入更新
 
 部署时设置 `YINGYONGBAO_MANUAL_IMPORT_ONLY=true`（默认开启），并保持 `YINGYONGBAO_ENABLED=false`，重启 API 和 scheduler，让旧进程退出后再导入工作簿。该模式阻止自动巡检、详情网络请求及自动采集写入；手工导入、版本动态和独立接口继续可用。
@@ -22,7 +25,7 @@
 | 项目 | 要求 |
 | --- | --- |
 | Python依赖 | 使用当前 `requirements.lock.txt`，包含 `openpyxl`、`defusedxml`；不要只手装一个库 |
-| 数据库 | 执行全部迁移；本文对应版本的head为 `20261030_0025` |
+| 数据库 | 执行全部迁移；本文对应版本的head为 `20261102_0026` |
 | 应用进程 | API与采集调度必须使用相同新版本；完整栈统一升级，避免旧Worker继续写入 |
 | 文件存储 | `IMPORT_DIR/yingyongbao/` 可写并持久化；默认原生路径 `data/imports/yingyongbao/`，Compose使用imports卷 |
 | 导入账号 | 部署工作区所有者账号；其他账号不能导入共享目录 |
@@ -45,7 +48,7 @@ docker compose ps -a
 docker compose exec -T api alembic current
 ```
 
-迁移输出应到 `20261030_0025`；任一步失败先处理错误，不继续启动新版本。`migrate`正常完成后退出0，其他长期服务应保持运行。原先启用的profiles在启动时保持原样；例如独立站点原本启用HTTPS时，启动行使用 `docker compose --profile https up -d`。已有Nginx站点按原代理运行。
+迁移输出应到 `20261102_0026`；任一步失败先处理错误，不继续启动新版本。`migrate`正常完成后退出0，其他长期服务应保持运行。原先启用的profiles在启动时保持原样；例如独立站点原本启用HTTPS时，启动行使用 `docker compose --profile https up -d`。已有Nginx站点按原代理运行。
 
 只运行 `docker compose restart` 不会构建新代码或重新加载容器环境变量。不要执行 `docker compose down -v`，它会删除持久卷。
 
@@ -66,7 +69,7 @@ if ($LASTEXITCODE -ne 0) { throw '迁移版本查询失败，停止升级' }
 Invoke-RestMethod http://127.0.0.1:8000/soft/api/v1/ready
 ```
 
-确认迁移为 `20261030_0025`，启动脚本会统一启动API及调度/Worker。按下一节验收通过后，仅恢复维护前已启用的看门狗和外部节点。不要只启动开发模式API而遗漏调度服务。
+确认迁移为 `20261102_0026`，启动脚本会统一启动API及调度/Worker。按下一节验收通过后，仅恢复维护前已启用的看门狗和外部节点。不要只启动开发模式API而遗漏调度服务。
 
 ## 3. 首次上线验收
 

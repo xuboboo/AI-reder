@@ -16,20 +16,20 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict
-from sqlalchemy import desc, func, select, tuple_
+from pydantic import BaseModel, ConfigDict, field_validator
+from sqlalchemy import desc, func, select, tuple_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
 from app.db import get_session
 from app.external_api import offset_page
-from app.models import ApiKey, DiscoveryEvent, StoreListing, User, UserRole, YingyongbaoCheck, YingyongbaoImport
+from app.models import ApiKey, DiscoveryEvent, StoreListing, User, UserRole, YingyongbaoCheck, YingyongbaoImport, YingyongbaoImportEvent
 from app.algorithms.versions import versions_equal
 from app.security import get_open_api_key, require_role_csrf
 from app.services.api_access import can_manage_shared_runtime
 from app.services.audit import write_audit
 from app.services.yingyongbao_page_types import (
-    PageTypeRegistryError, load_page_types, huajun_mapping, page_type_for,
+    PageTypeRegistryError, load_page_types, huajun_mapping, page_type_for, mapping_pair_valid,
 )
 from app.services.yingyongbao_daily import (
     MAX_BYTES,
@@ -38,6 +38,7 @@ from app.services.yingyongbao_daily import (
     parse_daily_workbook,
     daily_version,
     mapping_quality,
+    latest_mapping_authority,
 )
 from app.timeutil import ensure_utc
 
@@ -116,6 +117,11 @@ class CheckOut(BaseModel):
     huajun_mappings: list[dict[str, str]] = []
     mapping_status: str = "ambiguous"
     mapping_score: float = 0.0
+
+    @field_validator('page_type', mode='before')
+    @classmethod
+    def legacy_page_type(cls, value):
+        return value or '未注明'
 
 
 class SnapshotPage(BaseModel):
@@ -235,8 +241,10 @@ def _event_from_check(check, listing, batch, mappings=None, *, event, root="") -
         "manual_import_id": batch.id,
         # 同一包名在该快照内的全部华军ID（dedupe=package 时用于下游匹配）
         "huajun_ids": [row.huajun_id for row in mapping_rows],
-        "page_type": page_type_for(check.huajun_id),
+        "page_type": huajun_mapping(check)['page_type'],
         "huajun_mappings": typed_mappings,
+        "event_import_id":event.manual_import_id,
+        "mapping_correction":event.manual_import_id!=batch.id,
         "mapping_status": "matched",
     }
 
@@ -326,7 +334,7 @@ async def daily_checks(
         query = query.where(YingyongbaoImport.checked_at >= lower)
         if check_date < date.max:
             query = query.where(YingyongbaoImport.checked_at < start + timedelta(days=1))
-    order = (YingyongbaoImport.checked_at, YingyongbaoImport.imported_at, YingyongbaoImport.id)
+    order = (func.coalesce(YingyongbaoImport.sequence_at,YingyongbaoImport.checked_at), YingyongbaoImport.imported_at, YingyongbaoImport.id)
     batch = await session.scalar(query.order_by(*(desc(column) for column in order)).limit(1))
     if pinned_id and batch is None:
         if position is not None:
@@ -337,8 +345,8 @@ async def daily_checks(
     if checkpoint:
         if batch is None:
             raise _invalid_cursor()
-        cp_key = (ensure_utc(checkpoint.checked_at), ensure_utc(checkpoint.imported_at), checkpoint.id)
-        batch_key = (ensure_utc(batch.checked_at), ensure_utc(batch.imported_at), batch.id)
+        cp_key = (ensure_utc(checkpoint.sequence_at or checkpoint.checked_at), ensure_utc(checkpoint.imported_at), checkpoint.id)
+        batch_key = (ensure_utc(batch.sequence_at or batch.checked_at), ensure_utc(batch.imported_at), batch.id)
         if cp_key > batch_key:
             raise _invalid_cursor()
         if cp_key == batch_key:
@@ -346,15 +354,34 @@ async def daily_checks(
         elif pinned_id:
             raise _invalid_cursor()
         else:
-            batch = await session.scalar(query.where(tuple_(*order) > tuple_(checkpoint.checked_at, checkpoint.imported_at, checkpoint.id))
+            batch = await session.scalar(query.where(tuple_(*order) > tuple_(checkpoint.sequence_at or checkpoint.checked_at, checkpoint.imported_at, checkpoint.id))
                 .order_by(*order).limit(1))
             if batch is None:
                 raise _invalid_cursor()
     root = request.scope.get("root_path", "").rstrip("/")
     latest = f"yyb:{batch.id}" if batch else None
+    authority=await latest_mapping_authority(session)
+    revision=batch.summary.get('mapping_revision') if batch else None
+    if batch and authority and revision!=authority.summary.get('mapping_revision'):
+        raise HTTPException(409,detail={'code':'mapping_revision_changed',
+            'message':'华军ID和页面类型已订正，请清除旧游标，从最新快照重新同步',
+            'mapping_revision':authority.summary.get('mapping_revision')})
+    if batch and not authority:
+        try:
+            pairs = (await session.execute(select(YingyongbaoCheck.huajun_id,
+                YingyongbaoCheck.package_name).where(YingyongbaoCheck.import_id == batch.id))).all()
+            invalid = any(mapping_pair_valid(hid, package) is False for hid, package in pairs)
+        except PageTypeRegistryError:
+            raise HTTPException(503, detail={'code':'page_type_registry_unavailable',
+                'message':'华军映射基线不可用，请联系管理员'}) from None
+        if invalid:
+            raise HTTPException(409, detail={'code':'mapping_correction_required',
+                'message':'当前快照含已确认错误的华军映射，请先导入已补填的完整订正版'})
     def envelope(items, total, next_token=None):
         result = {**offset_page(items, total, limit, offset, latest),
-                "format": format_kind, "schema_version": "2", "total_estimate": total,
+                "format": format_kind, "schema_version": "3" if revision else "2", "total_estimate": total,
+                "mapping_revision":revision,
+                "mapping_reference":_evidence_block(authority,root) if authority and revision else None,
                 "next_cursor": next_token, "has_more": next_token is not None,
                 "resume_cursor": next_token or latest,
                 "snapshot": ImportOut.model_validate(batch) if batch else None,
@@ -362,7 +389,8 @@ async def daily_checks(
         if format_kind == "events":
             result["summary"] = {"events_available": total,
                 "events_created_at_import": batch.summary.get("events_created", 0) if batch else 0,
-                "count_basis": "stored_events_with_validated_mappings"}
+                "events_reused_at_import":batch.summary.get('events_reused',0) if batch else 0,
+                "count_basis": "stored_and_reused_events_with_validated_mappings" if revision else "stored_events_with_validated_mappings"}
         return result
     if batch is None or caught_up:
         return envelope([], 0)
@@ -390,7 +418,8 @@ async def daily_checks(
                 mappings.setdefault(row.package_name, []).append(row)
         facts = (await session.execute(select(DiscoveryEvent, StoreListing)
             .join(StoreListing, StoreListing.id == DiscoveryEvent.listing_id)
-            .where(DiscoveryEvent.manual_import_id == batch.id, StoreListing.source == "yingyongbao")
+            .where(or_(DiscoveryEvent.manual_import_id == batch.id,DiscoveryEvent.id.in_(select(
+                YingyongbaoImportEvent.event_id).where(YingyongbaoImportEvent.import_id==batch.id))), StoreListing.source == "yingyongbao")
             .order_by(DiscoveryEvent.created_at.desc(), DiscoveryEvent.id.desc()))).all()
         # Legacy data may contain duplicates. Keep the latest fact per listing,
         # while preserving all validated business mappings in that one event.
@@ -439,7 +468,7 @@ async def daily_checks(
     for row in rows:
         item = CheckOut.model_validate(row)
         item.huajun_ids = [m.huajun_id for m in mappings.get(row.package_name) or [row]]
-        item.page_type = page_type_for(row.huajun_id)
+        item.page_type = huajun_mapping(row)['page_type']
         item.huajun_mappings = [huajun_mapping(m) for m in mappings.get(row.package_name) or [row]]
         quality = mapping_quality(row)
         item.mapping_status, item.mapping_score = quality["mapping_status"], quality["mapping_score"]

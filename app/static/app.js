@@ -630,7 +630,8 @@ async function importYingyongbaoDaily(file) {
     const versions = data.duplicate ? 0 : summary.version_events_created;
     const metadata = data.duplicate ? 0 : summary.metadata_events_created;
     const createdText = `${created} 条动态${hasBreakdown ? `（${versions} 条版本更新，${metadata} 条同版本上游更新）` : ''}`;
-    result.textContent = `${data.duplicate ? '此表已导入，未重复生成动态' : '导入完成'}：${summary.rows} 条核对记录，${summary.packages} 个应用，本次新增 ${createdText}。核对时间：${formatDate(data.snapshot.checked_at)}。`;
+    const reusedText = summary.mapping_revision ? `本批沿用 ${summary.events_reused || 0} 条已有动态，华军映射按已核对名单返回。` : '';
+    result.textContent = `${data.duplicate ? '此表已导入，未重复生成动态' : '导入完成'}：${summary.rows} 条核对记录，${summary.packages} 个应用，本次新增 ${createdText}。${reusedText}核对时间：${formatDate(data.snapshot.checked_at)}。`;
     $('#events-source').value = 'yingyongbao';
     $('#events-type').value = '';
     $('#events-important-only').checked = false;
