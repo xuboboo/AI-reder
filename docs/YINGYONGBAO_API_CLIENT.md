@@ -69,6 +69,7 @@ print(json.dumps(page, ensure_ascii=False, indent=2))
 | `import_id` | string，可选 | 精确指定快照ID；分页使用首次响应的 `snapshot.id` |
 | `limit` | integer，默认100 | 每页1–2000条 |
 | `offset` | integer，默认0 | 从0开始的偏移量，范围0～9223372036854775807，超出返回422 |
+| `cursor` | string，可选，最长200字符 | 增量游标，取上次响应的 `latest_cursor`（格式 `yyb:<snapshot-id>`）；快照未变时返回空 items 表示已追平，有新导入批次时返回该批次数据；非法值返回400 `invalid_cursor` |
 
 可组合筛选，条件取交集。`updated_only=true&status=unchanged` 会得到空记录集。`import_id` 与 `check_date` 同时提供时必须匹配同一批次，否则404。
 
@@ -138,8 +139,26 @@ GET /soft/api/v1/open/yingyongbao?check_date=2026-10-31&updated_only=true&limit=
 | `offset` | integer，不可空 | 本次请求的偏移量 |
 | `snapshot` | object，可null | 选中的导入批次；无符合日期的批次或首次尚未导入时为null |
 | `items` | array，不可空 | 本页记录，可为空数组；每条是“华军ID＋包名”映射 |
+| `latest_cursor` | string，可null | 当前快照的增量游标（`yyb:<snapshot-id>`），保存后下次带 `cursor` 即可增量读取；无快照时为null |
+| `resume_cursor` | string，可null | 与 latest_cursor 相同，便于通用同步脚本读取 |
+| `next_cursor` | string，可null | 本接口始终为null（使用 `offset` 分页） |
+| `has_more` | boolean | `offset + 本页条数 < total` 时为true，按offset继续翻页 |
 
-此接口使用offset分页，不返回 `has_more`、`next_cursor` 或增量游标。
+### 增量读取（推荐）
+
+定时任务按快照增量拉取，无需重复处理历史数据：
+
+```bash
+# 首次：不带 cursor，保存响应里的 latest_cursor
+curl -s -H "X-API-Key: $KEY" "$BASE/api/v1/open/yingyongbao?updated_only=true&limit=2000"
+# → latest_cursor = "yyb:<snapshot-id>"
+
+# 之后：带上保存的 cursor；快照未变 → items 为空（已追平）
+curl -s -H "X-API-Key: $KEY" "$BASE/api/v1/open/yingyongbao?updated_only=true&limit=2000&cursor=yyb:<snapshot-id>"
+# 新导入批次到达 → 返回该批次的更新行 + 新 latest_cursor，保存继续
+```
+
+同一快照内仍用 `offset` 翻页（`has_more=true` 时继续），`import_id` 固定快照。
 
 ### snapshot字段
 

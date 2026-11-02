@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid as uuid_module
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Literal
@@ -102,6 +103,13 @@ class SnapshotPage(BaseModel):
     total: int
     limit: int
     offset: int
+    # 增量读取兼容字段：latest_cursor = "yyb:<snapshot.id>"。调用方保存它，
+    # 下次请求带 cursor=<latest_cursor>；快照未变时返回空 items（已追平），
+    # 有新导入快照时返回该快照的更新行与新 latest_cursor。
+    next_cursor: str | None = None
+    latest_cursor: str | None = None
+    resume_cursor: str | None = None
+    has_more: bool = False
     snapshot: ImportOut | None
     items: list[CheckOut]
 
@@ -153,6 +161,7 @@ async def daily_checks(
     updated_only: bool = False,
     limit: Annotated[int, Query(ge=1, le=2000)] = 100,
     offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
 ):
     """默认最近一次完整快照，updated_only=true取表中有更新的华军映射。
 
@@ -175,6 +184,26 @@ async def daily_checks(
         if import_id:
             raise HTTPException(404, detail={"code": "not_found", "message": "导入快照不存在"})
         return {**offset_page([], 0, limit, offset), "snapshot": None}
+    latest_cursor = f"yyb:{batch.id}"
+    if cursor is not None:
+        if not cursor.startswith("yyb:"):
+            raise HTTPException(
+                400, detail={"code": "invalid_cursor", "message": "cursor 无效，请使用响应返回的 latest_cursor"}
+            )
+        try:
+            uuid_module.UUID(cursor[4:])
+        except (ValueError, AttributeError):
+            raise HTTPException(
+                400, detail={"code": "invalid_cursor", "message": "cursor 无效，请使用响应返回的 latest_cursor"}
+            ) from None
+        if cursor == latest_cursor:
+            # 已追平：快照未变，只回游标不回数据，便于定时任务增量读取。
+            return {
+                **offset_page([], 0, limit, offset),
+                "snapshot": ImportOut.model_validate(batch),
+                "latest_cursor": latest_cursor,
+                "resume_cursor": latest_cursor,
+            }
     conditions = [YingyongbaoCheck.import_id == batch.id]
     if huajun_id:
         conditions.append(YingyongbaoCheck.huajun_id == huajun_id)
@@ -188,5 +217,6 @@ async def daily_checks(
     rows = (await session.scalars(select(YingyongbaoCheck).where(*conditions)
         .order_by(YingyongbaoCheck.huajun_id, YingyongbaoCheck.package_name)
         .offset(offset).limit(limit))).all()
-    return {**offset_page([CheckOut.model_validate(r) for r in rows], total, limit, offset),
-            "snapshot": ImportOut.model_validate(batch)}
+    return {**offset_page([CheckOut.model_validate(r) for r in rows], total, limit, offset, latest_cursor),
+            "snapshot": ImportOut.model_validate(batch),
+            "resume_cursor": latest_cursor}

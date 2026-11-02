@@ -240,3 +240,43 @@ async def test_snapshot_api_limit_upper_bound_is_2000(db_session, limit):
         assert ok.json()["limit"] == limit
         assert (await client.get("/api/v1/open/yingyongbao", params={"limit": 2001})).status_code == 422
         assert (await client.get("/api/v1/open/yingyongbao", params={"limit": 0})).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_snapshot_api_cursor_incremental_reads(db_session):
+    """同事的通用增量读取器：latest_cursor 未变返回空集，新快照返回新数据。"""
+    await seed(db_session)
+    first, _ = await import_daily_workbook(db_session, workbook([record(), record("2")]), "first.xlsx")
+    await db_session.commit()
+    app = FastAPI()
+    app.include_router(router)
+
+    async def session_override():
+        yield db_session
+
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        page = (await client.get("/api/v1/open/yingyongbao", params={"updated_only": True, "limit": 10})).json()
+        assert page["latest_cursor"] == f"yyb:{first.id}"
+        assert page["resume_cursor"] == page["latest_cursor"]
+        assert page["has_more"] is False and page["next_cursor"] is None
+        assert len(page["items"]) == 2
+        caught = (await client.get(
+            "/api/v1/open/yingyongbao",
+            params={"updated_only": True, "cursor": page["latest_cursor"]},
+        )).json()
+        assert caught["items"] == [] and caught["total"] == 0
+        assert caught["latest_cursor"] == page["latest_cursor"]
+        second, _ = await import_daily_workbook(
+            db_session, workbook([record("3", version="3.0", baseline="2.0")], DAY + timedelta(days=1)), "second.xlsx",
+        )
+        await db_session.commit()
+        fresh = (await client.get(
+            "/api/v1/open/yingyongbao",
+            params={"updated_only": True, "cursor": page["latest_cursor"]},
+        )).json()
+        assert fresh["latest_cursor"] == f"yyb:{second.id}"
+        assert {row["huajun_id"] for row in fresh["items"]} == {"3"}
+        assert (await client.get("/api/v1/open/yingyongbao", params={"cursor": "bogus"})).status_code == 400
+        assert (await client.get("/api/v1/open/yingyongbao", params={"cursor": "yyb:not-a-uuid"})).status_code == 400
