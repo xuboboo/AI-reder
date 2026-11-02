@@ -8,7 +8,7 @@
 
 ## 应用宝每日快速更新（独立接口）
 
-`GET /api/v1/open/yingyongbao?updated_only=true` 读取最新人工导入的应用宝更新数据，复用 `catalog:read` API Key。支持 `huajun_id`、`package_name`、`check_date`、`status` 过滤，`limit` 最大2000。响应包含核对时间、入库时间、版本号、华军映射和快照ID；翻页传 `import_id=snapshot.id` 固定快照；增量读取保存 `latest_cursor`（`yyb:<snapshot-id>`）并在下次请求带 `cursor`，快照未变时返回空 items；`format=events` 可把更新行映射为软件雷达事件格式（含华军ID）。
+`GET /api/v1/open/yingyongbao?updated_only=true` 读取最新人工导入的应用宝更新数据，复用 `catalog:read` API Key。支持 `huajun_id`、`package_name`、`check_date`、`status` 过滤，`limit` 最大2000。响应包含核对时间、入库时间、版本号、华军映射和快照ID；默认只取更新；需要全量请传 `updated_only=false`。翻页传返回的 `next_cursor`；每页成功处理后保存 `resume_cursor`，末页才提交快照增量检查点。`format=events` 读取真实落库事件，多华军ID聚合到同一条事件，低置信度映射进入复核；同版本上游发布为 `store_metadata_changed`。
 
 每日在“软件动态”上传全量核对表，入库后直接出现在“版本更新”。“今日有更新”也包含版本号未变的上游页面更新，不能全部视为版本升级。[每日导入及完整调用说明](yingyongbao-api.md)。
 

@@ -29,6 +29,8 @@ import uuid
 from datetime import timedelta
 
 from sqlalchemy import select
+from app.algorithms.versions import versions_equal
+from app.services.yingyongbao_daily import daily_version
 
 from app.collectors.base import CollectorError, SourceHTTPError
 from app.collectors.yingyongbao import YingyongbaoCollector
@@ -186,7 +188,7 @@ async def run(*, limit: int, dry_run: bool, settings=None) -> dict:
             version_changed = bool(
                 parsed.version_claimed
                 and listing.version_claimed
-                and parsed.version_claimed.strip() != listing.version_claimed.strip()
+                and not versions_equal(daily_version(parsed.version_claimed), daily_version(listing.version_claimed))
             )
             listing.detail_verified_at = now
             listing.raw_metadata = {

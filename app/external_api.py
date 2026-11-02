@@ -1008,6 +1008,10 @@ def _install_docs(app, settings: Settings) -> None:
         )
 
     app.add_route("/docs", swagger_ui, include_in_schema=False)
+    # Compatibility for clients which previously guessed /api/openapi.json.
+    async def schema_alias(request: Request):
+        return JSONResponse(app.openapi())
+    app.add_route("/api/openapi.json", schema_alias, include_in_schema=False)
 
 
 def setup_external_api(app, settings: Settings | None = None) -> None:

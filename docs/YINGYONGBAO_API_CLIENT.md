@@ -1,380 +1,89 @@
-# 应用宝核对数据接口：同事接入说明
+# 应用宝每日核对接口
 
-维护日期：2026-10-31。本文可直接转发给调用方。数据由管理员每日上传的全量核对表产生；接口读取已导入快照，不会替调用方即时抓取应用宝。
+维护日期：2026-11-02。接口读取管理员导入的工作簿，不即时抓取应用宝。
 
-## 1. 地址与认证
+**本次兼容性变化**：省略 `updated_only` 默认只取更新；需要全量核对表请显式传 `updated_only=false`。事件 ID 改为真实落库事件 ID；同版本上游更新使用 `store_metadata_changed`。消费方应按新 ID 幂等写入，不再按旧核对行 ID 记账。已存的原始工作簿和核对明细不删除。
 
-正式部署地址：`https://radar.ydsdoa.cn/soft`。部署者需先确认该地址已上线新版，并完成首次导入。
+## 1. 调用并完成一轮同步
 
-```http
-GET /soft/api/v1/open/yingyongbao
-X-API-Key: 由部署者单独提供的Key
-```
-
-- 方法：GET，无请求体；响应为JSON。
-- Key由部署者在“开放API管控”签发，建议使用 `catalog:read` 只读权限。Key通过私密渠道单独提供，不写进本文或代码仓库。
-- 支持 `X-API-Key`，也可使用 `Authorization: Bearer`；每次请求使用一种认证方式即可。网页登录Cookie不能代替Key。
-- 示例从环境变量 `RADAR_API_KEY` 读取Key；可选 `RADAR_BASE_URL` 覆盖地址，值包含 `/soft` 且不要重复拼接该前缀。
-- 同事从其他机器访问正式域名，不使用部署者的 `127.0.0.1`。
-
-## 2. 最简调用示例
-
-### curl（Bash）
-
-先在调用环境配置 `RADAR_API_KEY`。以下两次调用分别取最新完整快照的一页、只取标记有更新的一页：
+正式 Base URL：`https://radar.ydsdoa.cn/soft`。实际可用版本以部署者验证为准。签发带 `catalog:read` scope 的 API Key；使用 `X-API-Key` 或 `Authorization: Bearer`，不要写入 URL、代码或日志。
 
 ```bash
-curl --fail-with-body --get \
-  'https://radar.ydsdoa.cn/soft/api/v1/open/yingyongbao' \
+curl --fail-with-body --get 'https://radar.ydsdoa.cn/soft/api/v1/open/yingyongbao' \
   --header "X-API-Key: ${RADAR_API_KEY}" \
-  --data-urlencode 'limit=100'
-
-curl --fail-with-body --get \
-  'https://radar.ydsdoa.cn/soft/api/v1/open/yingyongbao' \
-  --header "X-API-Key: ${RADAR_API_KEY}" \
-  --data-urlencode 'updated_only=true' \
-  --data-urlencode 'limit=500'
+  --header 'Accept-Encoding: gzip' \
+  --data-urlencode 'format=events' --data-urlencode 'limit=2000'
 ```
 
-### Python：查询一个包名（无需第三方库）
+同一轮保持筛选条件不变，将响应 `next_cursor` 作为下一次请求的 `cursor`。每页处理成功后保存 `resume_cursor`；处理或网络失败时重试同一页，不能推进检查点。`has_more=true` 必有非空 `next_cursor`；末页 `next_cursor=null`，此时 `resume_cursor=latest_cursor`，下一轮用它检测新批次。
 
-```python
-import json
-import os
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+首次不带 cursor 选择最新快照。保存过增量检查点后，服务依核对时间、入库时间和批次 ID 顺序逐个读取后续批次，不跳过中间导入；没有新批次返回空数组。重复读取用事件 ID 幂等写入。检查点按查询条件分别保存；不要跨不同筛选任务复用。
 
-base = os.environ.get("RADAR_BASE_URL", "https://radar.ydsdoa.cn/soft").rstrip("/")
-params = {"package_name": "com.tencent.mobileqq", "limit": 100}
-request = Request(base + "/api/v1/open/yingyongbao?" + urlencode(params),
-                  headers={"X-API-Key": os.environ["RADAR_API_KEY"]})
-with urlopen(request, timeout=30) as response:
-    page = json.load(response)
-print(json.dumps(page, ensure_ascii=False, indent=2))
-```
+## 2. 查询参数
 
-包名或华军ID查询仍可能有多条映射，应检查 `total` 并按分页规则读取。
-
-## 3. 查询参数
-
-不传参数时，先选择核对时间最新的完整导入批次，再返回该批次的第一页。筛选只发生在选中的批次内，不会因最新表查不到包名而倒查历史表。
-
-| 参数 | 类型 / 默认值 | 说明 |
+| 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `updated_only` | boolean，默认false | true仅取 `status=updated`；不表示版本号一定变化 |
-| `huajun_id` | string，可选，最长100字符 | 精确匹配华军ID，保留为字符串 |
-| `package_name` | string，可选，最长300字符 | 精确匹配包名 |
-| `status` | string，可选 | 仅允许updated、unchanged、unavailable、failed |
-| `check_date` | YYYY-MM-DD，可选 | 按北京时间的**核对日期**选择当天最新批次，不是上传日期 |
-| `import_id` | string，可选 | 精确指定快照ID；分页使用首次响应的 `snapshot.id` |
-| `limit` | integer，默认100 | 每页1–2000条 |
-| `offset` | integer，默认0 | 从0开始的偏移量，范围0～9223372036854775807，超出返回422 |
-| `cursor` | string，可选，最长200字符 | 增量游标，取上次响应的 `latest_cursor`（格式 `yyb:<snapshot-id>`）；快照未变时返回空 items 表示已追平，有新导入批次时返回该批次数据；非法值返回400 `invalid_cursor` |
-| `dedupe` | string，默认auto | `package`=按包名合并（同一应用映射多个华军ID时只返回一行，并用 `huajun_ids` 给出全部华军ID）；`none`=逐行返回；`auto`=事件格式默认按包名合并、核对表格式保持逐行 |
-| `format` | string，默认checks | `checks`=核对表行（默认）；`events`=软件雷达事件格式（items 含 event_type/old_version/new_version/changed_fields/created_at/listing，只返回 status=updated 的行，另带 huajun_id 等华军字段），供通用更新调度台直接消费。兼容第三方工作台把路径后缀拼进该参数（如 `events/targeted/updates` 只取第一段），未知值返回400 `invalid_format` |
+| `format` | checks | checks 保留原始核对行；events 读取实际落库事件。响应显式返回 format、schema_version=2。events 兼容路径后缀形式，未知格式返回400 |
+| `updated_only` | 未指定时只取更新 | true 只取 updated；false 读取全量。显式 status 且未传本参数时按 status 读取 |
+| `huajun_id` | 无 | 精确过滤，最长100字符；作为字符串保存 |
+| `package_name` | 无 | 精确过滤包名，最长300字符，不按名称猜包名 |
+| `status` | 无 | updated / unchanged / unavailable / failed；events 始终仅使用 updated 核对行 |
+| `event_type` | 无 | events 专用，可选 store_version_changed / store_metadata_changed |
+| `check_date` | 无 | YYYY-MM-DD，北京时间核对日期；选择该日批次 |
+| `import_id` | 无 | 精确固定快照；不存在或与日期不匹配返回404；不得与游标内快照冲突 |
+| `limit` | 100 | 每页1–2000条；分页时可调整 |
+| `offset` | 0 | 兼容旧调用，最大9223372036854775807；不能与分页游标混用 |
+| `cursor` | 无 | 最长4096字符；next_cursor 翻页，末页 resume_cursor 增量。不得自行构造 |
+| `dedupe` | auto | checks 默认逐行，package 合并同包映射；events 始终每个应用一次真实事件，none 不会重新展开成重复事件 |
 
-可组合筛选，条件取交集。`updated_only=true&status=unchanged` 会得到空记录集。`import_id` 与 `check_date` 同时提供时必须匹配同一批次，否则404。
+`updated_only=true&status=unchanged` 返回空集合；显式查询失败或下架记录不代表它们会生成更新事件。invalid_cursor 返回400：包括未知但格式合法的 UUID、事件 ID 冒充批次、损坏/篡改游标、筛选改变、混用 offset 或快照冲突。验证在空数据库上同样执行，禁止静默降级为全量。
 
-例如：
+## 3. 响应与对账
 
-```http
-GET /soft/api/v1/open/yingyongbao?huajun_id=49946&limit=100
-GET /soft/api/v1/open/yingyongbao?check_date=2026-10-31&updated_only=true&limit=500
-```
+| 字段 | 含义 |
+| --- | --- |
+| `total` / `total_estimate` | 当前快照、当前格式及筛选范围的精确总数；后者为兼容字段，并非抽样估计 |
+| `items` | 本页数据；checks 是华军 ID × 包名核对行，events 是落库事件 |
+| `has_more` / `next_cursor` | 是否存在下一页及下一页游标；游标固定快照，翻页期间新导入不改变当前集合 |
+| `resume_cursor` | 本页处理成功后应保存的断点；未到末页时等于 next_cursor，末页等于 latest_cursor |
+| `latest_cursor` | 本响应快照的增量检查点，形如 yyb:批次ID；读完全部分页后才可提交它 |
+| `snapshot` | 批次 ID、原文件 SHA256、文件名、checked_at、imported_at 和原始导入统计；未导入时为 null |
+| `summary` | events 专有：events_available 与 total 对账；events_created_at_import 是历史入库数，count_basis 解释统计口径 |
+| `evidence` | 原始工作簿证据；content_url 已包含实际挂载前缀，按响应 URL 下载，不再自行补 /soft |
 
-历史日期不一定存在快照，调用方按实际需求设置日期。
+`snapshot.summary.rows` 是核对行数，packages 是包名数，status_counts 是按行状态数，events_created 是该批真实新增事件数。修订表、同日重复通报、无效包名、待复核映射不会凭核对行数重复生成事件。ambiguous_mapping_rows 是名称置信度不足的核对行数。历史统计不覆写；筛选、映射复核和历史重复过滤后的事件数以顶层 summary.events_available 为准，不与整批原表行数混算。
 
-## 4. 成功响应示例
+## 4. 事件、版本和华军映射
 
-下面为**模拟数据**，展示一次 `limit=1` 的完整响应结构，不代表生产实际记录或数量。时间字符串为带时区的ISO8601；示例中的 `08:30Z` 对应北京时间16:30。
+事件 id、created_at 来自 DiscoveryEvent，checked_at 保留原表核对时间，imported_at 是入库时间。原表只有日期时 checked_at 为当日零点，不伪造抓取时间。listing 的名称优先取当前目录，版本使用事件事实，不能拿当前目录版本覆盖历史事件版本。
 
-```json
-{
-  "generated_at": "2026-10-31T08:36:00Z",
-  "total": 1,
-  "limit": 1,
-  "offset": 0,
-  "snapshot": {
-    "id": "11111111-1111-4111-8111-111111111111",
-    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-    "filename": "应用宝核对结果_20261031_全量.xlsx",
-    "checked_at": "2026-10-31T08:30:00Z",
-    "imported_at": "2026-10-31T08:35:00Z",
-    "summary": {
-      "rows": 1,
-      "packages": 1,
-      "status_counts": {"updated": 1},
-      "new_listings": 1,
-      "catalog_versions_written": 1,
-      "events_created": 1,
-      "invalid_package_rows": 0
-    }
-  },
-  "items": [
-    {
-      "id": "22222222-2222-4222-8222-222222222222",
-      "import_id": "11111111-1111-4111-8111-111111111111",
-      "listing_id": "33333333-3333-4333-8333-333333333333",
-      "huajun_id": "123456",
-      "huajun_name": "示例应用",
-      "package_name": "com.example.demo",
-      "detail_url": "https://sj.qq.com/appdetail/com.example.demo",
-      "app_name": "示例应用",
-      "version": "2.1.0",
-      "baseline_version": "2.0.0",
-      "upstream_updated_on": "2026.10.31",
-      "status": "updated",
-      "status_text": "今日有更新/升级",
-      "package_valid": true
-    }
-  ]
-}
-```
+版本比较先做 NFKC、去首尾空白和 v 前缀，再做版本等价判断。新旧版本相等不生成 store_version_changed；原表明确记录的同版本上游发布保留为 store_metadata_changed，changed_fields=[upstream_updated_on]。需要纯版本升级时传 event_type=store_version_changed。
 
-### 顶层字段
+同一包名通过工作簿精确关联；名称比较只决定能否附加华军业务 ID，不能推断新的包名或替换 ID。名称归一化后的相似度至少0.75才标记 matched。低于阈值、缺名称均为 ambiguous，保留原始 checks 和工作簿供人工复核，不附加为可信映射；该应用没有可信映射时不输出事件。中英文别名也可能进入复核，名称分数不是身份正确性的保证。
 
-| 字段 | 类型 / 可空 | 含义 |
-| --- | --- | --- |
-| `generated_at` | datetime，不可空 | 本次响应生成时间，不是数据核对时间 |
-| `total` | integer，不可空 | 当前快照内**符合本次筛选条件**的映射记录总数，不是当前页条数 |
-| `limit` | integer，不可空 | 本次请求的分页上限 |
-| `offset` | integer，不可空 | 本次请求的偏移量 |
-| `snapshot` | object，可null | 选中的导入批次；无符合日期的批次或首次尚未导入时为null |
-| `items` | array，不可空 | 本页记录，可为空数组；每条是“华军ID＋包名”映射 |
-| `latest_cursor` | string，可null | 当前快照的增量游标（`yyb:<snapshot-id>`），保存后下次带 `cursor` 即可增量读取；无快照时为null |
-| `resume_cursor` | string，可null | 与 latest_cursor 相同，便于通用同步脚本读取 |
-| `next_cursor` | string，可null | 本接口始终为null（使用 `offset` 分页） |
-| `has_more` | boolean | `offset + 本页条数 < total` 时为true，按offset继续翻页 |
+事件 huajun_ids 与 listing.huajun_mappings 来自同一快照、同一筛选范围的可信映射，按华军 ID 排序；一个事件包含多个华军 ID，不能拆成多个升级任务。checks 的 huajun_ids 保留原表映射，同时提供 mapping_status / mapping_score，不能把 ambiguous 当成确认关系。错配应回到来源表核查并导入修订版，不根据名称自动编造正确 ID。
 
-### 事件格式（可选）
+事件分页以 created_at DESC、id DESC 为稳定键；核对行分页使用华军 ID、包名、行 ID 升序，按包合并时使用包名升序。游标绑定快照及查询条件并签名；保存完整字符串。
 
-`format=events` 时，每条 `items[]` 映射为软件雷达事件：
+## 5. 下载证据
 
-```json
-{
-  "id": "<核对行ID>",
-  "event_type": "store_version_changed",
-  "old_version": "1.0",
-  "new_version": "2.0",
-  "changed_fields": ["version_claimed"],
-  "created_at": "<快照核对时间>",
-  "evidence_id": null,
-  "listing": {
-    "source": "yingyongbao", "store_item_id": "com.example.app",
-    "name": "...", "version_claimed": "2.0",
-    "huajun_mappings": [{"huajun_id": "49946", "huajun_name": "...", "page_type": "未注明"}]
-  },
-  "huajun_id": "49946", "huajun_name": "...", "package_name": "com.example.app",
-  "status": "updated", "status_text": "今日有更新/升级",
-  "baseline_version": "1.0", "upstream_updated_on": "2026.10.30"
-}
-```
+事件 evidence_id 为工作簿批次 ID，evidence_type=operator_workbook，使用嵌套 evidence.content_url 下载；它不是 HTML 详情页快照 ID，不要把它传到 /open/evidence/{id}。自动详情页回填产生的证据仍使用原有详情页证据接口。
 
-```bash
-curl -s -H "X-API-Key: $KEY" \
-  "$BASE/api/v1/open/yingyongbao?updated_only=true&format=events&limit=2000"
-```
+下载请求需同一读取权限，响应 X-Checksum-SHA256 应等于 evidence.sha256。原始文件缺失返回404 evidence_missing，内容摘要异常返回409 evidence_corrupt。响应不暴露服务器磁盘路径。
 
-若消费方只读"已确认的版本变化事件"，也可以直接用原生事件流
-`/open/events?source=yingyongbao&event_type=store_version_changed`（同一事件格式、游标增量）。
+## 6. 错误、文档及部署核对
 
-### 增量读取（推荐）
+| 情况 | 结果 |
+| --- | --- |
+| 未导入或指定日期无批次 | 200，snapshot=null、items=[] |
+| 筛选无匹配、已追平、offset 超界 | 200，空数组；保留对应快照和统计口径 |
+| 缺失/无效/过期 Key | 401 unauthorized |
+| 权限不足 | 403 forbidden |
+| 不存在的 import_id | 404 not_found |
+| 无效游标/游标条件冲突 | 400 invalid_cursor |
+| limit 超过2000、负 offset、非法枚举 | 422 validation_error |
+| 配额耗尽/配额服务不可用 | 429 / 503；按 Retry-After 重试当前页 |
 
-定时任务按快照增量拉取，无需重复处理历史数据：
+错误结构为 detail.code 和 detail.message；保存 X-Request-ID，不能把失败页记为成功。应用宝不在三个 PC 商店的 /open/events 流中，必须使用本独立接口。
 
-```bash
-# 首次：不带 cursor，保存响应里的 latest_cursor
-curl -s -H "X-API-Key: $KEY" "$BASE/api/v1/open/yingyongbao?updated_only=true&limit=2000"
-# → latest_cursor = "yyb:<snapshot-id>"
-
-# 之后：带上保存的 cursor；快照未变 → items 为空（已追平）
-curl -s -H "X-API-Key: $KEY" "$BASE/api/v1/open/yingyongbao?updated_only=true&limit=2000&cursor=yyb:<snapshot-id>"
-# 新导入批次到达 → 返回该批次的更新行 + 新 latest_cursor，保存继续
-```
-
-同一快照内仍用 `offset` 翻页（`has_more=true` 时继续），`import_id` 固定快照。
-
-### snapshot字段
-
-| 字段 | 类型 / 可空 | 含义 |
-| --- | --- | --- |
-| `id` | string，不可空 | 快照ID；后续页传入 `import_id` |
-| `sha256` | string，不可空 | 原文件SHA-256摘要，用于识别重复文件，不是下载地址 |
-| `filename` | string，不可空 | 导入时的文件名 |
-| `checked_at` | datetime，不可空 | 原表核对时间，用于判断这批数据的新鲜度 |
-| `imported_at` | datetime，不可空 | 系统入库时间；补录时可能晚于核对时间 |
-| `summary` | object，不可空 | 整批原表的统计，不随本次包名、状态等筛选变化 |
-
-### snapshot.summary字段
-
-| 字段 | 类型 | 含义 |
-| --- | --- | --- |
-| `rows` | integer | 整批入库的映射记录数 |
-| `packages` | integer | 整批按包名去重的数量 |
-| `status_counts` | object | 状态→映射记录数；未出现的状态可能没有键，调用方按0处理 |
-| `new_listings` | integer | 本批次新建的软件目录条目数量 |
-| `catalog_versions_written` | integer | 本批次写入目录版本的条目数量 |
-| `events_created` | integer | 本批次新建的版本更新动态数量，不等于updated映射条数 |
-| `invalid_package_rows` | integer | 包名不合法的映射数量；保留原始核对记录，但不据此创建目录和动态 |
-
-### items记录字段
-
-| 字段 | 类型 / 可空 | 含义 |
-| --- | --- | --- |
-| `id` | string，不可空 | 本快照内核对记录ID；同一映射跨快照可有不同ID |
-| `import_id` | string，不可空 | 所属快照ID，与 `snapshot.id` 对应 |
-| `listing_id` | string，可null | 对应软件目录ID，未建立目录关联时为null |
-| `huajun_id` | string，不可空 | 华军软件ID；按字符串保存，避免数值转换丢失信息 |
-| `huajun_name` | string，不可空 | 原表华军软件名称 |
-| `package_name` | string，不可空 | 原表应用包名；结合 `package_valid` 使用 |
-| `detail_url` | string，可null | 应用宝详情地址；非法包名记录为null |
-| `app_name` | string，可null | 原表应用宝应用名称 |
-| `version` | string，可null | 本次核对的版本原文；失败或未收录时可null，不是目录里保留的旧有效版本 |
-| `baseline_version` | string，可null | 原表“昨日版本号”；不是接口推导的上一次升级版本 |
-| `upstream_updated_on` | string，可null | 原表应用宝更新时间原文，不保证ISO日期格式，也不是精确发布时间 |
-| `status` | string，不可空 | 机器处理用状态，见下表 |
-| `status_text` | string，不可空 | 原表状态中文文本，用于展示 |
-| `package_valid` | boolean，不可空 | 包名是否符合校验规则；false时不要据此拼接详情URL |
-
-版本字段保持字符串，不能转为浮点数；版本大小不能直接按字符串字典序比较。
-
-### 四种状态
-
-| status | 含义 | 调用方处理 |
-| --- | --- | --- |
-| `updated` | 原表标记今日有更新/升级 | 可进入更新列表；可能是版本未变的上游页面更新 |
-| `unchanged` | 核对完成，原表标记无更新 | 可读取有效版本，不当作今日升级 |
-| `unavailable` | 未收录或已下架，二者未明确区分 | 保留核对状态，不能据此确定软件已下架 |
-| `failed` | 抓取失败，待重试 | 不能当作没有更新或确定下架 |
-
-同一包名可能映射多个华军ID，接口保留所有映射。版本动态会去重，因此 `events_created` 可能小于updated映射数。该接口是导入表快照，可能与后来自动采集更新的软件目录版本不同。
-
-## 5. Python完整分页示例
-
-只需Python标准库。先配置 `RADAR_API_KEY`；下面默认拉取最新表中updated记录，取全量时将 `updated_only` 改为 `false`。HTTP失败会抛出异常并中止，不把失败页当成空结果或完整成功。
-
-```python
-import json
-import os
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
-
-base = os.environ.get("RADAR_BASE_URL", "https://radar.ydsdoa.cn/soft").rstrip("/")
-headers = {"X-API-Key": os.environ["RADAR_API_KEY"]}
-params = {"updated_only": "true", "limit": 500, "offset": 0}
-snapshot_id = None
-
-while True:
-    request = Request(base + "/api/v1/open/yingyongbao?" + urlencode(params),
-                      headers=headers)
-    with urlopen(request, timeout=30) as response:
-        page = json.load(response)
-    snapshot = page["snapshot"]
-    if snapshot is None:
-        print("尚无符合条件的导入快照")
-        break
-    if snapshot_id is None:
-        snapshot_id = snapshot["id"]
-        params["import_id"] = snapshot_id
-        print("固定快照:", snapshot_id, "核对时间:", snapshot["checked_at"])
-    if snapshot["id"] != snapshot_id:
-        raise RuntimeError("响应快照发生变化，停止同步")
-
-    for item in page["items"]:
-        print(item["huajun_id"], item["package_name"], item["version"], item["status"])
-    params["offset"] += len(page["items"])
-    if params["offset"] >= page["total"]:
-        break
-    if not page["items"]:
-        raise RuntimeError("尚未读取完整结果却返回空页，停止同步")
-```
-
-每次新同步任务的第一页不带上次保存的 `import_id`，这样才能发现新表；同一轮后续页固定快照，并保持其他筛选条件不变。成功读完后再记录“整批同步成功”；需要原子替换调用方本地数据时，先写暂存区，全部完成后再切换。
-
-建议保存最近成功处理的 `snapshot.id`；新一轮若ID未变且处理范围相同，可结束本次同步。跨日合并映射使用 `(huajun_id, package_name)` 作为业务键；保存快照明细可使用记录 `id`。不要仅按包名去重而丢掉华军映射。
-
-## 6. 空数据与错误响应
-
-| 情况 | HTTP / 结果 | 处理 |
-| --- | --- | --- |
-| 从未导入，或指定日期无批次 | 200，`snapshot=null`、`total=0`、`items=[]` | 正常空快照，等待管理员导入 |
-| 快照存在但筛选无匹配 | 200，snapshot非空、total=0、items=[] | 正常空结果，不表示整批原表为空 |
-| offset超出结果范围 | 200，items=[]，total仍是筛选总数 | 结束或检查调用方偏移量 |
-| 缺Key、失效/过期Key | 401 / unauthorized | 检查Key，不能通过网页Cookie补认证 |
-| Key权限不足 | 403 / forbidden | 请部署者签发目录读取权限 |
-| 指定import_id不存在或与日期不匹配 | 404 / not_found | 检查快照ID与日期，不重置到最新表后接着翻旧页 |
-| 参数格式或范围错误 | 422 / validation_error | 修正参数，如limit>500、负offset、非法status或日期 |
-| Key配额耗尽 | 429 / rate_limited | 按Retry-After等待，不立即循环重试 |
-| 配额服务暂不可用 | 503 / service_unavailable | 按Retry-After等待后重试当前页，不跳过该页 |
-| 服务器异常 | 500 / internal_error | 保存X-Request-ID并联系部署者，不能记为同步成功 |
-
-接口错误结构如下（示例为不存在的快照）：
-
-```json
-{"detail":{"code":"not_found","message":"导入快照不存在"}}
-```
-
-错误的 `message` 用于展示，程序按HTTP状态和 `detail.code` 分支处理。保留响应头 `X-Request-ID` 便于排查。鉴权成功后的请求通常带 `X-RateLimit-Limit`、`X-RateLimit-Remaining`、`X-RateLimit-Reset`（UTC Unix秒）；429和部分503带 `Retry-After`（秒）。未能完成鉴权时不应假设配额头存在。
-
-每页都消耗一次Key调用配额；需要定时同步时由部署者按实际页数和频率配置配额，不要通过无限重试绕过限制。代理返回的404/502/504等响应可能不是上述JSON格式，应先按HTTP状态处理。
-
-## 7. 部署者转发前确认
-
-1. 正式地址已部署新版，已成功导入实际全量表。
-2. 独立提供有效Key，调用方从自己的网络能读取 `snapshot`。
-3. 首次对照核对时间、筛选总数和分页完成情况；日期按北京时间理解，ISO时间按各自时区转换。
-
-部署完成后，本文的网页下载地址为 `https://radar.ydsdoa.cn/soft/static/yingyongbao-api.md`；也可以直接发送这份Markdown文件。地址可达性需在生产部署后实测。
-
-### 可追溯证据
-
-每次响应都带 `evidence` 对象，指向本次核对表的**原始工作簿**（证据原文）：
-
-```json
-"evidence": {
-  "type": "operator_workbook",
-  "import_id": "1a5ac50b-...",
-  "sha256": "e9f4b7ae...",
-  "filename": "华军包名_应用宝核对结果_20261101.xlsx",
-  "checked_at": "2026-11-01T00:00:00Z",
-  "imported_at": "2026-11-01T23:31:10Z",
-  "content_url": "/api/v1/open/yingyongbao/imports/1a5ac50b-.../content"
-}
-```
-
-下载证据原文（API Key 鉴权，响应头 `X-Checksum-SHA256` 可直接校验）：
-
-```bash
-curl -s -H "X-API-Key: $KEY" -OJ \
-  "$BASE/api/v1/open/yingyongbao/imports/<snapshot-id>/content"
-```
-
-追溯链：
-
-1. **核对表行 / 事件** → `manual_import_id`（事件格式）或响应 `snapshot.id`
-2. → `evidence.sha256` / `evidence.filename`（导入归档，sha256 唯一）
-3. → `evidence.content_url` 下载原始 xlsx；sha256 与记录不一致时返回 409 `evidence_corrupt`
-4. 行内另有 `baseline_version` / `upstream_updated_on` / `status_text` / `detail_url`，可与应用宝详情页人工复核
-
-图标回填任务发现的版本变化事件同样保存详情页证据快照，可通过
-`/open/evidence/{evidence_id}` 查看元信息与原文。
-
-
-### 同一应用的多个华军映射（去重）
-
-核对表是「华军ID × 包名」粒度：一个应用包可能映射多个华军ID
-（例如 `cn.gov.tax.its` 映射 6 个、`com.deepseek.chat` 映射 19 个）。
-直接按行读取会把同一次更新重复返回给下游。
-
-- `format=events` **默认按包名合并**：一条更新=一个应用，`huajun_ids` 列出全部华军ID，
-  `listing.huajun_mappings` 给出完整映射；需要逐行时传 `dedupe=none`
-- 核对表格式默认逐行，需要合并时传 `dedupe=package`（每行带 `huajun_ids`）
-
-```bash
-# 自动化推荐：每个应用一条，含全部华军ID
-curl -s -H "X-API-Key: $KEY" \
-  "$BASE/api/v1/open/yingyongbao?updated_only=true&limit=2000&format=events"
-# → total=115（同一批 183 行按包名合并后），items[].huajun_ids 为完整华军ID列表
-```
-
-分页在合并后的集合上进行：`total` 是去重后的条数，`offset/limit` 翻页不重不漏。
+本地在线文档为 /soft/docs，标准 schema 为 /soft/openapi.json，另兼容 /soft/api/openapi.json；受 API_DOCS_ENABLED 控制。应用已启用 GZipMiddleware，客户端需发送 Accept-Encoding: gzip。Nginx 模板启用 JSON 压缩，并在 /soft/ location 接管一次 CSP，保留上游证据 sandbox 和 HTTPS HSTS；合并服务器实际配置后须 nginx -t、reload 并检查最终响应。应用隔离测试通过不等于公网代理已经修复或代码已经部署。

@@ -6,6 +6,7 @@ import io
 import math
 import os
 import re
+import unicodedata
 import uuid
 import zipfile
 import zlib
@@ -21,8 +22,9 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.xml import DEFUSEDXML
 from sqlalchemy import and_, insert, or_, select, text
+from rapidfuzz.fuzz import ratio
 
-from app.algorithms.versions import version_is_newer, versions_equal
+from app.algorithms.versions import clean_version, version_is_newer, versions_equal
 from app.models import (
     DiscoveryEvent,
     EventType,
@@ -40,6 +42,23 @@ STATUSES = {"今日有更新/升级": "updated", "无更新（记录版本号）
             "应用宝未收录/已下架": "unavailable", "抓取失败(待重跑)": "failed"}
 PACKAGE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 MAX_BYTES = 20 * 1024 * 1024
+
+
+def daily_version(value):
+    return clean_version(unicodedata.normalize("NFKC", value)) if value else None
+
+
+def mapping_quality(record) -> dict:
+    """Workbook package identity is exact; names only gate business-ID attachment.
+
+    A low score is a review signal, never authority to invent a replacement ID.
+    Original workbook/check rows remain available for operator review.
+    """
+    app_name = record.get("app_name") if isinstance(record, dict) else record.app_name
+    huajun_name = record.get("huajun_name") if isinstance(record, dict) else record.huajun_name
+    left, right = normalize_name(app_name or ""), normalize_name(huajun_name or "")
+    score = ratio(left, right) / 100 if left and right else 0.0
+    return {"mapping_status": "matched" if score >= 0.75 else "ambiguous", "mapping_score": round(score, 4)}
 
 
 @dataclass
@@ -75,7 +94,7 @@ def _version(value):
         raise ValueError("版本号不能是无限值或非数字值")
     if value is not None and not isinstance(value, str):
         raise ValueError("版本号必须使用文本，避免丢失版本精度")
-    return _text(value, 200)
+    return daily_version(_text(value, 200))
 
 
 def parse_daily_workbook(content: bytes) -> DailyWorkbook:
@@ -235,20 +254,24 @@ async def import_daily_workbook(session, workbook: DailyWorkbook, filename: str)
     counts = dict(Counter(r["status"] for r in workbook.rows))
     stats = {"rows": len(workbook.rows), "packages": len(grouped), "status_counts": counts,
              "new_listings": 0, "catalog_versions_written": 0, "events_created": 0,
+             "ambiguous_mapping_rows": sum(mapping_quality(r)["mapping_status"] == "ambiguous" for r in workbook.rows),
              "invalid_package_rows": sum(not r["package_valid"] for r in workbook.rows)}
     # Stable lock order across processes. Only lock this source's catalog.
     listings = {r.store_item_id: r for r in (await session.scalars(select(StoreListing).where(
         StoreListing.source == "yingyongbao").order_by(StoreListing.id).with_for_update()
         .execution_options(populate_existing=True))).all()}
     day_start = workbook.checked_at.astimezone(timezone(timedelta(hours=8))).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
-    announced = set((await session.execute(select(DiscoveryEvent.listing_id, DiscoveryEvent.new_version).join(
+    announced_rows = (await session.execute(select(DiscoveryEvent.listing_id, DiscoveryEvent.new_version).join(
         StoreListing, DiscoveryEvent.listing_id == StoreListing.id).outerjoin(
         YingyongbaoImport, YingyongbaoImport.id == DiscoveryEvent.manual_import_id).where(StoreListing.source == "yingyongbao",
-        DiscoveryEvent.event_type == EventType.STORE_VERSION_CHANGED,
+        DiscoveryEvent.event_type.in_([EventType.STORE_VERSION_CHANGED, EventType.STORE_METADATA_CHANGED]),
         or_(and_(DiscoveryEvent.manual_import_id.is_(None), DiscoveryEvent.created_at >= day_start,
                  DiscoveryEvent.created_at < day_start + timedelta(days=1)),
             and_(YingyongbaoImport.checked_at >= day_start,
-                 YingyongbaoImport.checked_at < day_start + timedelta(days=1)))))).all())
+                 YingyongbaoImport.checked_at < day_start + timedelta(days=1)))))).all()
+    announced = defaultdict(list)
+    for listing_id, version in announced_rows:
+        announced[listing_id].append(daily_version(version))
     checks = []
     for package, records in grouped.items():
         first = records[0]
@@ -274,18 +297,22 @@ async def import_daily_workbook(session, workbook: DailyWorkbook, filename: str)
                     and versions_equal(previous["version"], listing.version_claimed)):
                 meta["manual_daily_version_baseline"] = dict(previous)
             old_mappings = list(meta.get("huajun_mappings") or [])
+            rejected_ids = {r["huajun_id"] for r in records if mapping_quality(r)["mapping_status"] == "ambiguous"}
+            old_mappings = [m for m in old_mappings if m.get("huajun_id") not in rejected_ids]
             mapped = {m["huajun_id"] for m in old_mappings}
             for record in records:
+                if mapping_quality(record)["mapping_status"] != "matched":
+                    continue
                 if record["huajun_id"] not in mapped:
                     old_mappings.append({"huajun_id": record["huajun_id"], "huajun_name": record["huajun_name"], "page_type": "未注明"})
                     mapped.add(record["huajun_id"])
             meta["huajun_mappings"] = old_mappings
-            meta["manual_huajun_mappings"] = [{"huajun_id": r["huajun_id"], "huajun_name": r["huajun_name"], "page_type": "未注明"} for r in records]
+            meta["manual_huajun_mappings"] = [{"huajun_id": r["huajun_id"], "huajun_name": r["huajun_name"], "page_type": "未注明"} for r in records if mapping_quality(r)["mapping_status"] == "matched"]
             meta["manual_daily_check"] = {"import_id": batch.id, "checked_at": workbook.checked_at.isoformat(),
                 "status": first["status"], "version": first["version"], "source_sha256": workbook.sha256}
             listing.raw_metadata = meta
         if success:
-            incoming, old = first["version"], listing.version_claimed
+            incoming, old = daily_version(first["version"]), listing.version_claimed
             # A later automatic verification or a newer catalog version wins.
             later_detail = listing.detail_verified_at and ensure_utc(listing.detail_verified_at) > workbook.checked_at
             # Some stores use ordered custom suffixes (3.6pe -> 3.6pf).
@@ -304,13 +331,16 @@ async def import_daily_workbook(session, workbook: DailyWorkbook, filename: str)
             # The workbook's "updated" means either a version upgrade or a
             # same-version upstream republish. Preserve that source meaning;
             # unchanged rows only refresh the catalog, never invent updates.
-            if first["status"] == "updated" and (listing.id, incoming) not in announced:
-                event_old = first["baseline_version"]
-                fields = ["manual_daily_import", "version_claimed" if incoming != event_old else "upstream_updated_on"]
-                session.add(DiscoveryEvent(listing_id=listing.id, event_type=EventType.STORE_VERSION_CHANGED,
+            if (first["status"] == "updated" and not any(versions_equal(incoming, v) for v in announced[listing.id])
+                    and any(mapping_quality(r)["mapping_status"] == "matched" for r in records)):
+                event_old = daily_version(first["baseline_version"])
+                same_version = versions_equal(incoming, event_old)
+                fields = ["manual_daily_import", "upstream_updated_on" if same_version else "version_claimed"]
+                session.add(DiscoveryEvent(listing_id=listing.id,
+                    event_type=EventType.STORE_METADATA_CHANGED if same_version else EventType.STORE_VERSION_CHANGED,
                     old_version=event_old, new_version=incoming, changed_fields=fields,
                     manual_import_id=batch.id, created_at=now))
-                announced.add((listing.id, incoming))
+                announced[listing.id].append(incoming)
                 stats["events_created"] += 1
         for record in records:
             checks.append({**record, "id": str(uuid.uuid4()), "import_id": batch.id,

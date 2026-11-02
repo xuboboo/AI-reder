@@ -26,4 +26,5 @@ if __name__=='__main__':
     (ROOT/'app/static/api-guide.html').write_text(render(),encoding='utf-8')
     (ROOT/'app/static/api-guide.md').write_bytes((ROOT/'docs/OPEN_API_GUIDE.md').read_bytes())
     (ROOT/'app/static/api-extended-reference.md').write_bytes((ROOT/'docs/EXTERNAL_API.md').read_bytes())
+    (ROOT/'app/static/yingyongbao-api.md').write_bytes((ROOT/'docs/YINGYONGBAO_API_CLIENT.md').read_bytes())
     print('Published api-guide.html and api-guide.md')

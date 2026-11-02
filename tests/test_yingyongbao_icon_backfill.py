@@ -170,6 +170,17 @@ async def test_limit_bounds_requests(db_factory, monkeypatch, fake_collector) ->
     assert fake_collector.calls[0] in {"com.a", "com.b", "com.z"}
 
 
+@pytest.mark.parametrize("version", ["v1.0", " Ｖ１.０ ", "1.0.0"])
+async def test_backfill_format_only_version_changes_do_not_announce(db_factory, monkeypatch, fake_collector, version):
+    await _seed(db_factory)
+    monkeypatch.setattr(backfill, "SessionLocal", db_factory)
+    FakeCollector.responses = {sid: ("", version) for sid in ("com.a", "com.b", "com.z")}
+    stats = await backfill.run(limit=10, dry_run=False, settings=__import__("app").config.get_settings())
+    assert stats["version_changes"] == 0
+    async with db_factory() as session:
+        assert list(await session.scalars(select(DiscoveryEvent))) == []
+
+
 async def test_recheck_accepts_operator_imported_package(monkeypatch) -> None:
     """清单快照外的已导入包：universe 允许 + 回填项从 listing 本身构建。"""
     from app.collectors.yingyongbao import YingyongbaoCollector

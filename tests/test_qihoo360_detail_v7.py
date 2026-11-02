@@ -38,6 +38,21 @@ def test_soft404_shell_raises() -> None:
         _parse(html)
 
 
+def test_generic_soft404_shell_without_product_block_raises() -> None:
+    html = '<html><title>360软件管家</title>' + ('x' * 7500) + '</html>'
+    with pytest.raises(CollectorError, match="soft-404 baoku shell"):
+        _parse(html)
+
+
+def test_redirected_soft404_url_raises_even_with_product_block() -> None:
+    collector = Qihoo360Collector(settings=Settings(qihoo360_request_delay_seconds=0))
+    base = CollectedItem(source="qihoo360", store_item_id="600003261", name="WorkBuddy")
+    html = ('<html><title>360软件管家</title><h1 class="soft-name">推荐软件</h1>'
+            + ('x' * 7500) + '</html>')
+    with pytest.raises(CollectorError, match="soft-404 baoku shell"):
+        collector.parse_detail_page(html, "https://baoku.360.cn/404.html", base)
+
+
 def test_prose_version_is_rejected() -> None:
     html = ("<html><head><title>某软件下载</title></head><body>"
             "<span class=\"type-name\">版本</span>"

@@ -56,3 +56,4 @@ def test_published_guide_matches_canonical_source():
     build=load('scripts/build-api-guide.py','build_api_guide')
     assert (ROOT/'app/static/api-guide.html').read_text(encoding='utf-8')==build.render()
     assert (ROOT/'app/static/api-guide.md').read_bytes()==(ROOT/'docs/OPEN_API_GUIDE.md').read_bytes()
+    assert (ROOT/'app/static/yingyongbao-api.md').read_bytes()==(ROOT/'docs/YINGYONGBAO_API_CLIENT.md').read_bytes()

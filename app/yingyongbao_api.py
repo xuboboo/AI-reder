@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import hashlib
+import hmac
+import json
 import uuid as uuid_module
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
@@ -13,13 +17,14 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from fastapi.responses import FileResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
 from app.db import get_session
 from app.external_api import offset_page
-from app.models import ApiKey, StoreListing, User, UserRole, YingyongbaoCheck, YingyongbaoImport
+from app.models import ApiKey, DiscoveryEvent, StoreListing, User, UserRole, YingyongbaoCheck, YingyongbaoImport
+from app.algorithms.versions import versions_equal
 from app.security import get_open_api_key, require_role_csrf
 from app.services.api_access import can_manage_shared_runtime
 from app.services.audit import write_audit
@@ -28,6 +33,8 @@ from app.services.yingyongbao_daily import (
     archive_daily_workbook,
     import_daily_workbook,
     parse_daily_workbook,
+    daily_version,
+    mapping_quality,
 )
 from app.timeutil import ensure_utc
 
@@ -102,6 +109,8 @@ class CheckOut(BaseModel):
     package_valid: bool
     # dedupe=package 时给出该包名在本快照内的全部华军ID（按 huajun_id 升序）
     huajun_ids: list[str] = []
+    mapping_status: str = "ambiguous"
+    mapping_score: float = 0.0
 
 
 class SnapshotPage(BaseModel):
@@ -156,7 +165,7 @@ async def upload_daily(
         await file.close()
 
 
-def _evidence_block(batch: YingyongbaoImport) -> dict:
+def _evidence_block(batch: YingyongbaoImport, root: str = "") -> dict:
     """原始证据：导入的核对表工作簿（sha256 已校验、文件已归档）。"""
     return {
         "type": "operator_workbook",
@@ -165,32 +174,39 @@ def _evidence_block(batch: YingyongbaoImport) -> dict:
         "filename": batch.filename,
         "checked_at": ensure_utc(batch.checked_at),
         "imported_at": ensure_utc(batch.imported_at),
-        "content_url": f"/api/v1/open/yingyongbao/imports/{batch.id}/content",
+        "id": batch.id,
+        "content_url": f"{root}/api/v1/open/yingyongbao/imports/{batch.id}/content",
     }
 
 
-def _event_from_check(check, listing, batch, mappings=None) -> dict:
+def _event_from_check(check, listing, batch, mappings=None, *, event, root="") -> dict:
     """把核对表行映射成软件雷达事件格式（与 /open/events 的 item 对齐）。
 
     mappings 为同一个包名下的全部核对行（dedupe=package 时聚合），
     用于在 listing.huajun_mappings / huajun_ids 中给出完整的华军映射。
     """
     mapping_rows = mappings or [check]
+    old, new = daily_version(event.old_version), daily_version(event.new_version)
+    same = versions_equal(old, new)
     return {
-        "id": check.id,
-        "event_type": "store_version_changed",
-        "old_version": check.baseline_version,
-        "new_version": check.version,
-        "changed_fields": ["version_claimed"],
-        "created_at": ensure_utc(batch.checked_at) or ensure_utc(batch.imported_at),
-        "evidence_id": None,
+        "id": event.id,
+        "event_type": "store_metadata_changed" if same else "store_version_changed",
+        "old_version": old,
+        "new_version": new,
+        "changed_fields": ["upstream_updated_on"] if same else ["version_claimed"],
+        "created_at": ensure_utc(event.created_at),
+        "checked_at": ensure_utc(batch.checked_at),
+        "imported_at": ensure_utc(batch.imported_at),
+        "evidence_id": batch.id,
+        "evidence_type": "operator_workbook",
+        "evidence": _evidence_block(batch, root),
         "listing": {
             "id": listing.id if listing else None,
             "source": "yingyongbao",
             "store_item_id": check.package_name,
             "name": (listing.name if listing else None) or check.app_name or check.huajun_name,
             "normalized_name": listing.normalized_name if listing else None,
-            "version_claimed": check.version,
+            "version_claimed": new,
             "software_id": listing.software_id if listing else None,
             "icon_url": listing.icon_url if listing else None,
             "detail_url": check.detail_url,
@@ -213,78 +229,135 @@ def _event_from_check(check, listing, batch, mappings=None) -> dict:
         "manual_import_id": batch.id,
         # 同一包名在该快照内的全部华军ID（dedupe=package 时用于下游匹配）
         "huajun_ids": [row.huajun_id for row in mapping_rows],
+        "mapping_status": "matched",
     }
+
+
+def _invalid_cursor():
+    return HTTPException(400, detail={"code": "invalid_cursor", "message": "游标无效、快照不存在或查询条件已改变，请使用同一查询返回的游标"})
+
+
+def _page_token(batch_id, position, fingerprint, secret):
+    raw = json.dumps([batch_id, position, fingerprint], separators=(",", ":")).encode()
+    payload = base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    signature = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"yybp:{payload}.{signature}"
+
+
+def _decode_page_token(cursor, fingerprint, secret):
+    try:
+        payload, signature = cursor[5:].split(".")
+        expected = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError
+        batch_id, position, bound = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))
+        uuid_module.UUID(batch_id)
+        if bound != fingerprint or not isinstance(position, list) or not all(isinstance(p, str) for p in position):
+            raise ValueError
+        return batch_id, position
+    except (ValueError, TypeError, UnicodeError, binascii.Error):
+        raise _invalid_cursor() from None
 
 
 @router.get("/api/v1/open/yingyongbao", response_model=None, summary="应用宝每日核对数据（独立接口）")
 async def daily_checks(
-    _key: Key, session: Session,
+    request: Request, _key: Key, session: Session,
+    settings: Annotated[Settings, Depends(get_settings)],
     huajun_id: Annotated[str | None, Query(max_length=100)] = None,
     package_name: Annotated[str | None, Query(max_length=300)] = None,
     status: Literal["updated", "unchanged", "unavailable", "failed"] | None = None,
     check_date: date | None = None,
     import_id: str | None = None,
-    updated_only: bool = False,
+    updated_only: bool | None = None,
     limit: Annotated[int, Query(ge=1, le=2000)] = 100,
     offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
-    cursor: Annotated[str | None, Query(max_length=200)] = None,
+    cursor: Annotated[str | None, Query(max_length=4096)] = None,
     format: Annotated[str, Query(max_length=60)] = "checks",
     dedupe: Literal["auto", "package", "none"] = "auto",
+    event_type: Literal["store_version_changed", "store_metadata_changed"] | None = None,
 ):
-    """默认最近一次完整快照，updated_only=true取表中有更新的华军映射。
+    """默认只读更新；updated_only=false 显式读取全量核对表。
 
-    checked_at为核对时间，imported_at为入库时间。unavailable为未收录或已下架，
-    failed为待重试，都不能当作确定下架。每条记录为华军ID与包名组合。
-    分页时传回snapshot.id作为import_id固定快照；check_date为北京时间日期。
-    format=events 时 items 映射为软件雷达事件格式（event_type/old_version/
-    new_version/changed_fields/created_at/listing），只返回 status=updated 的行，
-    便于通用更新调度台直接消费。
-
-    dedupe=package 按包名合并：同一应用在核对表里有多条华军ID映射时只返回一行，
-    并用 huajun_ids（及事件的 listing.huajun_mappings）给出全部华军ID。
-    默认 auto：事件格式默认按包名合并（一条更新=一个应用），核对表格式保持逐行。
+    format=checks 保留原始映射行，format=events 输出实际落库的去重事件。
+    next_cursor 用于同一快照内翻页，resume_cursor 在末页变成增量检查点。
+    翻页须保持过滤条件不变，limit 可以调整。offset 与分页游标不可混用。
     """
+    format_kind = format.split("/", 1)[0].strip().lower()
+    if format_kind not in {"checks", "events"}:
+        raise HTTPException(400, detail={"code": "invalid_format", "message": "format 仅支持 checks 或 events"})
+    if event_type and format_kind != "events":
+        raise HTTPException(400, detail={"code": "invalid_filter", "message": "event_type 仅适用于 format=events"})
+    only_updates = updated_only if updated_only is not None else status is None
+    fingerprint = hashlib.sha256(json.dumps([
+        huajun_id, package_name, status, str(check_date) if check_date else None,
+        only_updates, format_kind, dedupe, event_type,
+    ], separators=(",", ":")).encode()).hexdigest()[:24]
+    position = None
+    checkpoint = None
+    pinned_id = import_id
+    if cursor is not None:
+        if cursor.startswith("yybp:"):
+            pinned, position = _decode_page_token(cursor, fingerprint, settings.app_secret_key)
+            if offset or (import_id and import_id != pinned):
+                raise _invalid_cursor()
+            pinned_id = pinned
+        else:
+            try:
+                checkpoint_id = str(uuid_module.UUID(cursor[4:] if cursor.startswith("yyb:") else cursor))
+            except (ValueError, AttributeError):
+                raise _invalid_cursor() from None
+            checkpoint = await session.get(YingyongbaoImport, checkpoint_id)
+            if checkpoint is None:
+                raise _invalid_cursor()
     query = select(YingyongbaoImport)
-    if import_id:
-        query = query.where(YingyongbaoImport.id == import_id)
+    if pinned_id:
+        query = query.where(YingyongbaoImport.id == pinned_id)
     if check_date:
         start = datetime.combine(check_date, datetime.min.time(), timezone(timedelta(hours=8)))
-        # UTC conversion of year 1 at UTC+8 would underflow in asyncpg.
         lower = datetime.min.replace(tzinfo=UTC) if check_date == date.min else start
         query = query.where(YingyongbaoImport.checked_at >= lower)
         if check_date < date.max:
             query = query.where(YingyongbaoImport.checked_at < start + timedelta(days=1))
-    batch = await session.scalar(query.order_by(desc(YingyongbaoImport.checked_at), desc(YingyongbaoImport.imported_at)).limit(1))
-    # 第三方工作台会把路径后缀拼进 URL（如 format=events/targeted/updates），
-    # 这里只认第一段，避免因为客户端拼接方式不同而 422。
-    format_kind = format.split("/", 1)[0].strip().lower()
-    if format_kind not in {"checks", "events"}:
-        raise HTTPException(400, detail={"code": "invalid_format", "message": "format 仅支持 checks 或 events"})
-    if batch is None:
-        if import_id:
-            raise HTTPException(404, detail={"code": "not_found", "message": "导入快照不存在"})
-        return {**offset_page([], 0, limit, offset), "snapshot": None}
-    latest_cursor = f"yyb:{batch.id}"
-    if cursor is not None:
-        if not cursor.startswith("yyb:"):
-            raise HTTPException(
-                400, detail={"code": "invalid_cursor", "message": "cursor 无效，请使用响应返回的 latest_cursor"}
-            )
-        try:
-            uuid_module.UUID(cursor[4:])
-        except (ValueError, AttributeError):
-            raise HTTPException(
-                400, detail={"code": "invalid_cursor", "message": "cursor 无效，请使用响应返回的 latest_cursor"}
-            ) from None
-        if cursor == latest_cursor:
-            # 已追平：快照未变，只回游标不回数据，便于定时任务增量读取。
-            return {
-                **offset_page([], 0, limit, offset),
-                "snapshot": ImportOut.model_validate(batch),
-                "latest_cursor": latest_cursor,
-                "resume_cursor": latest_cursor,
-                "evidence": _evidence_block(batch),
-            }
+    order = (YingyongbaoImport.checked_at, YingyongbaoImport.imported_at, YingyongbaoImport.id)
+    batch = await session.scalar(query.order_by(*(desc(column) for column in order)).limit(1))
+    if pinned_id and batch is None:
+        if position is not None:
+            raise _invalid_cursor()
+        raise HTTPException(404, detail={"code": "not_found", "message": "导入快照不存在"})
+    # Consume every intermediate import rather than silently jumping over them.
+    caught_up = False
+    if checkpoint:
+        if batch is None:
+            raise _invalid_cursor()
+        cp_key = (ensure_utc(checkpoint.checked_at), ensure_utc(checkpoint.imported_at), checkpoint.id)
+        batch_key = (ensure_utc(batch.checked_at), ensure_utc(batch.imported_at), batch.id)
+        if cp_key > batch_key:
+            raise _invalid_cursor()
+        if cp_key == batch_key:
+            caught_up = True
+        elif pinned_id:
+            raise _invalid_cursor()
+        else:
+            batch = await session.scalar(query.where(tuple_(*order) > tuple_(checkpoint.checked_at, checkpoint.imported_at, checkpoint.id))
+                .order_by(*order).limit(1))
+            if batch is None:
+                raise _invalid_cursor()
+    root = request.scope.get("root_path", "").rstrip("/")
+    latest = f"yyb:{batch.id}" if batch else None
+    def envelope(items, total, next_token=None):
+        result = {**offset_page(items, total, limit, offset, latest),
+                "format": format_kind, "schema_version": "2", "total_estimate": total,
+                "next_cursor": next_token, "has_more": next_token is not None,
+                "resume_cursor": next_token or latest,
+                "snapshot": ImportOut.model_validate(batch) if batch else None,
+                "evidence": _evidence_block(batch, root) if batch else None}
+        if format_kind == "events":
+            result["summary"] = {"events_available": total,
+                "events_created_at_import": batch.summary.get("events_created", 0) if batch else 0,
+                "count_basis": "stored_events_with_validated_mappings"}
+        return result
+    if batch is None or caught_up:
+        return envelope([], 0)
     conditions = [YingyongbaoCheck.import_id == batch.id]
     if huajun_id:
         conditions.append(YingyongbaoCheck.huajun_id == huajun_id)
@@ -292,62 +365,74 @@ async def daily_checks(
         conditions.append(YingyongbaoCheck.package_name == package_name)
     if status:
         conditions.append(YingyongbaoCheck.status == status)
-    if updated_only:
+    if only_updates or format_kind == "events":
         conditions.append(YingyongbaoCheck.status == "updated")
     if format_kind == "events":
-        # 事件语义：只有"今日有更新"的行才构成事件。
-        conditions.append(YingyongbaoCheck.status == "updated")
-    dedupe_by_package = dedupe == "package" or (dedupe == "auto" and format_kind == "events")
-    mappings: dict[str, list] = {}
-    if dedupe_by_package:
-        # 一个应用可能映射多个华军ID：按包名合并，避免下游把同一更新重复处理。
-        group_ids = (
-            select(func.min(YingyongbaoCheck.id))
-            .where(*conditions)
-            .group_by(YingyongbaoCheck.package_name)
-        )
-        total = int(await session.scalar(select(func.count()).select_from(group_ids.subquery())) or 0)
-        rows = (await session.scalars(
-            select(YingyongbaoCheck).where(YingyongbaoCheck.id.in_(group_ids))
-            .order_by(YingyongbaoCheck.package_name)
-            .offset(offset).limit(limit)
-        )).all()
-        names = sorted({row.package_name for row in rows})
-        if names:
-            mapping_rows = (await session.scalars(
-                select(YingyongbaoCheck).where(*conditions, YingyongbaoCheck.package_name.in_(names))
-                .order_by(YingyongbaoCheck.package_name, YingyongbaoCheck.huajun_id)
-            )).all()
-            for mapping_row in mapping_rows:
-                mappings.setdefault(mapping_row.package_name, []).append(mapping_row)
-    else:
-        total = await session.scalar(select(func.count()).select_from(YingyongbaoCheck).where(*conditions))
-        rows = (await session.scalars(select(YingyongbaoCheck).where(*conditions)
-            .order_by(YingyongbaoCheck.huajun_id, YingyongbaoCheck.package_name)
-            .offset(offset).limit(limit))).all()
-    total = int(total or 0)
-    if format_kind == "events":
-        listing_ids = [row.listing_id for row in rows if row.listing_id]
-        listings = {}
-        if listing_ids:
-            listing_rows = (await session.scalars(
-                select(StoreListing).where(StoreListing.id.in_(listing_ids))
-            )).all()
-            listings = {item.id: item for item in listing_rows}
-        items = [
-            _event_from_check(row, listings.get(row.listing_id), batch, mappings.get(row.package_name))
-            for row in rows
-        ]
-    else:
-        items = []
-        for row in rows:
-            item = CheckOut.model_validate(row)
-            item.huajun_ids = [m.huajun_id for m in mappings.get(row.package_name) or [row]]
-            items.append(item)
-    return {**offset_page(items, total, limit, offset, latest_cursor),
-            "snapshot": ImportOut.model_validate(batch),
-            "resume_cursor": latest_cursor,
-            "evidence": _evidence_block(batch)}
+        # Read stored facts; check rows are mapping/evidence, not new events.
+        # Scoring uses the immutable snapshot names, never mutable catalog names.
+        checks = (await session.scalars(select(YingyongbaoCheck).where(*conditions)
+            .order_by(YingyongbaoCheck.huajun_id, YingyongbaoCheck.id))).all()
+        mappings = {}
+        for row in checks:
+            if row.package_valid and mapping_quality(row)["mapping_status"] == "matched":
+                mappings.setdefault(row.package_name, []).append(row)
+        facts = (await session.execute(select(DiscoveryEvent, StoreListing)
+            .join(StoreListing, StoreListing.id == DiscoveryEvent.listing_id)
+            .where(DiscoveryEvent.manual_import_id == batch.id, StoreListing.source == "yingyongbao")
+            .order_by(DiscoveryEvent.created_at.desc(), DiscoveryEvent.id.desc()))).all()
+        # Legacy data may contain duplicates. Keep the latest fact per listing,
+        # while preserving all validated business mappings in that one event.
+        eligible, seen = [], set()
+        for event, listing in facts:
+            if listing.store_item_id not in mappings or listing.id in seen:
+                continue
+            seen.add(listing.id)
+            kind = "store_metadata_changed" if versions_equal(daily_version(event.old_version), daily_version(event.new_version)) else "store_version_changed"
+            if event_type and event_type != kind:
+                continue
+            eligible.append((event, listing))
+        total = len(eligible)
+        if position is not None:
+            if len(position) != 2 or not any([ensure_utc(e.created_at).isoformat(), e.id] == position for e, _ in eligible):
+                raise _invalid_cursor()
+            eligible = [(e, l) for e, l in eligible if [ensure_utc(e.created_at).isoformat(), e.id] < position]
+        page = eligible[offset:offset + limit + 1]
+        more = len(page) > limit
+        page = page[:limit]
+        items = [_event_from_check(mappings[l.store_item_id][0], l, batch, mappings[l.store_item_id], event=e, root=root) for e, l in page]
+        next_token = _page_token(batch.id, [ensure_utc(page[-1][0].created_at).isoformat(), page[-1][0].id], fingerprint, settings.app_secret_key) if more else None
+        return envelope(items, total, next_token)
+    by_package = dedupe == "package"
+    group_ids = select(func.min(YingyongbaoCheck.id)).where(*conditions).group_by(YingyongbaoCheck.package_name)
+    base = select(YingyongbaoCheck).where(YingyongbaoCheck.id.in_(group_ids)) if by_package else select(YingyongbaoCheck).where(*conditions)
+    total = int(await session.scalar(select(func.count()).select_from(base.subquery())) or 0)
+    columns = (YingyongbaoCheck.package_name,) if by_package else (YingyongbaoCheck.huajun_id, YingyongbaoCheck.package_name, YingyongbaoCheck.id)
+    if position is not None:
+        if len(position) != len(columns):
+            raise _invalid_cursor()
+        anchor = await session.scalar(base.where(*(column == value for column, value in zip(columns, position))))
+        if anchor is None:
+            raise _invalid_cursor()
+        base = base.where(tuple_(*columns) > tuple_(*position)) if len(columns) > 1 else base.where(columns[0] > position[0])
+    rows = (await session.scalars(base.order_by(*columns).offset(offset).limit(limit + 1))).all()
+    more = len(rows) > limit
+    rows = rows[:limit]
+    mappings = {}
+    if by_package and rows:
+        mapping_rows = (await session.scalars(select(YingyongbaoCheck).where(*conditions,
+            YingyongbaoCheck.package_name.in_([row.package_name for row in rows])).order_by(YingyongbaoCheck.huajun_id))).all()
+        for row in mapping_rows:
+            mappings.setdefault(row.package_name, []).append(row)
+    items = []
+    for row in rows:
+        item = CheckOut.model_validate(row)
+        item.huajun_ids = [m.huajun_id for m in mappings.get(row.package_name) or [row]]
+        quality = mapping_quality(row)
+        item.mapping_status, item.mapping_score = quality["mapping_status"], quality["mapping_score"]
+        items.append(item)
+    position = ([rows[-1].package_name] if by_package else [rows[-1].huajun_id, rows[-1].package_name, rows[-1].id]) if rows else None
+    next_token = _page_token(batch.id, position, fingerprint, settings.app_secret_key) if more else None
+    return envelope(items, total, next_token)
 
 
 @router.get(

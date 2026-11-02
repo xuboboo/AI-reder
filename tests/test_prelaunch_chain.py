@@ -344,7 +344,8 @@ async def test_recheck_missing_version_cannot_reuse_catalog_version(source, monk
     from app.collectors import COLLECTOR_TYPES
     collector = COLLECTOR_TYPES[source](settings=Settings(_env_file=None))
     async def html(url):
-        body = '<html><title>Same Product</title>' + ('x' * 3200) + '</html>'
+        body = ('<html><title>Same Product</title><h1 class="soft-name">Same Product</h1>'
+                + ('x' * 3200) + '</html>')
         return httpx.Response(200, text=body, request=httpx.Request("GET", url))
     async def api(*args):
         return httpx.Response(200, json={"status": 0, "data": {"softID": "1001", "softName": "Same Product"}},

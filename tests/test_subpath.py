@@ -27,9 +27,17 @@ async def test_prefixed_page_docs_and_open_api():
         assert (await client.head('/soft/')).status_code == 302
         assert (await client.head('/soft/login')).status_code == 200
         docs = await client.get('/soft/docs')
+        assert docs.status_code == 200
+        assert len(docs.headers.get_list('content-security-policy')) == 1
         assert 'data-openapi-url="/soft/openapi.json"' in docs.text
         assert 'href="/soft/static/vendor/swagger-ui/swagger-ui.css"' in docs.text
-        assert {'url': '/soft'} in (await client.get('/soft/openapi.json')).json()['servers']
+        schema = await client.get('/soft/openapi.json', headers={'accept-encoding': 'gzip'})
+        assert schema.status_code == 200
+        assert schema.headers.get('content-encoding') == 'gzip'
+        assert len(schema.headers.get_list('content-security-policy')) == 1
+        assert {'url': '/soft'} in schema.json()['servers']
+        assert '/api/v1/open/yingyongbao' in schema.json()['paths']
+        assert (await client.get('/soft/api/openapi.json')).status_code == 200
         assert (await client.get('/soft/api/v1/ping')).status_code == 200
         assert (await client.get('/api/v1/ping')).status_code == 404
 

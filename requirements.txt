@@ -12,6 +12,7 @@ email-validator>=2.2,<3
 jinja2>=3.1,<4
 rapidfuzz>=3.13,<4
 python-dateutil>=2.9,<3
+tzdata>=2026.6,<2027
 PyJWT>=2.10,<3
 argon2-cffi>=23,<26
 cryptography>=48.0.1,<51
