@@ -280,3 +280,39 @@ async def test_snapshot_api_cursor_incremental_reads(db_session):
         assert {row["huajun_id"] for row in fresh["items"]} == {"3"}
         assert (await client.get("/api/v1/open/yingyongbao", params={"cursor": "bogus"})).status_code == 400
         assert (await client.get("/api/v1/open/yingyongbao", params={"cursor": "yyb:not-a-uuid"})).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_snapshot_api_event_format_for_radar_consumers(db_session):
+    """format=events：把更新行映射成软件雷达事件格式，供通用调度台直接消费。"""
+    await seed(db_session)
+    first, _ = await import_daily_workbook(db_session, workbook([record(), record("2")]), "first.xlsx")
+    await db_session.commit()
+    app = FastAPI()
+    app.include_router(router)
+
+    async def session_override():
+        yield db_session
+
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        page = (await client.get(
+            "/api/v1/open/yingyongbao", params={"updated_only": True, "format": "events", "limit": 10},
+        )).json()
+        assert page["total"] == 2
+        item = page["items"][0]
+        assert item["event_type"] == "store_version_changed"
+        assert item["old_version"] == "1.0" and item["new_version"] == "2.0"
+        assert item["changed_fields"] == ["version_claimed"]
+        assert item["listing"]["source"] == "yingyongbao"
+        assert item["listing"]["huajun_mappings"][0]["huajun_id"] in {"1", "2"}
+        assert item["huajun_id"] in {"1", "2"}
+        assert page["latest_cursor"] == f"yyb:{first.id}"
+        caught = (await client.get(
+            "/api/v1/open/yingyongbao",
+            params={"updated_only": True, "format": "events", "cursor": page["latest_cursor"]},
+        )).json()
+        assert caught["items"] == [] and caught["latest_cursor"] == page["latest_cursor"]
+        checks = (await client.get("/api/v1/open/yingyongbao", params={"limit": 1})).json()
+        assert "event_type" not in checks["items"][0] and "huajun_id" in checks["items"][0]

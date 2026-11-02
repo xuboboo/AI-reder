@@ -70,6 +70,7 @@ print(json.dumps(page, ensure_ascii=False, indent=2))
 | `limit` | integer，默认100 | 每页1–2000条 |
 | `offset` | integer，默认0 | 从0开始的偏移量，范围0～9223372036854775807，超出返回422 |
 | `cursor` | string，可选，最长200字符 | 增量游标，取上次响应的 `latest_cursor`（格式 `yyb:<snapshot-id>`）；快照未变时返回空 items 表示已追平，有新导入批次时返回该批次数据；非法值返回400 `invalid_cursor` |
+| `format` | string，默认checks | `checks`=核对表行（默认）；`events`=软件雷达事件格式（items 含 event_type/old_version/new_version/changed_fields/created_at/listing，只返回 status=updated 的行，另带 huajun_id 等华军字段），供通用更新调度台直接消费 |
 
 可组合筛选，条件取交集。`updated_only=true&status=unchanged` 会得到空记录集。`import_id` 与 `check_date` 同时提供时必须匹配同一批次，否则404。
 
@@ -143,6 +144,38 @@ GET /soft/api/v1/open/yingyongbao?check_date=2026-10-31&updated_only=true&limit=
 | `resume_cursor` | string，可null | 与 latest_cursor 相同，便于通用同步脚本读取 |
 | `next_cursor` | string，可null | 本接口始终为null（使用 `offset` 分页） |
 | `has_more` | boolean | `offset + 本页条数 < total` 时为true，按offset继续翻页 |
+
+### 事件格式（可选）
+
+`format=events` 时，每条 `items[]` 映射为软件雷达事件：
+
+```json
+{
+  "id": "<核对行ID>",
+  "event_type": "store_version_changed",
+  "old_version": "1.0",
+  "new_version": "2.0",
+  "changed_fields": ["version_claimed"],
+  "created_at": "<快照核对时间>",
+  "evidence_id": null,
+  "listing": {
+    "source": "yingyongbao", "store_item_id": "com.example.app",
+    "name": "...", "version_claimed": "2.0",
+    "huajun_mappings": [{"huajun_id": "49946", "huajun_name": "...", "page_type": "未注明"}]
+  },
+  "huajun_id": "49946", "huajun_name": "...", "package_name": "com.example.app",
+  "status": "updated", "status_text": "今日有更新/升级",
+  "baseline_version": "1.0", "upstream_updated_on": "2026.10.30"
+}
+```
+
+```bash
+curl -s -H "X-API-Key: $KEY" \
+  "$BASE/api/v1/open/yingyongbao?updated_only=true&format=events&limit=2000"
+```
+
+若消费方只读"已确认的版本变化事件"，也可以直接用原生事件流
+`/open/events?source=yingyongbao&event_type=store_version_changed`（同一事件格式、游标增量）。
 
 ### 增量读取（推荐）
 
