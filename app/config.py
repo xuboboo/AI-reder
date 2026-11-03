@@ -201,6 +201,9 @@ class Settings(BaseSettings):
     # (Tencent's recommendation order) get top detail-poll priority, refreshed
     # automatically every run into data/hot_luban_top.txt.
     tencent_hot_auto_top: int = 300
+    # 腾讯热门快查的复查间隔（分钟）。调度器热通道与 crawl_priority 都依赖：
+    # 该字段曾在新版配置重构中被误删，导致调度器启动即崩溃（2026-11-02）。
+    tencent_hot_recheck_minutes: int = 30
     # Collector lease length. A full tencent crawl (list + detail poll +
     # upsert) takes 1.5-2h, well beyond the old 45min lease; an expiring lease
     # mid-crawl let maintenance soft-reclaim the run and let a duplicate
