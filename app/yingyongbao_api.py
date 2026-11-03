@@ -276,6 +276,11 @@ def _decode_page_token(cursor, fingerprint, secret):
 
 
 @router.get("/api/v1/open/yingyongbao", response_model=None, summary="应用宝每日核对数据（独立接口）")
+@router.get(
+    "/api/v1/open/yingyongbao/targeted/updates",
+    include_in_schema=False,
+    summary="（兼容别名）第三方工作台会把该后缀拼进路径，行为与主接口完全一致",
+)
 async def daily_checks(
     request: Request, _key: Key, session: Session,
     settings: Annotated[Settings, Depends(get_settings)],

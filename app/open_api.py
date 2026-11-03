@@ -239,6 +239,11 @@ async def open_listing_events(
 
 
 @router.get("/events", response_model=OpenEventPage, summary="全局版本事件流")
+@router.get(
+    "/events/targeted/updates",
+    include_in_schema=False,
+    summary="（兼容别名）第三方工作台会把该后缀拼进路径，行为与 /events 完全一致",
+)
 async def open_events(
     _key: _KEY,
     session: _PAGE_SESSION,

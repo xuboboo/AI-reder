@@ -436,3 +436,26 @@ async def test_snapshot_api_dedupes_multi_huajun_mappings_per_package(db_session
             "/api/v1/open/yingyongbao", params={"dedupe": "package", "limit": 1, "offset": 1},
         )).json()
         assert p1["items"][0]["package_name"] != p2["items"][0]["package_name"]
+
+
+@pytest.mark.asyncio
+async def test_yingyongbao_probe_path_alias(db_session):
+    """/yingyongbao/targeted/updates 别名与主接口同效（工作台路径拼接兼容）。"""
+    await seed(db_session)
+    await import_daily_workbook(db_session, workbook([record()]), "first.xlsx")
+    await db_session.commit()
+    app = FastAPI()
+    app.include_router(router)
+
+    async def session_override():
+        yield db_session
+
+    app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[get_open_api_key] = lambda: object()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        alias = await client.get(
+            "/api/v1/open/yingyongbao/targeted/updates", params={"updated_only": True, "limit": 5},
+        )
+        assert alias.status_code == 200, alias.text
+        page = alias.json()
+        assert page["total"] == 1 and page["latest_cursor"]

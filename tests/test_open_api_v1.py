@@ -687,3 +687,14 @@ async def test_catalog_events_stream_excludes_yingyongbao(harness, client):
     explicit = await client.get(f"{OPEN}/events", params={"source": "yingyongbao"}, headers=auth_header(raw))
     assert explicit.status_code == 400
     assert explicit.json()["detail"]["code"] == "source_not_in_catalog_stream"
+
+
+async def test_workbench_probe_path_alias_on_events(harness, client):
+    """工作台探测会把 /targeted/updates 拼进路径：必须与 /events 同效。"""
+    raw = await harness.seed_key(scopes=["catalog:read"])
+    ok = await client.get(
+        f"{OPEN}/events/targeted/updates",
+        params={"event_type": "store_version_changed", "limit": 1},
+        headers=auth_header(raw),
+    )
+    assert ok.status_code == 200, ok.text
