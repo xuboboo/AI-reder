@@ -173,7 +173,9 @@ class Settings(BaseSettings):
     # Lightweight fast-lane for the hot list: every N minutes re-fetch the
     # top hot software detail pages (bypassing the ~4h full-round cadence) so
     # build-level updates on popular software surface within ~1h.
-    tencent_hot_recheck_minutes: int = 30
+    # 每日图标回填发现真实版本升级时是否播报 STORE_VERSION_CHANGED。
+    # 关闭后仍会核验并写回目录版本，但不产生事件（由每日导入核对表负责播报）。
+    yingyongbao_backfill_announce_versions: bool = True
     # List-persistence first-seen evidence (tencent only): a row born without
     # detail proof (pc.qq.com answers soft-404 shells; the dead-link flow
     # nulls its detail_url after two rounds) used to sit unannounced forever,

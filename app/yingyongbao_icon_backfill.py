@@ -104,10 +104,12 @@ async def run(*, limit: int, dry_run: bool, settings=None) -> dict:
     # 运营者显式发起的回填：仅在本进程内解除 manual_import_only 的请求禁令，
     # 不影响生产配置与主管线（主管线依旧绝不请求应用宝）。
     effective = base.model_copy(update={"yingyongbao_manual_import_only": False})
+    # 版本升级播报开关：关闭时只核验/写回目录版本，不产生事件（由每日导入核对表负责播报）。
+    announce_versions = bool(getattr(base, "yingyongbao_backfill_announce_versions", True))
     collector = YingyongbaoCollector(settings=effective)
 
     stats: dict = {
-        "selected": 0, "fetched": 0, "icons_set": 0, "version_changes": 0,
+        "selected": 0, "fetched": 0, "icons_set": 0, "version_changes": 0, "version_updates_silent": 0,
         "not_found_404": 0, "schema_errors": 0,
         "stopped_reason": None,
     }
@@ -204,7 +206,7 @@ async def run(*, limit: int, dry_run: bool, settings=None) -> dict:
                 "icon_backfilled_at": now.isoformat(),
             }
             if version_changed:
-                if not await _recent_same_entity_announcement(session, listing, parsed.version_claimed):
+                if announce_versions and not await _recent_same_entity_announcement(session, listing, incoming):
                     session.add(
                         DiscoveryEvent(
                             id=str(uuid.uuid4()),
@@ -218,6 +220,8 @@ async def run(*, limit: int, dry_run: bool, settings=None) -> dict:
                         )
                     )
                     stats["version_changes"] += 1
+                else:
+                    stats["version_updates_silent"] += 1
                 listing.version_claimed = incoming
             await session.commit()
             if index % 10 == 0:

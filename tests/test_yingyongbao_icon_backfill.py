@@ -138,8 +138,9 @@ async def test_run_fills_icon_and_announces_version_change(db_factory, monkeypat
         "com.b": ("", "1.0"),                              # 详情无图标、版本未变
         "com.z": ("https://pp.myapp.com/z.png", "1.0"),
     }
-    stats = await backfill.run(limit=10, dry_run=False,
-                               settings=__import__("app").config.get_settings())
+    settings = __import__("app").config.get_settings().model_copy(
+        update={"yingyongbao_backfill_announce_versions": True})
+    stats = await backfill.run(limit=10, dry_run=False, settings=settings)
     print("STATS:", stats)
     assert stats["fetched"] == 3 and stats["icons_set"] == 2
     assert stats["version_changes"] == 1
@@ -243,4 +244,30 @@ async def test_version_formatting_or_downgrade_does_not_announce(db_factory, mon
         down = await session.scalar(select(StoreListing).where(StoreListing.store_item_id == "com.down"))
         assert fmt.version_claimed == "2.0.0"
         assert down.version_claimed == "2.0.0"
+        assert (await session.scalars(select(DiscoveryEvent))).all() == []
+
+
+async def test_backfill_silent_mode_updates_catalog_without_events(db_factory, monkeypatch, fake_collector) -> None:
+    """播报开关关闭（生产默认）：真实版本升级只写回目录，不产生事件。"""
+    monkeypatch.setattr(backfill, "SessionLocal", db_factory)
+    monkeypatch.setattr(
+        backfill, "store_snapshot",
+        lambda source, body, suffix=".html": SimpleNamespace(sha256="a" * 64, path="/tmp/e.html.gz"),
+    )
+
+    async def _no_announcement(session, listing, version) -> bool:
+        return False
+
+    monkeypatch.setattr(backfill, "_recent_same_entity_announcement", _no_announcement)
+    async with db_factory() as session:
+        session.add(_listing("com.silent", version="2.0.0"))
+        await session.commit()
+    FakeCollector.responses = {"com.silent": ("https://pp.myapp.com/s.png", "2.1.0")}
+    settings = __import__("app").config.get_settings().model_copy(
+        update={"yingyongbao_backfill_announce_versions": False})
+    stats = await backfill.run(limit=10, dry_run=False, settings=settings)
+    assert stats["version_changes"] == 0 and stats["version_updates_silent"] == 1, stats
+    async with db_factory() as session:
+        row = await session.scalar(select(StoreListing).where(StoreListing.store_item_id == "com.silent"))
+        assert row.version_claimed == "2.1.0"
         assert (await session.scalars(select(DiscoveryEvent))).all() == []
