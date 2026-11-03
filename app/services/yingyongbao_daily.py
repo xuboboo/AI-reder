@@ -41,7 +41,8 @@ from app.timeutil import ensure_utc, utcnow
 HEADERS = ("华军id", "华军软件名称", "应用标识(package)", "应用宝URL", "应用宝名称",
            "应用宝最新版本号", "昨日版本号", "应用宝更新时间", "核对结果")
 STATUSES = {"今日有更新/升级": "updated", "无更新（记录版本号）": "unchanged",
-            "应用宝未收录/已下架": "unavailable", "抓取失败(待重跑)": "failed"}
+            "应用宝未收录/已下架": "unavailable", "抓取失败(待重跑)": "failed",
+            "本轮未覆盖(限流待补)": "pending"}
 PACKAGE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 MAX_BYTES = 20 * 1024 * 1024
 
@@ -127,8 +128,8 @@ def _corrected_record(row):
     status=STATUSES[status_text];version=_version(row[6]);valid=bool(PACKAGE.fullmatch(package))
     if status in {'updated','unchanged'} and (not version or not re.search(r'\d',version)):
         raise ValueError('成功核对行必须有版本号')
-    if status in {'unavailable','failed'} and version:
-        raise ValueError('未收录或失败行不能包含成功版本')
+    if status in {'unavailable','failed','pending'} and version:
+        raise ValueError('未收录、失败或待补查行不能包含成功版本')
     url=_text(row[4],2000)
     if valid and url!=f'https://sj.qq.com/appdetail/{package}':
         raise ValueError('详情URL与包名不一致')
@@ -172,13 +173,21 @@ def _parse_corrected_book(book,content,sheet_name):
         observation=tuple(r[k] for k in ('app_name','version','baseline_version','upstream_updated_on','status'))
         if r['package_name'] in packages and packages[r['package_name']]!=observation:raise ValueError('同一包名的版本或状态冲突')
         packages[r['package_name']]=observation
+    if '本次新增核对明细' not in book.sheetnames:
+        counts=Counter(value[-1] for value in packages.values())
+        expected={'去重后应用数':len(packages),
+                  '本轮已核对':len(packages)-counts['pending'],
+                  **{label:counts[status] for label,status in STATUSES.items()}}
+        for label,value in expected.items():
+            if label in declared and (isinstance(declared[label],bool) or declared[label]!=value):
+                raise ValueError(f'汇总“{label}”与按包名去重后的核对记录不一致，请上传完整表')
     if '本次新增核对明细' in book.sheetnames:
         subset=read('本次新增核对明细');full={(r['huajun_id'],r['package_name']):r for r in records}
         if any(full.get((r['huajun_id'],r['package_name']))!=r for r in subset):raise ValueError('新增明细与完整表不一致')
         if declared.get('本次待核对行数')!=len(subset) or declared.get('本次待核对唯一包名')!=len({r['package_name'] for r in subset}):
             raise ValueError('新增子集汇总数量不一致')
         counts=Counter(r['status'] for r in subset)
-        if any(declared.get(label)!=counts[status] for label,status in STATUSES.items()):raise ValueError('新增子集状态汇总不一致')
+        if any(declared.get(label,0)!=counts[status] for label,status in STATUSES.items()):raise ValueError('新增子集状态汇总不一致')
         if '本次今日有更新' in book.sheetnames:
             updated=read('本次今日有更新')
             if sorted(updated,key=lambda r:r['huajun_id'])!=sorted([r for r in subset if r['status']=='updated'],key=lambda r:r['huajun_id']):
@@ -204,7 +213,7 @@ def parse_daily_workbook(content: bytes) -> DailyWorkbook:
             DefusedXmlException, ValueError, XMLSyntaxError, zlib.error, EOFError, NotImplementedError) as exc:
         raise ValueError("无法读取xlsx工作簿：内容损坏或包含不安全XML") from exc
     try:
-        corrected=next((name for name in ('完整表(已补填)','全部核对') if name in book.sheetnames),None)
+        corrected=next((name for name in ('完整表(已补填)','全部核对','完整表') if name in book.sheetnames),None)
         if corrected:
             if '核对汇总' not in book.sheetnames:raise ValueError('缺少核对汇总，请上传已补填的完整订正版，不要上传含公式的原始表')
             return _parse_corrected_book(book,content,corrected)
@@ -261,8 +270,8 @@ def parse_daily_workbook(content: bytes) -> DailyWorkbook:
                 version = _version(row[5])
                 if status in {"updated", "unchanged"} and (not version or not re.search(r"\d", version)):
                     raise ValueError("成功核对行必须有版本号")
-                if status in {"unavailable", "failed"} and version:
-                    raise ValueError("未收录或失败行不能包含成功版本")
+                if status in {"unavailable", "failed", "pending"} and version:
+                    raise ValueError("未收录、失败或待补查行不能包含成功版本")
                 valid = bool(PACKAGE.fullmatch(package))
                 url = _text(row[3], 2000)
                 if valid and url != f"https://sj.qq.com/appdetail/{package}":

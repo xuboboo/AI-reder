@@ -286,7 +286,7 @@ async def daily_checks(
     settings: Annotated[Settings, Depends(get_settings)],
     huajun_id: Annotated[str | None, Query(max_length=100)] = None,
     package_name: Annotated[str | None, Query(max_length=300)] = None,
-    status: Literal["updated", "unchanged", "unavailable", "failed"] | None = None,
+    status: Literal["updated", "unchanged", "unavailable", "failed", "pending"] | None = None,
     check_date: date | None = None,
     import_id: str | None = None,
     updated_only: bool | None = None,

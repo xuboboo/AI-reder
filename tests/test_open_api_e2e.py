@@ -84,7 +84,7 @@ def server(tmp_path_factory):
                         "uvicorn 提前退出：\n" + log_path.read_text(encoding="utf-8", errors="replace")[-3000:]
                     )
                 try:
-                    with httpx.Client(timeout=3) as probe:
+                    with httpx.Client(timeout=3, trust_env=False) as probe:
                         response = probe.get(f"{base}/api/v1/ping")
                     if response.status_code == 200:
                         break
@@ -164,8 +164,12 @@ def _key_header(raw: str) -> dict[str, str]:
     return {"X-API-Key": raw}
 
 
-def test_e2e_open_api_contract(server):
-    with httpx.Client(timeout=30, base_url=server.base) as client:
+def test_e2e_open_api_contract(server, monkeypatch):
+    # Local contract traffic must stay local even when the host uses a proxy.
+    for name in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'):
+        monkeypatch.setenv(name, 'http://127.0.0.1:1')
+    monkeypatch.setenv('NO_PROXY', '')
+    with httpx.Client(timeout=30, base_url=server.base, trust_env=False) as client:
         seeded = _seed_catalog(server)
         good_key, good_key_id = _insert_key(server, "e2e-good")
         rate_key, _rate_key_id = _insert_key(server, "e2e-rate")
@@ -296,7 +300,7 @@ def test_e2e_open_api_contract(server):
 
 
 def test_e2e_ping_no_auth(server):
-    with httpx.Client(timeout=30, base_url=server.base) as client:
+    with httpx.Client(timeout=30, base_url=server.base, trust_env=False) as client:
         response = client.get("/api/v1/ping")
         assert response.status_code == 200
         body = response.json()

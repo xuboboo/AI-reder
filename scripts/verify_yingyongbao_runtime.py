@@ -93,6 +93,7 @@ def main():
     parser.add_argument('--image', default='ai-reader:runtime-audit-20261102')
     parser.add_argument('--workbook', type=Path)
     parser.add_argument('--legacy-workbook', type=Path)
+    parser.add_argument('--followup-workbook', type=Path, help='Actual next-day complete export, including pending rows')
     parser.add_argument('--legacy-image', default='ai-reader:page-types-20261102')
     parser.add_argument('--keep', action='store_true')
     parser.add_argument('--cleanup', type=Path)
@@ -509,6 +510,32 @@ asyncio.run(main())
                     (output/'page-type-client-verification.json').write_text(verification.stdout,encoding='utf-8')
                 expect('deployment_verifier_passes_via_container_stdin',verification.returncode==0,
                     exit_code=verification.returncode)
+            if args.followup_workbook:
+                content=args.followup_workbook.read_bytes()
+                parsed=parse_daily_workbook(content)
+                before=json.loads(sql("select coalesce(jsonb_object_agg(store_item_id,version_claimed),'{}'::jsonb) from store_listings where source='yingyongbao';"))
+                response=upload(content,args.followup_workbook.name)
+                expect('pending_followup_actual_http_import',response.status_code==200,status=response.status_code)
+                response.raise_for_status()
+                imported_followup=response.json()
+                snapshot=get({'updated_only':'false','limit':1})
+                expect('pending_followup_complete_rows',snapshot['total']==len(parsed.rows))
+                pending=[r for r in parsed.rows if r['status']=='pending']
+                page=get({'status':'pending','limit':2000})
+                expect('pending_followup_status_filter',page['total']==len(pending)
+                    and all(r['status']=='pending' and r['status_text']=='本轮未覆盖(限流待补)' for r in page['items']))
+                after=json.loads(sql("select coalesce(jsonb_object_agg(store_item_id,version_claimed),'{}'::jsonb) from store_listings where source='yingyongbao';"))
+                expect('pending_followup_existing_versions_preserved',all(
+                    after.get(r['package_name'])==before[r['package_name']] for r in pending if r['package_name'] in before))
+                repeated=upload(content,'renamed-followup.xlsx')
+                expect('pending_followup_idempotent',repeated.status_code==200 and repeated.json()['duplicate'])
+                events=get({'format':'events','limit':2000})
+                expected_packages={r['package_name'] for r in parsed.rows if r['status']=='updated' and r['package_valid']}
+                expect('pending_followup_only_real_updates',not events['has_more']
+                    and {r['package_name'] for r in events['items']}==expected_packages
+                    and all(r['status']=='updated' for r in events['items']))
+                report['followup']={'sha256':parsed.sha256,'rows':len(parsed.rows),'pending_rows':len(pending),
+                    'events':events['total'],'summary':imported_followup}
             revoked=owner.delete('/soft/api/v1/api-keys/'+key['id'],headers=csrf)
             expect('key_revocation_takes_effect',revoked.status_code==200
                 and owner.get('/soft/api/v1/open/yingyongbao',headers=read_headers).status_code==401)
