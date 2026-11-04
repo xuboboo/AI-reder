@@ -4,9 +4,9 @@
   "pytest_passed": 1044,
   "pytest_failed": 0,
   "pytest_skipped": 0,
-  "alembic_head": "20261102_0026",
-  "migration_revisions": 27,
-  "orm_tables": 44,
+  "alembic_head": "20261104_0027",
+  "migration_revisions": 28,
+  "orm_tables": 46,
   "compose_services_total": 20,
   "compose_services_default": 18,
   "compose_services": [

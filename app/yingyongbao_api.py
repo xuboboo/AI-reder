@@ -328,9 +328,9 @@ async def daily_checks(
             except (ValueError, AttributeError):
                 raise _invalid_cursor() from None
             checkpoint = await session.get(YingyongbaoImport, checkpoint_id)
-            if checkpoint is None:
+            if checkpoint is None or checkpoint.kind != 'updates':
                 raise _invalid_cursor()
-    query = select(YingyongbaoImport)
+    query = select(YingyongbaoImport).where(YingyongbaoImport.kind=='updates')
     if pinned_id:
         query = query.where(YingyongbaoImport.id == pinned_id)
     if check_date:

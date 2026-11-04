@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.services.yingyongbao_daily import HEADERS, parse_daily_workbook
 from app.services.yingyongbao_page_types import page_type_for
+from scripts.verify_yingyongbao_discoveries import verify_discoveries
 
 
 def docker(*args, env=None, stdin=None, check=True, timeout=180):
@@ -201,7 +202,7 @@ asyncio.run(main())
         (output/'runtime-private.json').write_text(json.dumps(credentials),encoding='utf-8')
         save()
         print('Runtime HTTP '+base+'/soft/',flush=True)
-        with httpx.Client(base_url=base,timeout=180,follow_redirects=False) as owner:
+        with httpx.Client(trust_env=False,base_url=base,timeout=180,follow_redirects=False) as owner:
             for _ in range(120):
                 try:
                     if owner.get('/soft/login').status_code==200:
@@ -214,7 +215,7 @@ asyncio.run(main())
             expect('nginx_config_valid',docker('exec',prefix+'-proxy','nginx','-t',check=False).returncode==0)
             guide=owner.get('/soft/static/YINGYONGBAO_PAGE_TYPES_DEPLOY.md')
             expect('page_type_deployment_guide_is_shipped',guide.status_code==200
-                and 'rows=52918' in guide.text and '20261102_0026' in guide.text)
+                and 'rows=52918' in guide.text and '20261104_0027' in guide.text)
             expect('runtime_non_root',docker('exec',prefix+'-api','id','-u').stdout.strip()=='10001')
             hash_code="import pathlib,hashlib,json; root=pathlib.Path('/app/app'); print(json.dumps({p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix not in {'.pyc','.pyo'}}))"
             image_files=json.loads(docker('exec',prefix+'-api','python','-c',hash_code).stdout)
@@ -225,7 +226,7 @@ asyncio.run(main())
             report['image_id']=docker('inspect','--format','{{.Image}}',prefix+'-api').stdout.strip()
             expect('database_postgresql16','PostgreSQL 16' in sql('select version();'))
             if args.legacy_workbook:
-                expect('upgrade_to_0026_preserves_legacy_rows',sql('select version_num from alembic_version;')=='20261102_0026'
+                expect('upgrade_to_current_head_preserves_legacy_rows',sql('select version_num from alembic_version;')=='20261104_0027'
                     and int(sql('select count(*) from yingyongbao_checks where page_type is null;'))==7)
             response=owner.post('/soft/api/v1/auth/login',json=credentials)
             expect('real_http_login',response.status_code==200,status=response.status_code)
@@ -255,7 +256,7 @@ asyncio.run(main())
             viewer=owner.post('/soft/api/v1/team',headers=csrf,json={'email':'viewer@runtime.example.com',
                 'display_name':'Runtime viewer','password':viewer_password,'role':'viewer'})
             viewer.raise_for_status()
-            with httpx.Client(base_url=base,timeout=30) as viewer_client:
+            with httpx.Client(trust_env=False,base_url=base,timeout=30) as viewer_client:
                 logged=viewer_client.post('/soft/api/v1/auth/login',json={'email':'viewer@runtime.example.com','password':viewer_password})
                 logged.raise_for_status()
                 expect('viewer_cannot_import',upload(payload,client=viewer_client,
@@ -278,7 +279,7 @@ asyncio.run(main())
 """
             docker('exec','--interactive','--env','RUNTIME_TENANT_PASSWORD',prefix+'-api','python','-',
                 env={'RUNTIME_TENANT_PASSWORD':tenant_password},stdin=tenant_seed)
-            with httpx.Client(base_url=base,timeout=30) as tenant_client:
+            with httpx.Client(trust_env=False,base_url=base,timeout=30) as tenant_client:
                 logged=tenant_client.post('/soft/api/v1/auth/login',json={'email':'tenant@runtime.example.com','password':tenant_password})
                 logged.raise_for_status()
                 expect('other_workspace_owner_cannot_import_shared_catalog',upload(payload,client=tenant_client,
@@ -370,7 +371,7 @@ asyncio.run(main())
                     old_event_ids=set(json.loads(sql("select coalesce(json_agg(id),'[]'::json) from discovery_events where manual_import_id='"+previous['import_id']+"';")))
                     (output/'legacy-import.json').write_text(json.dumps(previous,ensure_ascii=False,indent=2),encoding='utf-8')
                     stale=owner.get('/soft/api/v1/open/yingyongbao',headers=read_headers,params={'import_id':previous['import_id']})
-                    expect('known_wrong_mapping_is_blocked_before_correction',stale.status_code==409)
+                    expect('known_wrong_mapping_is_excluded_before_correction',stale.status_code==200 and (stale.json().get('mapping_warnings') or {}).get('invalid_pairs_excluded',0)>0)
                     preview=docker('exec',prefix+'-api','python','-m','app.services.yingyongbao_reconcile')
                     expect('deployment_preview_is_read_only',json.loads(preview.stdout)['database_written'] is False)
                 print(f'Import actual workbook: {len(actual_parsed.rows)} rows',flush=True)
@@ -554,9 +555,12 @@ asyncio.run(main())
                 report['followup']={'sha256':parsed.sha256,'rows':len(parsed.rows),'pending_rows':len(pending),'baseline_rows':len(baseline),
                     'events':events['total'],'summary':imported_followup}
                 report.setdefault('followups',[]).append(report['followup'])
+            report['discoveries']=verify_discoveries(owner=owner,base=base,prefix=prefix,output=output,csrf=csrf,
+                read_headers=read_headers,viewer_password=viewer_password,tenant_password=tenant_password,expect=expect,sql=sql)
             revoked=owner.delete('/soft/api/v1/api-keys/'+key['id'],headers=csrf)
             expect('key_revocation_takes_effect',revoked.status_code==200
-                and owner.get('/soft/api/v1/open/yingyongbao',headers=read_headers).status_code==401)
+                and owner.get('/soft/api/v1/open/yingyongbao',headers=read_headers).status_code==401
+                and owner.get('/soft/api/v1/open/yingyongbao/discoveries',headers=read_headers).status_code==401)
         report['status']='passed' if all(item['passed'] for item in checks) else 'failed'
     except Exception as exc:
         report['status']='failed'

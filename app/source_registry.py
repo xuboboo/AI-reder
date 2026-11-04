@@ -54,7 +54,7 @@ SOURCE_REGISTRY: dict[str, SourceDefinition] = {
         interval_setting="lenovo_interval_minutes",
     ),
     "yingyongbao": SourceDefinition(
-        key="yingyongbao", name="应用宝（定向版本监控）", short_name="应用宝",
+        key="yingyongbao", name="应用宝（手动导入）", short_name="应用宝",
         lifecycle="active", enabled_setting="yingyongbao_enabled",
         interval_setting="yingyongbao_interval_minutes",
     ),

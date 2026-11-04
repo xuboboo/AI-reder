@@ -399,6 +399,7 @@ class YingyongbaoImport(Base):
     __tablename__ = "yingyongbao_imports"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    kind: Mapped[str] = mapped_column(String(16), default='updates', server_default='updates', index=True)
     sha256: Mapped[str] = mapped_column(String(64), unique=True)
     filename: Mapped[str] = mapped_column(String(500))
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
@@ -436,6 +437,31 @@ class YingyongbaoImportEvent(Base):
     __tablename__ = "yingyongbao_import_events"
     import_id: Mapped[str] = mapped_column(ForeignKey("yingyongbao_imports.id", ondelete="CASCADE"), primary_key=True)
     event_id: Mapped[str] = mapped_column(ForeignKey("discovery_events.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class YingyongbaoDiscovery(Base):
+    __tablename__ = 'yingyongbao_discoveries'
+    __table_args__ = (UniqueConstraint('import_id','package_name',name='uq_yyb_discovery_import_package'),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    import_id: Mapped[str] = mapped_column(ForeignKey('yingyongbao_imports.id'), index=True)
+    package_name: Mapped[str] = mapped_column(String(300), index=True)
+    listing_id: Mapped[str] = mapped_column(ForeignKey('store_listings.id'))
+    event_id: Mapped[str | None] = mapped_column(ForeignKey('discovery_events.id'), nullable=True, unique=True)
+    app_name: Mapped[str] = mapped_column(String(500))
+    version: Mapped[str | None] = mapped_column(String(200))
+    detail_url: Mapped[str] = mapped_column(String(2000))
+    upstream_updated_on: Mapped[str | None] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(32))
+
+
+class YingyongbaoDiscoveryMapping(Base):
+    __tablename__ = 'yingyongbao_discovery_mappings'
+    __table_args__ = (UniqueConstraint('discovery_id','huajun_id',name='uq_yyb_discovery_mapping'),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    discovery_id: Mapped[str] = mapped_column(ForeignKey('yingyongbao_discoveries.id',ondelete='CASCADE'), index=True)
+    huajun_id: Mapped[str] = mapped_column(String(100), index=True)
+    huajun_name: Mapped[str] = mapped_column(String(500))
+    page_type: Mapped[str] = mapped_column(String(32))
 
 
 class DiscoveryEvent(Base):

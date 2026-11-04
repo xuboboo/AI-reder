@@ -117,6 +117,7 @@ FIRST_SEEN_CONTROL_KEYS = (
     "manual_version_baseline",
     "manual_daily_check",
     "manual_daily_version_baseline",
+    "manual_discovery",
     "manual_huajun_mappings",
     "mapping_revision",
     "manual_mapping_status",
@@ -3402,8 +3403,8 @@ async def _upsert_item(
         corrected_controls = {
             key: value for key, value in current.items()
             if key in {'manual_huajun_mappings', 'mapping_revision', 'manual_mapping_status',
-                       'manual_daily_check', 'manual_daily_version_baseline'}
-        } if listing.source == 'yingyongbao' and current.get('mapping_revision') else {}
+                       'manual_daily_check', 'manual_daily_version_baseline', 'manual_discovery', 'first_seen_announced'}
+        } if listing.source == 'yingyongbao' and (current.get('mapping_revision') or current.get('manual_discovery')) else {}
         listing.raw_metadata = {**current, **incoming_meta, **corrected_controls}
     # Verified delisting (microsoft flow): the canonical detail page answered
     # 404 in TWO consecutive runs (previous_msstore_404 from the stored
@@ -3804,13 +3805,13 @@ async def _upsert_item(
     # 合并顺序：payload 优先于 preserved——本轮带新鲜戳（如刚发生的软 404）
     # 时以新鲜戳为准，preserved 只负责补齐本轮缺失的存量键。
     listing.raw_metadata = {**preserved, **payload["raw_metadata"]}
-    if listing.source == 'yingyongbao' and preserved.get('mapping_revision'):
+    if listing.source == 'yingyongbao' and (preserved.get('mapping_revision') or preserved.get('manual_discovery')):
         # A detail request may have started before the operator's correction.
         # Its copied metadata cannot restore the previous identity baseline.
         listing.raw_metadata = {**listing.raw_metadata, **{
             key: value for key, value in preserved.items() if key in {
                 'manual_huajun_mappings', 'mapping_revision', 'manual_mapping_status',
-                'manual_daily_check', 'manual_daily_version_baseline',
+                'manual_daily_check', 'manual_daily_version_baseline', 'manual_discovery', 'first_seen_announced',
             }}}
     if item.raw_metadata.get(BACKOFF_MARKER) or item.raw_metadata.get("detail_verified"):
         _apply_detail_backoff(listing, item)

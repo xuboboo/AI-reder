@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.models import CrawlRun, CrawlStatus, DiscoveryEvent, EventType, SourceState, StoreListing, SourceRequestBudget
+from app.models import CrawlRun, CrawlStatus, DiscoveryEvent, EventType, SourceState, StoreListing, SourceRequestBudget, YingyongbaoImport
 from app.timeutil import ensure_utc, utcnow
 from app.source_registry import ACTIVE_SOURCE_KEYS, SOURCE_REGISTRY
 
@@ -87,7 +87,12 @@ async def discovery_status(session: AsyncSession, settings: Settings) -> dict:
     if curated is not None:
         total, versions = (await session.execute(select(func.count(StoreListing.id), func.count(StoreListing.version_claimed)).where(StoreListing.source == "yingyongbao", StoreListing.is_active.is_(True)))).one()
         budget_row = await session.get(SourceRequestBudget, "yingyongbao")
+        last_import=await session.scalar(select(YingyongbaoImport).where(YingyongbaoImport.kind=='discoveries')
+            .order_by(YingyongbaoImport.sequence_at.desc()).limit(1))
         curated.update(monitor_mode="version_only", inventory_count=total, version_baseline_count=versions,
+                       manual_discoveries=True,
+                       last_discovery_import_at=ensure_utc(last_import.imported_at) if last_import else None,
+                       last_discovery_checked_at=ensure_utc(last_import.checked_at) if last_import else None,
                        request_budget={"used_today": budget_row.used if budget_row and budget_row.day_key == now.date().isoformat() else 0,
                                        "daily_limit": settings.yingyongbao_daily_request_limit,
                                        "next_request_at": budget_row.next_request_at if budget_row else None,

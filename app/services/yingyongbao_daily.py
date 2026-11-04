@@ -201,7 +201,7 @@ def _parse_corrected_book(book,content,sheet_name):
         authoritative_mappings=True,mapping_revision=mapping_revision_for(records))
 
 
-def parse_daily_workbook(content: bytes) -> DailyWorkbook:
+def open_safe_workbook(content: bytes):
     if not DEFUSEDXML:
         raise ValueError("安全XML解析未启用，请安装锁定依赖并重启服务")
     if not content or len(content) > MAX_BYTES:
@@ -213,10 +213,12 @@ def parse_daily_workbook(content: bytes) -> DailyWorkbook:
             if any(f.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
                    or f.flag_bits & (0x1 | 0x20 | 0x40) for f in z.infolist()):
                 raise ValueError("工作簿必须使用未加密的标准ZIP压缩")
-        book = load_workbook(io.BytesIO(content), read_only=True, data_only=False, keep_links=False)
+        return load_workbook(io.BytesIO(content), read_only=True, data_only=False, keep_links=False)
     except (zipfile.BadZipFile, KeyError, OSError, ParseError, InvalidFileException,
             DefusedXmlException, ValueError, XMLSyntaxError, zlib.error, EOFError, NotImplementedError) as exc:
         raise ValueError("无法读取xlsx工作簿：内容损坏或包含不安全XML") from exc
+def parse_daily_workbook(content: bytes) -> DailyWorkbook:
+    book = open_safe_workbook(content)
     try:
         corrected=next((name for name in ('完整表(已补填)','全部核对','完整表') if name in book.sheetnames),None)
         if corrected:
@@ -360,10 +362,11 @@ async def import_daily_workbook(session, workbook: DailyWorkbook, filename: str)
     await session.scalar(select(SourceState).where(SourceState.source == "yingyongbao").with_for_update())
     existing = await session.scalar(select(YingyongbaoImport).where(YingyongbaoImport.sha256 == workbook.sha256))
     if existing:
+        if existing.kind != 'updates':raise ValueError('该文件已作为新软件名单导入，请使用对应导入入口')
         return existing, True
     latest = await session.scalar(select(YingyongbaoImport).order_by(
         func.coalesce(YingyongbaoImport.sequence_at,YingyongbaoImport.checked_at).desc(),
-        YingyongbaoImport.imported_at.desc(),YingyongbaoImport.id.desc()).limit(1))
+        YingyongbaoImport.imported_at.desc(),YingyongbaoImport.id.desc()).where(YingyongbaoImport.kind=='updates').limit(1))
     sequence_at=workbook.checked_at
     if latest and ensure_utc(latest.sequence_at or latest.checked_at)>workbook.checked_at:
         zone=timezone(timedelta(hours=8))

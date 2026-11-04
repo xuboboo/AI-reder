@@ -32,6 +32,7 @@
 </ul>
 </li>
 <li><a href="#b">B. 完整业务真实调用验收</a></li>
+<li><a href="#_2">应用宝手动新软件名单</a></li>
 </ul>
 </li>
 </ul>
@@ -962,4 +963,6 @@ node radar_query.mjs discoveries lenovo
 <p>实际链路：创建暂停且关闭通知的手工监控项 → 按 ID 读取与修改 → 发起检查 → 按 task_id 轮询到 succeeded → 读取历史 → 隐藏已完成验收任务 → 删除验收监控项。原工作区监控项数量已恢复；临时验收 Key 已吊销。配置与 URL 凭据隐藏、Cache-Control: no-store 以及只读 Key/普通业务 Key 对管理和运行控制的拒绝均通过。</p>
 <p>调用记录位于真实调用记录的 business_api_verification 字段。为保留现有业务状态，线上没有逐条执行删除成员、清理用户审计、发送真实外部通知等动作；其参数模型、角色/租户校验、现有业务测试，以及全发布清单对目录 Key 的拦截由隔离回归覆盖。此处的“119 项发布”不等于“线上执行了 119 项写操作”。</p>
 <p>业务客户端 --poll 在 failed、canceled、partial 时打印结果后返回错误退出，不能把受理或有错误的部分导入当成全部成功。</p>
-<p>最终上线复核：全量 1001 项测试通过；权限与认证收尾 120 项通过。API、通知进程和后台服务已同步加载新权限规则；重启后再次完成真实业务链路及业务客户端读取/任务轮询，验收数据和临时 Key 已清理或吊销。</p></main></body></html>
+<p>最终上线复核：全量 1001 项测试通过；权限与认证收尾 120 项通过。API、通知进程和后台服务已同步加载新权限规则；重启后再次完成真实业务链路及业务客户端读取/任务轮询，验收数据和临时 Key 已清理或吊销。</p>
+<h2 id="_2">应用宝手动新软件名单</h2>
+<p>应用宝新软件使用独立导入按钮及 <code>GET /api/v1/open/yingyongbao/discoveries</code>；按包名首次公告，重复名单不重发。首次同步用 <code>cursor=start</code>，之后保存 <code>resume_cursor</code>，空批次若 <code>has_more=true</code> 仍须继续。<a href="YINGYONGBAO_DISCOVERIES.md">模板、字段、分页和迁移说明</a>。每日版本核对接口保持原样。</p></main></body></html>

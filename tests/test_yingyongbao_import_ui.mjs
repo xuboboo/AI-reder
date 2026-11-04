@@ -11,7 +11,7 @@ const handler = source.slice(start, end);
 const loaderEnd = source.indexOf('async function loadVersionCandidates(', end);
 const realLoader = source.slice(end, loaderEnd);
 
-async function scenario({duplicate = false, refreshFailure = false, actualLoader = false,
+async function scenario({duplicate = false, refreshFailure = false, actualLoader = false, discovery = false, uploadFailure = false,
   summary = {rows: 2, packages: 1, events_created: 1}}) {
   const nodes = new Map();
   const toasts = [];
@@ -28,6 +28,8 @@ async function scenario({duplicate = false, refreshFailure = false, actualLoader
         if (refreshFailure) throw Error('real loader HTTP 503');
         return [];
       }
+      assert.equal(path, discovery ? '/yingyongbao/discoveries/imports' : '/yingyongbao/imports');
+      if (uploadFailure) throw Error('HTTP 400 invalid workbook');
       return {duplicate, snapshot: {checked_at: '2026-10-30T08:30:00Z', summary}};
     },
     formatDate: value => value,
@@ -40,10 +42,10 @@ async function scenario({duplicate = false, refreshFailure = false, actualLoader
     loadDiscoveryStatus: async () => {}, loadVersionCandidates: async () => {},
   });
   vm.runInContext(handler + (actualLoader ? realLoader : ''), context);
-  await context.importYingyongbaoDaily({name: 'daily.xlsx'});
+  await context[discovery ? 'importYingyongbaoDiscoveries' : 'importYingyongbaoDaily']({name: 'daily.xlsx'});
   assert.deepEqual(loading, [true, false]);
-  assert.equal(nodes.get('#yingyongbao-file').value, '');
-  return {message: nodes.get('#yingyongbao-import-result').textContent, toasts, nodes};
+  assert.equal(nodes.get(discovery ? '#yingyongbao-discovery-file' : '#yingyongbao-file').value, '');
+  return {message: nodes.get(discovery ? '#yingyongbao-discovery-result' : '#yingyongbao-import-result').textContent, toasts, nodes};
 }
 
 const committed = await scenario({refreshFailure: true});
@@ -75,4 +77,37 @@ const corrected = await scenario({summary: {rows: 52918, packages: 43970, events
 assert.match(corrected.message, /本次新增 0 条动态/);
 assert.match(corrected.message, /本批沿用 196 条已有动态/);
 assert.deepEqual(failures, []);
+const discovered = await scenario({discovery: true, summary: {packages: 2, events_created: 1, already_announced: 1}});
+assert.match(discovered.message, /新增 1 条新软件动态/);
+assert.equal(discovered.nodes.get('#events-type').value, 'store_first_seen');
+assert.equal(discovered.nodes.get('#events-source').value, 'yingyongbao');
+const discoveryRepeated = await scenario({discovery: true, duplicate: true});
+assert.match(discoveryRepeated.message, /新增 0 条新软件动态/);
+assert.match(discoveryRepeated.message, /1 个应用此前已发布/);
+const discoveryRefreshFailure = await scenario({discovery: true, actualLoader: true, refreshFailure: true});
+assert.match(discoveryRefreshFailure.message, /导入完成/);
+assert(discoveryRefreshFailure.toasts.some(t => /已入库/.test(t.title) && /刷新失败/.test(t.title)));
+assert(!discoveryRefreshFailure.toasts.some(t => t.type === 'success'));
+const discoveryRejected = await scenario({discovery: true, uploadFailure: true});
+assert.match(discoveryRejected.message, /导入失败/);
+assert(!discoveryRejected.toasts.some(t => t.type === 'success'));
+const statusNodes = new Map();
+const statusContext = vm.createContext({
+  $: id => { if (!statusNodes.has(id)) statusNodes.set(id, {textContent:'',innerHTML:''}); return statusNodes.get(id); },
+  api: async () => ({new_24h:5,fresh_sources:0,as_of:'now',sources:[{source:'yingyongbao',status:'paused',
+    monitor_mode:'version_only',manual_discoveries:true,new_24h:5,last_discovery_import_at:'today',last_discovery_checked_at:'today',
+    inventory_count:10,version_baseline_count:9}]}),
+  formatDate: value => value, sourceBadge: () => '应用宝', escapeHtml: value => String(value),
+});
+vm.runInContext(source.slice(source.indexOf('async function loadDiscoveryStatus('), start),statusContext);
+await statusContext.loadDiscoveryStatus();
+assert.match(statusNodes.get('#discovery-sources').innerHTML,/手动导入/);
+assert.match(statusNodes.get('#discovery-sources').innerHTML,/<td>5<\/td>/);
+assert.doesNotMatch(statusNodes.get('#discovery-sources').innerHTML,/仅监控版本/);
+const noteContext=vm.createContext({});
+vm.runInContext(source.slice(source.indexOf('function manualImportNote('),source.indexOf('function renderEventsTable(')),noteContext);
+assert.equal(noteContext.manualImportNote({manual_import_id:'new',event_type:'store_first_seen',old_version:null,new_version:null}),'新软件名单导入');
+assert.equal(noteContext.manualImportNote({manual_import_id:'daily',event_type:'store_metadata_changed',old_version:'2.0',new_version:'2.0'}),'每日核对表导入 · 版本未变，上游当日更新');
+assert.equal(noteContext.manualImportNote({manual_import_id:'daily',event_type:'store_version_changed',old_version:'1.0',new_version:'2.0'}),'每日核对表导入');
+assert.equal(noteContext.manualImportNote({event_type:'store_first_seen'}),'');
 console.log('UI handler: real loader failure preserves committed upload; metadata is visible and counted separately; duplicate displays zero new events; controls restored.');
