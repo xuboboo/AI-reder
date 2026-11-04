@@ -2395,7 +2395,7 @@ def _first_build_reveal(item: CollectedItem, listing: StoreListing) -> bool:
         and not (listing.source == "yingyongbao" and (
             (listing.raw_metadata or {}).get("manual_version_baseline")
             or (listing.raw_metadata or {}).get("manual_daily_version_baseline")
-            or ((listing.raw_metadata or {}).get("manual_daily_check", {}).get("status") in {"updated", "unchanged"}
+            or ((listing.raw_metadata or {}).get("manual_daily_check", {}).get("status") in {"updated", "unchanged", "baseline"}
                 and versions_equal((listing.raw_metadata or {}).get("manual_daily_check", {}).get("version"), listing.version_claimed))
         ))
         and not listing.pending_version_bump

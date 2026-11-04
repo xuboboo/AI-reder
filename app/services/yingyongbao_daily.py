@@ -42,7 +42,8 @@ HEADERS = ("华军id", "华军软件名称", "应用标识(package)", "应用宝
            "应用宝最新版本号", "昨日版本号", "应用宝更新时间", "核对结果")
 STATUSES = {"今日有更新/升级": "updated", "无更新（记录版本号）": "unchanged",
             "应用宝未收录/已下架": "unavailable", "抓取失败(待重跑)": "failed",
-            "本轮未覆盖(限流待补)": "pending"}
+            "本轮未覆盖(限流待补)": "pending", "新补核对(无昨日基线)": "baseline"}
+SUCCESS_STATUSES = frozenset({"updated", "unchanged", "baseline"})
 PACKAGE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 MAX_BYTES = 20 * 1024 * 1024
 
@@ -124,18 +125,21 @@ def _corrected_record(row):
         raise ValueError('未知页面类型，只支持Android软件、移动电脑版或旧称安卓')
     status_text=_text(row[9],100,required=True)
     if status_text not in STATUSES:
-        raise ValueError('未知核对结果')
+        raise ValueError(f'未知核对结果：{status_text}')
     status=STATUSES[status_text];version=_version(row[6]);valid=bool(PACKAGE.fullmatch(package))
-    if status in {'updated','unchanged'} and (not version or not re.search(r'\d',version)):
+    if status in SUCCESS_STATUSES and (not version or not re.search(r'\d',version)):
         raise ValueError('成功核对行必须有版本号')
     if status in {'unavailable','failed','pending'} and version:
         raise ValueError('未收录、失败或待补查行不能包含成功版本')
+    baseline=_version(row[7])
+    if status=='baseline' and baseline is not None:
+        raise ValueError('新补核对(无昨日基线)行不能包含昨日版本号')
     url=_text(row[4],2000)
     if valid and url!=f'https://sj.qq.com/appdetail/{package}':
         raise ValueError('详情URL与包名不一致')
     return {'huajun_id':hid,'huajun_name':_text(row[1],500,required=True),'package_name':package,
         'page_type':kind,'detail_url':url if valid else None,'app_name':_text(row[5],500),
-        'version':version,'baseline_version':_version(row[7]),'upstream_updated_on':_text(row[8],100),
+        'version':version,'baseline_version':baseline,'upstream_updated_on':_text(row[8],100),
         'status':status,'status_text':status_text,'package_valid':valid}
 
 
@@ -177,6 +181,7 @@ def _parse_corrected_book(book,content,sheet_name):
         counts=Counter(value[-1] for value in packages.values())
         expected={'去重后应用数':len(packages),
                   '本轮已核对':len(packages)-counts['pending'],
+                  '本轮抓取失败':counts['failed'],
                   **{label:counts[status] for label,status in STATUSES.items()}}
         for label,value in expected.items():
             if label in declared and (isinstance(declared[label],bool) or declared[label]!=value):
@@ -268,10 +273,13 @@ def parse_daily_workbook(content: bytes) -> DailyWorkbook:
                     raise ValueError(f"未知核对结果：{status_text}")
                 status = STATUSES[status_text]
                 version = _version(row[5])
-                if status in {"updated", "unchanged"} and (not version or not re.search(r"\d", version)):
+                if status in SUCCESS_STATUSES and (not version or not re.search(r"\d", version)):
                     raise ValueError("成功核对行必须有版本号")
                 if status in {"unavailable", "failed", "pending"} and version:
                     raise ValueError("未收录、失败或待补查行不能包含成功版本")
+                baseline = _version(row[6])
+                if status == 'baseline' and baseline is not None:
+                    raise ValueError('新补核对(无昨日基线)行不能包含昨日版本号')
                 valid = bool(PACKAGE.fullmatch(package))
                 url = _text(row[3], 2000)
                 if valid and url != f"https://sj.qq.com/appdetail/{package}":
@@ -279,7 +287,7 @@ def parse_daily_workbook(content: bytes) -> DailyWorkbook:
                 record = {"huajun_id": hid, "huajun_name": _text(row[1], 500, required=True),
                     "package_name": package, "detail_url": url if valid else None,
                     "app_name": _text(row[4], 500), "version": version,
-                    "baseline_version": _version(row[6]), "upstream_updated_on": _text(row[7], 100),
+                    "baseline_version": baseline, "upstream_updated_on": _text(row[7], 100),
                     "status": status, "status_text": status_text, "package_valid": valid}
                 key = (hid, package)
                 if key in seen:
@@ -301,6 +309,7 @@ def parse_daily_workbook(content: bytes) -> DailyWorkbook:
         # can otherwise pass a recomputed row count and replace a full snapshot.
         package_statuses = Counter(signature[-1] for signature in packages.values())
         expected_counts = {"原表行数": len(parsed), "去重后应用数": len(packages),
+                           "本轮抓取失败": package_statuses['failed'],
                            **{label: package_statuses[status] for label, status in STATUSES.items()}}
         for label, expected in expected_counts.items():
             declared = next((r[1] for r in summary if r and r[0] == label), None)
@@ -424,7 +433,7 @@ async def import_daily_workbook(session, workbook: DailyWorkbook, filename: str)
     for package, records in grouped.items():
         first = records[0]
         listing = listings.get(package)
-        success = first["package_valid"] and first["status"] in {"updated", "unchanged"}
+        success = first["package_valid"] and first["status"] in SUCCESS_STATUSES
         if listing is None and success:
             name = first["app_name"] or first["huajun_name"]
             listing = StoreListing(id=str(uuid.uuid4()), source="yingyongbao", store_item_id=package,
@@ -440,7 +449,7 @@ async def import_daily_workbook(session, workbook: DailyWorkbook, filename: str)
             # Carry forward proof from already imported workbooks, including
             # legacy rows, before replacing the latest attempt with a failure.
             if (not meta.get("manual_daily_version_baseline")
-                    and previous.get("status") in {"updated", "unchanged"}
+                    and previous.get("status") in SUCCESS_STATUSES
                     and previous.get("version")
                     and versions_equal(previous["version"], listing.version_claimed)):
                 meta["manual_daily_version_baseline"] = dict(previous)

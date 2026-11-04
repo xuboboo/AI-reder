@@ -93,7 +93,7 @@ def main():
     parser.add_argument('--image', default='ai-reader:runtime-audit-20261102')
     parser.add_argument('--workbook', type=Path)
     parser.add_argument('--legacy-workbook', type=Path)
-    parser.add_argument('--followup-workbook', type=Path, help='Actual next-day complete export, including pending rows')
+    parser.add_argument('--followup-workbook', type=Path, action='append', help='Actual subsequent complete export; repeat in chronological order')
     parser.add_argument('--legacy-image', default='ai-reader:page-types-20261102')
     parser.add_argument('--keep', action='store_true')
     parser.add_argument('--cleanup', type=Path)
@@ -510,11 +510,11 @@ asyncio.run(main())
                     (output/'page-type-client-verification.json').write_text(verification.stdout,encoding='utf-8')
                 expect('deployment_verifier_passes_via_container_stdin',verification.returncode==0,
                     exit_code=verification.returncode)
-            if args.followup_workbook:
-                content=args.followup_workbook.read_bytes()
+            for followup_path in args.followup_workbook or []:
+                content=followup_path.read_bytes()
                 parsed=parse_daily_workbook(content)
                 before=json.loads(sql("select coalesce(jsonb_object_agg(store_item_id,version_claimed),'{}'::jsonb) from store_listings where source='yingyongbao';"))
-                response=upload(content,args.followup_workbook.name)
+                response=upload(content,followup_path.name)
                 expect('pending_followup_actual_http_import',response.status_code==200,status=response.status_code)
                 response.raise_for_status()
                 imported_followup=response.json()
@@ -527,6 +527,23 @@ asyncio.run(main())
                 after=json.loads(sql("select coalesce(jsonb_object_agg(store_item_id,version_claimed),'{}'::jsonb) from store_listings where source='yingyongbao';"))
                 expect('pending_followup_existing_versions_preserved',all(
                     after.get(r['package_name'])==before[r['package_name']] for r in pending if r['package_name'] in before))
+                baseline=[r for r in parsed.rows if r['status']=='baseline']
+                page=get({'status':'baseline','limit':2000})
+                expect('baseline_followup_status_filter',page['total']==len(baseline)
+                    and all(r['status']=='baseline' and r['status_text']=='新补核对(无昨日基线)' for r in page['items']))
+                expect('baseline_followup_catalog_versions_exist',all(after.get(r['package_name']) for r in baseline if r['package_valid']))
+                rows=[];cursor=None
+                while True:
+                    params={'updated_only':'false','limit':2000,'import_id':snapshot['snapshot']['id']}
+                    if cursor:params['cursor']=cursor
+                    page=get(params);rows.extend(page['items'])
+                    if not page['has_more']:break
+                    cursor=page['next_cursor']
+                expected={(r['huajun_id'],r['package_name']):r for r in parsed.rows}
+                expect('followup_all_observations_match_original_workbook',len(rows)==len(expected)
+                    and len({(r['huajun_id'],r['package_name']) for r in rows})==len(expected)
+                    and all(all(r[k]==expected[(r['huajun_id'],r['package_name'])][k]
+                        for k in ('version','baseline_version','upstream_updated_on','status','status_text','page_type')) for r in rows))
                 repeated=upload(content,'renamed-followup.xlsx')
                 expect('pending_followup_idempotent',repeated.status_code==200 and repeated.json()['duplicate'])
                 events=get({'format':'events','limit':2000})
@@ -534,8 +551,9 @@ asyncio.run(main())
                 expect('pending_followup_only_real_updates',not events['has_more']
                     and {r['package_name'] for r in events['items']}==expected_packages
                     and all(r['status']=='updated' for r in events['items']))
-                report['followup']={'sha256':parsed.sha256,'rows':len(parsed.rows),'pending_rows':len(pending),
+                report['followup']={'sha256':parsed.sha256,'rows':len(parsed.rows),'pending_rows':len(pending),'baseline_rows':len(baseline),
                     'events':events['total'],'summary':imported_followup}
+                report.setdefault('followups',[]).append(report['followup'])
             revoked=owner.delete('/soft/api/v1/api-keys/'+key['id'],headers=csrf)
             expect('key_revocation_takes_effect',revoked.status_code==200
                 and owner.get('/soft/api/v1/open/yingyongbao',headers=read_headers).status_code==401)
