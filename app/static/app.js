@@ -561,7 +561,7 @@ function renderRecentEvents(events) {
     const item = isMonitor ? event.item : event.listing;
     const cls = EVENT_CLASS[event.event_type] || 'meta';
     const icon = event.event_type === 'store_first_seen' ? '+' : event.event_type === 'store_version_changed' ? '↗' : '≡';
-    const detail = event.event_type === 'store_version_changed' ? `${event.old_version || '—'} → ${event.new_version || '未知'}` : isMonitor ? '监控库更新' : `${SOURCE_NAMES[item.source] || item.source} · ${item.version_claimed || '版本未知'}`;
+    const detail = event.event_type === 'store_version_changed' ? `${event.old_version || '—'} → ${event.new_version || '未知'}` : isMonitor ? '监控库更新' : `${SOURCE_NAMES[item.source] || item.source} · ${eventVersion(event) || '版本未知'}`;
     return `<div class="activity-item" data-event-id="${event.id}"><span class="event-icon ${cls}">${icon}</span><div class="activity-copy"><strong>${escapeHtml(item.name)}</strong><p>${escapeHtml(EVENT_NAMES[event.event_type])} · ${escapeHtml(detail)}</p></div><span class="activity-time">${escapeHtml(relativeTime(event.created_at))}</span></div>`;
   }).join('') : '<div class="empty-state">暂无动态。首次成功采集只建立基线，第二次开始才会产生事件。</div>';
   $$('.activity-item', $('#recent-events')).forEach((el,index) => {
@@ -751,6 +751,10 @@ function manualImportNote(event) {
   if (event.event_type === 'store_first_seen') return '新软件名单导入';
   return event.event_type === 'store_metadata_changed' ? '每日核对表导入 · 版本未变，上游当日更新' : '每日核对表导入';
 }
+function eventVersion(event) {
+  if (event.manual_import_id && event.event_type === 'store_first_seen') return event.new_version || null;
+  return event.new_version || event.listing?.version_claimed || null;
+}
 function renderEventsTable() {
   $('#events-meta').textContent = `显示 ${state.events.length} 条动态`;
   $('#events-table').innerHTML = state.events.length ? state.events.map((event,index) => {
@@ -763,7 +767,7 @@ function renderEventsTable() {
       return `<tr data-index="${index}"><td>${eventBadge(event.event_type)}</td><td>${cell}</td><td>${version}</td><td><span class="badge source">监控库</span></td><td>—</td><td title="${escapeHtml(event.created_at)}">${formatDate(event.created_at)}</td><td>${action}</td></tr>`;
     }
     const item = event.listing;
-    const version = event.event_type === 'store_version_changed' ? `<span class="version-change">${escapeHtml(event.old_version || '—')} <i>→</i> ${escapeHtml(event.new_version || '未知')}</span>` : escapeHtml(event.new_version || (event.manual_import_id && event.event_type === 'store_first_seen' ? null : item.version_claimed) || '未知');
+    const version = event.event_type === 'store_version_changed' ? `<span class="version-change">${escapeHtml(event.old_version || '—')} <i>→</i> ${escapeHtml(event.new_version || '未知')}</span>` : escapeHtml(eventVersion(event) || '未知');
     // 详情页状态预标注：dead/placeholder 直接在动态列表里亮徽标，用户不必点开
     // 详情抽屉才发现链接已失效（live 不标注，避免每行都挂绿色"可追溯"噪音）。
     const verificationNote = event.manual_import_id ? `<small class="table-sub">${escapeHtml(manualImportNote(event))}</small>` : event.event_type === 'store_first_seen' ? `<small class="table-sub">详情核验：${item.detail_verified_at ? formatDate(item.detail_verified_at) : '暂无成功记录'}</small>` : '';

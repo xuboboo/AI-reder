@@ -3170,12 +3170,16 @@ async def _upsert_item(
         payload["normalized_name"] = normalize_name(sanitized_name)
     if payload["version_claimed"]:
         payload["version_claimed"] = payload["version_claimed"].strip()
-    listing = await session.scalar(
-        select(StoreListing).where(
-            StoreListing.source == item.source,
-            StoreListing.store_item_id == item.store_item_id,
-        )
+    listing_query = select(StoreListing).where(
+        StoreListing.source == item.source,
+        StoreListing.store_item_id == item.store_item_id,
     )
+    if item.source == 'yingyongbao':
+        # A long-lived collector session may still hold an identity loaded
+        # before an operator import. Refresh under the row lock before using
+        # versions or metadata, and retain the lock until the per-item commit.
+        listing_query = listing_query.with_for_update().execution_options(populate_existing=True)
+    listing = await session.scalar(listing_query)
     fingerprint = stable_fingerprint(_fingerprint_view(payload, listing))
 
     snapshot: EvidenceSnapshot | None = None
@@ -3403,8 +3407,8 @@ async def _upsert_item(
         corrected_controls = {
             key: value for key, value in current.items()
             if key in {'manual_huajun_mappings', 'mapping_revision', 'manual_mapping_status',
-                       'manual_daily_check', 'manual_daily_version_baseline', 'manual_discovery', 'first_seen_announced'}
-        } if listing.source == 'yingyongbao' and (current.get('mapping_revision') or current.get('manual_discovery')) else {}
+                       'manual_daily_check', 'manual_daily_version_baseline', 'manual_version_baseline', 'manual_discovery', 'first_seen_announced'}
+        } if listing.source == 'yingyongbao' else {}
         listing.raw_metadata = {**current, **incoming_meta, **corrected_controls}
     # Verified delisting (microsoft flow): the canonical detail page answered
     # 404 in TWO consecutive runs (previous_msstore_404 from the stored
@@ -3805,13 +3809,13 @@ async def _upsert_item(
     # 合并顺序：payload 优先于 preserved——本轮带新鲜戳（如刚发生的软 404）
     # 时以新鲜戳为准，preserved 只负责补齐本轮缺失的存量键。
     listing.raw_metadata = {**preserved, **payload["raw_metadata"]}
-    if listing.source == 'yingyongbao' and (preserved.get('mapping_revision') or preserved.get('manual_discovery')):
+    if listing.source == 'yingyongbao':
         # A detail request may have started before the operator's correction.
         # Its copied metadata cannot restore the previous identity baseline.
         listing.raw_metadata = {**listing.raw_metadata, **{
             key: value for key, value in preserved.items() if key in {
                 'manual_huajun_mappings', 'mapping_revision', 'manual_mapping_status',
-                'manual_daily_check', 'manual_daily_version_baseline', 'manual_discovery', 'first_seen_announced',
+                'manual_daily_check', 'manual_daily_version_baseline', 'manual_version_baseline', 'manual_discovery', 'first_seen_announced',
             }}}
     if item.raw_metadata.get(BACKOFF_MARKER) or item.raw_metadata.get("detail_verified"):
         _apply_detail_backoff(listing, item)

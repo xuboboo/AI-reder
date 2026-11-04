@@ -16,7 +16,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from openpyxl import Workbook
-from sqlalchemy import select, func, tuple_
+from sqlalchemy import select, func, tuple_, or_
 from sqlalchemy.exc import IntegrityError
 
 from app.config import Settings, get_settings
@@ -109,7 +109,15 @@ async def discovery_feed(request:Request,_key:Key,session:Session,settings:Setti
     huajun_id:Annotated[str|None,Query(max_length=100)]=None,check_date:date|None=None,import_id:str|None=None,
     cursor:Annotated[str|None,Query(max_length=4096)]=None,limit:Annotated[int,Query(ge=1,le=2000)]=100,
     offset:Annotated[int,Query(ge=0,le=2**63-1)]=0):
-    fingerprint=hashlib.sha256(json.dumps(['discoveries-v1',format,package_name,huajun_id,str(check_date)],separators=(',',':')).encode()).hexdigest()
+    # Bind the exact request filter before normalizing the numeric lookup.
+    # This also preserves signed checkpoints issued with padded ID filters.
+    filters=['discoveries-v1',format,package_name,huajun_id,str(check_date)]
+    # Keep existing unpinned stream tokens valid, but bind pinned tokens to
+    # their explicit scope so removing import_id cannot expand the stream.
+    if import_id:filters.extend(['import_id',import_id])
+    fingerprint=hashlib.sha256(json.dumps(filters,separators=(',',':')).encode()).hexdigest()
+    if huajun_id and huajun_id.isascii() and huajun_id.isdigit() and int(huajun_id)>0:
+        huajun_id=str(int(huajun_id))
     batches=select(YingyongbaoImport).where(YingyongbaoImport.kind=='discoveries')
     if check_date:
         start=datetime.combine(check_date,datetime.min.time(),timezone(timedelta(hours=8)))
@@ -124,9 +132,11 @@ async def discovery_feed(request:Request,_key:Key,session:Session,settings:Setti
         if anchor is None:raise invalid_cursor()
         if import_id and import_id!=batch_id:raise invalid_cursor()
         if checkpoint:
-            if import_id:raise invalid_cursor()
-            batch=await session.scalar(batches.where(tuple_(*order)>tuple_(anchor.sequence_at,anchor.imported_at,anchor.id)).order_by(*order).limit(1))
-            if batch is None:batch=anchor;caught_up=True
+            if import_id:
+                batch=anchor;caught_up=True
+            else:
+                batch=await session.scalar(batches.where(tuple_(*order)>tuple_(anchor.sequence_at,anchor.imported_at,anchor.id)).order_by(*order).limit(1))
+                if batch is None:batch=anchor;caught_up=True
             position=None
         else:batch=anchor
     elif import_id:
@@ -139,7 +149,11 @@ async def discovery_feed(request:Request,_key:Key,session:Session,settings:Setti
     if batch:base=base.where(YingyongbaoDiscovery.import_id==batch.id)
     if format=='events':base=base.where(YingyongbaoDiscovery.status=='new',YingyongbaoDiscovery.event_id.is_not(None))
     if package_name:base=base.where(YingyongbaoDiscovery.package_name==package_name)
-    if huajun_id:base=base.where(YingyongbaoDiscovery.id.in_(select(YingyongbaoDiscoveryMapping.discovery_id).where(YingyongbaoDiscoveryMapping.huajun_id==huajun_id)))
+    if huajun_id:
+        identity=YingyongbaoDiscoveryMapping.huajun_id==huajun_id
+        if huajun_id.isascii() and huajun_id.isdigit() and int(huajun_id)>0:
+            identity=or_(identity,func.ltrim(YingyongbaoDiscoveryMapping.huajun_id,'0')==huajun_id)
+        base=base.where(YingyongbaoDiscovery.id.in_(select(YingyongbaoDiscoveryMapping.discovery_id).where(identity)))
     total=0;rows=[];more=False
     if batch and not caught_up:
         total=int(await session.scalar(select(func.count()).select_from(base.subquery())) or 0)
@@ -156,7 +170,10 @@ async def discovery_feed(request:Request,_key:Key,session:Session,settings:Setti
     if event_ids:events={e.id:e for e in (await session.scalars(select(DiscoveryEvent).where(DiscoveryEvent.id.in_(event_ids)))).all()}
     items=[]
     for r in rows:
-        maps=mappings.get(r.id,[]);selected=next((m for m in maps if m['huajun_id']==huajun_id),maps[0] if maps else None)
+        maps=mappings.get(r.id,[])
+        selected=next((m for m in maps if m['huajun_id']==huajun_id
+            or (huajun_id and m['huajun_id'].isascii() and m['huajun_id'].isdigit()
+                and str(int(m['huajun_id']))==huajun_id)),maps[0] if maps else None)
         event=events.get(r.event_id)
         item={'id':r.event_id if format=='events' else r.id,'package_name':r.package_name,'app_name':r.app_name,
             'version':r.version,'new_version':r.version,'old_version':None,'status':r.status,

@@ -129,3 +129,18 @@ assert.match(historyNodes.get('#events-table').innerHTML, /<td>未知<\/td>/,
 historyContext.state.events[0].new_version = '2.0';
 historyContext.renderEventsTable();
 assert.match(historyNodes.get('#events-table').innerHTML, /<td>2\.0<\/td>/);
+
+// The overview must use the same immutable event version as the event table.
+const overviewNodes = new Map();
+const overviewContext = vm.createContext({
+  $: id => { if (!overviewNodes.has(id)) overviewNodes.set(id,{innerHTML:''}); return overviewNodes.get(id); },
+  $$: () => [], EVENT_CLASS: {store_first_seen:'new'}, EVENT_NAMES:{store_first_seen:'新软件'},
+  SOURCE_NAMES:{yingyongbao:'应用宝'}, escapeHtml:value=>String(value),relativeTime:()=> 'now',
+});
+vm.runInContext(source.slice(source.indexOf('function eventVersion('),source.indexOf('function renderEventsTable(')) + source.slice(source.indexOf('function renderRecentEvents('),source.indexOf('function renderOverviewSources(')),overviewContext);
+for (const initial of [null,'2.0']) {
+  overviewContext.renderRecentEvents([{id:'first',event_type:'store_first_seen',manual_import_id:'batch',new_version:initial,
+    listing:{name:'Historical',source:'yingyongbao',version_claimed:'9.0'}}]);
+  assert.match(overviewNodes.get('#recent-events').innerHTML,initial ? /2\.0/ : /版本未知/);
+  assert.doesNotMatch(overviewNodes.get('#recent-events').innerHTML,/9\.0/);
+}

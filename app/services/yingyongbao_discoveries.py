@@ -18,7 +18,7 @@ from app.models import (YingyongbaoImport, YingyongbaoDiscovery, YingyongbaoDisc
 from app.algorithms.versions import versions_equal
 from app.services.yingyongbao_daily import (DailyWorkbook, open_safe_workbook, _text, _version,
     PACKAGE, latest_mapping_authority)
-from app.services.yingyongbao_page_types import PAGE_TYPES, mapping_pair_valid
+from app.services.yingyongbao_page_types import PAGE_TYPES, UNKNOWN_PAGE_TYPE, mapping_pair_valid, page_type_for
 from app.services.normalization import normalize_name, stable_fingerprint
 from app.timeutil import utcnow, ensure_utc
 
@@ -62,6 +62,7 @@ def parse_discovery_workbook(content: bytes) -> DailyWorkbook:
                 if any((hid,hname,kind)):
                     if not (hid and hid.isascii() and hid.isdigit() and int(hid)>0 and hname and kind in PAGE_TYPES):
                         raise ValueError('华军映射须同时填写正整数ID、名称和有效页面类型；尚未建档请全部留空')
+                    hid=str(int(hid))
                     mapping={'huajun_id':hid,'huajun_name':hname,'page_type':kind}
                     if hid in identities and identities[hid]!=(package,hname,kind):raise ValueError('同一华军ID映射冲突')
                     identities[hid]=(package,hname,kind)
@@ -93,14 +94,46 @@ async def import_discovery_workbook(session,workbook,filename):
     reference={}
     if authority:
         from app.models import YingyongbaoCheck
-        reference={r.huajun_id:(r.package_name,r.page_type) for r in (await session.scalars(
-            select(YingyongbaoCheck).where(YingyongbaoCheck.import_id==authority.id))).all()}
+        for row in (await session.scalars(select(YingyongbaoCheck).where(YingyongbaoCheck.import_id==authority.id))).all():
+            hid=str(int(row.huajun_id));pair=(row.package_name,row.page_type)
+            if hid in reference and reference[hid]!=pair:
+                raise ValueError(f'华军ID {hid} 的完整表映射冲突，请先纠正完整表')
+            reference[hid]=pair
+    # A prior discovery is also confirmed identity evidence. A newer full
+    # mapping authority can correct it; another partial discovery cannot.
+    requested_ids=sorted({r['mapping']['huajun_id'] for r in workbook.rows
+                          if r['mapping'] and r['mapping']['huajun_id'] not in reference})
+    historical=defaultdict(set)
+    for start in range(0,len(requested_ids),500):
+        prior=await session.execute(select(YingyongbaoDiscoveryMapping.huajun_id,
+            YingyongbaoDiscovery.package_name,YingyongbaoDiscoveryMapping.page_type)
+            .join(YingyongbaoDiscovery,YingyongbaoDiscovery.id==YingyongbaoDiscoveryMapping.discovery_id)
+            .where(YingyongbaoDiscoveryMapping.huajun_id.in_(requested_ids[start:start+500])))
+        for hid,package,kind in prior:historical[hid].add((package,kind))
+    # Older releases retained padded IDs verbatim. Preserve their original
+    # evidence while considering the canonical ID for identity protection.
+    if requested_ids:
+        requested_set=set(requested_ids)
+        legacy=await session.execute(select(YingyongbaoDiscoveryMapping.huajun_id,
+            YingyongbaoDiscovery.package_name,YingyongbaoDiscoveryMapping.page_type)
+            .join(YingyongbaoDiscovery,YingyongbaoDiscovery.id==YingyongbaoDiscoveryMapping.discovery_id)
+            .where(YingyongbaoDiscoveryMapping.huajun_id.like('0%')))
+        for hid,package,kind in legacy:
+            if hid.isascii() and hid.isdigit() and str(int(hid)) in requested_set:
+                historical[str(int(hid))].add((package,kind))
     for r in workbook.rows:
         m=r['mapping']
         if m:
-            expected=reference.get(m['huajun_id'])
-            conflict=expected!=(r['package_name'],m['page_type']) if expected is not None else mapping_pair_valid(m['huajun_id'],r['package_name']) is False
-            if conflict:raise ValueError(f'华军ID {m["huajun_id"]} 与已核验映射冲突，请核对名单')
+            hid=m['huajun_id'];pair=(r['package_name'],m['page_type'])
+            expected=reference.get(hid)
+            if expected is not None:
+                conflict=expected!=pair
+            else:
+                known_type=page_type_for(hid)
+                conflict=(mapping_pair_valid(hid,r['package_name']) is False
+                    or (known_type!=UNKNOWN_PAGE_TYPE and known_type!=m['page_type'])
+                    or any(old!=pair for old in historical[hid]))
+            if conflict:raise ValueError(f'华军ID {hid} 与已核验映射冲突，请核对名单')
     grouped=defaultdict(list)
     for r in workbook.rows:grouped[r['package_name']].append(r)
     packages=list(grouped)

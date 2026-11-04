@@ -22,7 +22,7 @@
 | 应用宝更新时间 | 可空，按原表保留，不能从导入时间推造 |
 | 华军id / 华军软件名称 / 页面类型 | 三项一起填写，或全部留空；未建档不生成假ID。类型支持Android软件、移动电脑版及旧称安卓 |
 
-可省略可选列、调整列顺序，但列名必须匹配模板。相同包名的别名映射可多行填写，名称/版本/更新时间必须一致；相同华军ID不能指向两个包名。已核验的华军ID不能被新名单重新分配。
+可省略可选列、调整列顺序，但列名必须匹配模板。相同包名的别名映射可多行填写，名称/版本/更新时间必须一致；相同华军ID不能指向两个包名。华军ID的前导零按同一数字ID处理。已核验的华军ID及页面类型不能被后续新名单重新分配；如需纠正已有映射，先导入经确认的完整版本核对表。旧名单原件和历史返回中的原始映射保留。
 
 ## 新发现的判定
 
@@ -42,11 +42,11 @@
 
 不传游标时读取最新新软件名单；首次全历史同步用 `cursor=start`。分页保留相同筛选条件，处理成功后保存 `resume_cursor`。`has_more=true` 时立即使用 `next_cursor` 继续，**即使当前页items为空**：下一批可能含新软件。分页游标固定快照；末页断点按导入顺序推进，因此补交较早日期的名单也不会漏掉。所有批次追平后items为空、has_more=false，断点保持稳定，下次继续用同一断点。
 
-分页及批次断点均签名并绑定筛选条件；变更筛选应重新开始，不与版本接口或其他来源共享断点。`offset`不能和游标混用。固定 `import_id` 用于复核某一原件。
+分页及批次断点均签名并绑定筛选条件；变更筛选应重新开始，不与版本接口或其他来源共享断点。`offset`不能和游标混用。固定 `import_id` 用于复核某一原件，分页期间须一直携带该值；末页 `resume_cursor` 再次请求返回空结果并保持断点，不进入其他批次。固定批次和全历史流的游标不能互换。旧版未绑定固定批次的游标会明确返回400，应保留 `import_id` 重新开始读取；未固定批次的原有游标继续可用。
 
 响应包含 `import_kind=discoveries`、`schema_version=1`、`snapshot`、`evidence`、`summary`、`items` 和分页字段。默认每个item是真实新发现事件ID，`event_type=store_first_seen`、`old_version=null`、`new_version`为原件版本或null。`manual_import_id`及`evidence_id`指向新名单原件；`evidence.content_url`下载原始xlsx，并校验 `X-Checksum-SHA256`。`checked_at`是原件确认日期，`created_at`是实际公告入库时间，两者不能混用。
 
-`summary.events_created`和`new_software_events_created`是本次新增公告数；`already_announced`是跳过的已公告包名数；`new_listings`是新建目录数，两者口径不同。客户端按事件ID幂等写入。
+`summary` 是原始导入批次的统计，重复上传或空断点响应也会保留原统计；重复上传须结合 `duplicate=true` 判断本次零新增，接口消费须按 `items` 和 `has_more` 处理。`summary.events_created`和`new_software_events_created`是该批次首次导入时的新增公告数；`already_announced`是跳过的已公告包名数；`new_listings`是新建目录数，两者口径不同。客户端按事件ID幂等写入。
 
 ```python
 import os

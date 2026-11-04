@@ -72,6 +72,26 @@ def verify_discoveries(*,owner,base,prefix,output,csrf,read_headers,viewer_passw
     expect('discovery_import_id_rejects_version_snapshot',owner.get(endpoint,params={'import_id':old_id or '00000000-0000-0000-0000-000000000000'},headers=read_headers).status_code==404)
     mapped=feed({'import_id':first['id'],'huajun_id':'900000002'})
     expect('discovery_huajun_filter_selects_requested_alias',mapped['total']==1 and mapped['items'][0]['huajun_id']=='900000002' and mapped['items'][0]['page_type']=='移动电脑版')
+    pinned_params={'import_id':first['id'],'limit':1}
+    pinned=feed(pinned_params)
+    pinned_token=pinned['next_cursor']
+    expect('discovery_pinned_cursor_cannot_expand_to_global',owner.get(endpoint,
+        params={'cursor':pinned_token},headers=read_headers).status_code==400)
+    expect('discovery_global_cursor_cannot_change_to_pinned',owner.get(endpoint,
+        params={'cursor':page['next_cursor'],'import_id':first['id']},headers=read_headers).status_code==400)
+    for _ in range(10):
+        if not pinned['has_more']:break
+        pinned=feed({**pinned_params,'cursor':pinned['next_cursor']})
+    else:raise AssertionError('Pinned replay did not finish')
+    terminal=feed({'import_id':first['id'],'cursor':pinned['resume_cursor']})
+    expect('discovery_pinned_terminal_checkpoint_stable',not terminal['items'] and not terminal['has_more']
+        and terminal['snapshot']['id']==first['id'] and terminal['resume_cursor']==pinned['resume_cursor'])
+    for hid,package,kind in [('900000001','com.audit.reassigned','Android软件'),
+                             ('00900000001','com.audit.reassigned','Android软件'),
+                             ('900000001','com.audit.discovered.a','移动电脑版')]:
+        conflicting=workbook([(package,'Conflict','1.0',None,None,hid,'Conflict',kind)],salt='conflict')
+        rejected=upload(conflicting)
+        expect('discovery_cross_batch_identity_conflict_rejected',rejected.status_code==400)
     evidence=owner.get(mapped['evidence']['content_url'],headers=read_headers)
     expect('discovery_original_evidence_exact',evidence.status_code==200 and evidence.content==data
         and evidence.headers['x-checksum-sha256']==hashlib.sha256(data).hexdigest())
