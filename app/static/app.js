@@ -763,7 +763,7 @@ function renderEventsTable() {
       return `<tr data-index="${index}"><td>${eventBadge(event.event_type)}</td><td>${cell}</td><td>${version}</td><td><span class="badge source">监控库</span></td><td>—</td><td title="${escapeHtml(event.created_at)}">${formatDate(event.created_at)}</td><td>${action}</td></tr>`;
     }
     const item = event.listing;
-    const version = event.event_type === 'store_version_changed' ? `<span class="version-change">${escapeHtml(event.old_version || '—')} <i>→</i> ${escapeHtml(event.new_version || '未知')}</span>` : escapeHtml(event.new_version || item.version_claimed || '未知');
+    const version = event.event_type === 'store_version_changed' ? `<span class="version-change">${escapeHtml(event.old_version || '—')} <i>→</i> ${escapeHtml(event.new_version || '未知')}</span>` : escapeHtml(event.new_version || (event.manual_import_id && event.event_type === 'store_first_seen' ? null : item.version_claimed) || '未知');
     // 详情页状态预标注：dead/placeholder 直接在动态列表里亮徽标，用户不必点开
     // 详情抽屉才发现链接已失效（live 不标注，避免每行都挂绿色"可追溯"噪音）。
     const verificationNote = event.manual_import_id ? `<small class="table-sub">${escapeHtml(manualImportNote(event))}</small>` : event.event_type === 'store_first_seen' ? `<small class="table-sub">详情核验：${item.detail_verified_at ? formatDate(item.detail_verified_at) : '暂无成功记录'}</small>` : '';

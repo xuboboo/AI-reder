@@ -111,3 +111,21 @@ assert.equal(noteContext.manualImportNote({manual_import_id:'daily',event_type:'
 assert.equal(noteContext.manualImportNote({manual_import_id:'daily',event_type:'store_version_changed',old_version:'1.0',new_version:'2.0'}),'每日核对表导入');
 assert.equal(noteContext.manualImportNote({event_type:'store_first_seen'}),'');
 console.log('UI handler: real loader failure preserves committed upload; metadata is visible and counted separately; duplicate displays zero new events; controls restored.');
+
+// Historical manual discovery with an unknown version must not borrow a later catalog version.
+const historyNodes = new Map();
+const historyContext = vm.createContext({
+  $: id => { if (!historyNodes.has(id)) historyNodes.set(id, {textContent:'',innerHTML:''}); return historyNodes.get(id); },
+  $$: () => [],
+  state: {events:[{event_type:'store_first_seen',manual_import_id:'announcement',new_version:null,
+    created_at:'2026-11-04T00:00:00Z',listing:{name:'Historical app',version_claimed:'9.0',source:'yingyongbao'}}]},
+  escapeHtml: value => String(value), formatDate: value => value,
+  eventBadge: () => '新软件', softwareIcon: () => '', sourceBadge: () => '应用宝', categoryDisplay: () => '',
+});
+vm.runInContext(source.slice(source.indexOf('function manualImportNote('),source.indexOf('async function loadCatalog(')),historyContext);
+historyContext.renderEventsTable();
+assert.match(historyNodes.get('#events-table').innerHTML, /<td>未知<\/td>/,
+  'A later catalog version cannot rewrite an unknown manual discovery version');
+historyContext.state.events[0].new_version = '2.0';
+historyContext.renderEventsTable();
+assert.match(historyNodes.get('#events-table').innerHTML, /<td>2\.0<\/td>/);
