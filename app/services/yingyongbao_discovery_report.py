@@ -87,12 +87,14 @@ def parse_discovery_report(book, content):
                     raise ValueError('本发现报告只接收安卓页面类型')
                 version = _report_version(cells.get('应用宝最新版本号'))
                 baseline = _report_version(cells.get('昨日版本号'))
-                if version and not any(c.isdigit() for c in version):
+                if any(value and not any(c.isdigit() for c in value) for value in (version, baseline)):
                     raise ValueError('版本号必须包含数字，未知请留空')
                 url = _text(cells.get('应用宝URL'), 2000, required=True)
                 if url != f'https://sj.qq.com/appdetail/{package}':
                     raise ValueError('详情URL与包名不一致')
                 updated = _date_text(cells.get('应用宝更新时间'))
+                if updated and _day(updated) > day:
+                    raise ValueError('应用宝更新时间不能晚于核对日期')
                 status = _text(cells.get('核对结果'), 100, required=True)
                 if status not in REPORT_STATUSES:
                     raise ValueError(f'未知发现结果：{status}')

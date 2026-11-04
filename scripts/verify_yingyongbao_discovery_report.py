@@ -105,11 +105,26 @@ def verify_discovery_report(*, owner, output, csrf, read_headers, expect, sql, w
     renamed = upload(name='renamed-report.xlsx'); renamed.raise_for_status()
     expect('report_original_retry_idempotent', renamed.json()['duplicate'] and renamed.json()['snapshot']['id'] == fixed
         and get({'import_id': fixed, 'limit': 2000})['items'] == frozen['items'])
+    # Invalid optional observations must fail before replacing the snapshot.
+    counts_sql = "select json_build_object('imports',(select count(*) from yingyongbao_imports),'checks',(select count(*) from yingyongbao_discoveries),'events',(select count(*) from discovery_events),'listings',(select count(*) from store_listings));"
+    before_invalid = sql(counts_sql)
+    for column, value, label in [('昨日版本号', 'not-a-version', 'baseline'),
+            ('应用宝更新时间', '2026.02.30', 'calendar_date'),
+            ('应用宝更新时间', '2099.01.01', 'future_date')]:
+        invalid = load_workbook(io.BytesIO(content)); sheet = invalid['全部核对结果']
+        headers = [c.value for c in sheet[1]]
+        number = next(i for i in range(2, sheet.max_row + 1)
+            if sheet.cell(i, headers.index('核对结果') + 1).value == '应用宝有·华军库无（存量）')
+        sheet.cell(number, headers.index(column) + 1).value = value
+        stream = io.BytesIO(); invalid.save(stream); invalid.close()
+        rejected = upload(stream.getvalue(), 'invalid-stock.xlsx')
+        expect('report_invalid_stock_' + label + '_rejected', rejected.status_code == 400
+            and sql(counts_sql) == before_invalid
+            and get({'limit': 1})['snapshot']['id'] == fixed)
     # Use a distinct archive to exercise a real failing database transaction,
     # rather than the duplicate fast path of an already committed original.
     changed = load_workbook(io.BytesIO(content)); changed['核对汇总'].append(['故障验证', '独立原件事务回滚'])
     stream = io.BytesIO(); changed.save(stream); changed.close(); variant = stream.getvalue()
-    counts_sql = "select json_build_object('imports',(select count(*) from yingyongbao_imports),'checks',(select count(*) from yingyongbao_discoveries),'events',(select count(*) from discovery_events),'listings',(select count(*) from store_listings));"
     before = sql(counts_sql)
     sql("CREATE FUNCTION audit_reject_report() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected report failure'; END; $$; CREATE TRIGGER audit_reject_report BEFORE INSERT ON yingyongbao_discoveries FOR EACH ROW EXECUTE FUNCTION audit_reject_report();")
     try:

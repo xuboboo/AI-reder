@@ -82,7 +82,7 @@ while True:
 
 页面类型与华军ID是否存在分开处理。无ID及华军名称时，两项可同时留空，仍保留原表页面类型；不补造华军ID。十列报告的页面类型以本次原件为准，允许同一正确ID/包名的类型与旧版本参考不同，记录mapping_type_overrides供核对；不会重写旧版本快照或全局历史映射，也不会把本报告的页面类型差异提升成其他格式的全局约束。ID换绑其他包名仍会拒绝。手填八列表继续采用原有严格映射校验。
 
-原表还含应用宝展示标识及wx标识。安全的非标准包名按原文保存，source_metadata.identifier_kind=store_identifier，不改写为Android包名；标准包名标为android_package。原始URL必须精确对应固定应用宝详情地址。已知版本保留原件的v/V前缀及大小写，目录比较另行规范化；未知版本和更新时间保持null，不从入库时间推造。
+原表还含应用宝展示标识及wx标识。安全的非标准包名按原文保存，source_metadata.identifier_kind=store_identifier，不改写为Android包名；标准包名标为android_package。原始URL必须精确对应固定应用宝详情地址。已知版本保留原件的v/V前缀及大小写，目录比较另行规范化；最新与昨日版本有值时均须为含数字的文本；所有非空更新时间须为有效日期且不能晚于核对日期。未知版本和更新时间保持null，不从入库时间推造。
 
 接口新增source_status、baseline_version、announcement_eligible、source_metadata；顶层page_type保留原表页面类型，包括无华军ID的记录。`format=events`只返回本次新增公告；`format=checks`返回全表，存量status=baseline，已公告候选status=already_announced。source_status查询参数按原表分类筛选，游标绑定该参数。原始名称、版本、分类、页面类型、更新时间及映射冻结，不被后续目录更新改写。
 

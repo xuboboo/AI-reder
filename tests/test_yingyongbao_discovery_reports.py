@@ -278,3 +278,24 @@ def test_blank_report_cannot_replace_a_real_discovery_snapshot():
             if row[0].value in ('今日新上架（高置信）','今日新上架（待确认）','今日首次发现（库外·今日更新）','清单内今日新出现','应用宝有·华军库无（安卓存量）'):row[1].value=0
     with pytest.raises(ValueError,match='空'):
         parse_discovery_workbook(mutate(empty))
+
+
+@pytest.mark.parametrize('column,value',[(8,'not-a-version'),(9,'2026.02.30'),(9,'2099.01.01')])
+async def test_invalid_stock_observation_does_not_replace_import(feature,harness,client,column,value):
+    first=await client.post('/api/v1/yingyongbao/discoveries/imports',headers=feature,
+        files={'file':(FIXTURE.name,source())})
+    assert first.status_code==200,first.text
+    before=(await client.get('/api/v1/open/yingyongbao/discoveries',headers=feature)).json()
+    def invalid(w):
+        sheet=w['全部核对结果']
+        number=next(i for i in range(2,sheet.max_row+1)
+            if sheet.cell(i,10).value=='应用宝有·华军库无（存量）')
+        sheet.cell(number,column).value=value
+    response=await client.post('/api/v1/yingyongbao/discoveries/imports',headers=feature,
+        files={'file':('invalid-stock.xlsx',mutate(invalid))})
+    assert response.status_code==400,response.text
+    after=(await client.get('/api/v1/open/yingyongbao/discoveries',headers=feature)).json()
+    assert after['snapshot']==before['snapshot'] and after['items']==before['items']
+    async with harness.maker() as session:
+        assert await session.scalar(select(func.count()).select_from(YingyongbaoImport))==1
+        assert await session.scalar(select(func.count()).select_from(YingyongbaoDiscovery))==389
