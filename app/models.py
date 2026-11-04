@@ -452,6 +452,7 @@ class YingyongbaoDiscovery(Base):
     detail_url: Mapped[str] = mapped_column(String(2000))
     upstream_updated_on: Mapped[str | None] = mapped_column(String(100))
     status: Mapped[str] = mapped_column(String(32))
+    source_metadata: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
 
 
 class YingyongbaoDiscoveryMapping(Base):

@@ -103,7 +103,7 @@ while True:
 - 不存在的 `import_id` 返回404；没有符合日期的快照返回空列表与 `snapshot: null`。
 - 文件要求 `.xlsx` 且不超过20MiB；multipart请求总量上限为20MiB加256KiB，超限在正文读取前或流式累计时返回413。列名错误、成功行缺版本、数字型版本、包名与URL不符、公式、同包名新旧版本冲突、汇总行数不符或倒序快照均拒绝整批导入。
 - 表里的非法包名保留为 `package_valid: false`，不由它创建软件目录或更新动态。
-- 同步服务器时先安装 `requirements.lock.txt`（包含新增 `defusedxml==0.7.1`），再执行 `alembic upgrade head` 至 `20261104_0027`，然后更新API及采集调度服务。安全XML解析未启用时，导入会拒绝处理。
+- 同步服务器时先安装 `requirements.lock.txt`（包含新增 `defusedxml==0.7.1`），再执行 `alembic upgrade head` 至 `20261104_0028`，然后更新API及采集调度服务。安全XML解析未启用时，导入会拒绝处理。
 
 ## 2026-10-30 本机验收
 

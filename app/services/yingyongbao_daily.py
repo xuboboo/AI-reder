@@ -11,7 +11,7 @@ import uuid
 import zipfile
 import zlib
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -80,6 +80,8 @@ class DailyWorkbook:
     rows: list[dict]
     authoritative_mappings: bool = False
     mapping_revision: str | None = None
+    source_format: str = 'manual_list_v1'
+    source_summary: dict = field(default_factory=dict)
 
 
 def _text(value, maximum, *, required=False):

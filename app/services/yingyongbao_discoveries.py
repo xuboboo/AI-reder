@@ -8,7 +8,7 @@ from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import ParseError
 from lxml.etree import XMLSyntaxError
 from datetime import UTC, datetime, timedelta, timezone
-from collections import defaultdict
+from collections import Counter, defaultdict
 from uuid import uuid4
 
 from sqlalchemy import select, text
@@ -21,6 +21,7 @@ from app.services.yingyongbao_daily import (DailyWorkbook, open_safe_workbook, _
 from app.services.yingyongbao_page_types import PAGE_TYPES, UNKNOWN_PAGE_TYPE, mapping_pair_valid, page_type_for
 from app.services.normalization import normalize_name, stable_fingerprint
 from app.timeutil import utcnow, ensure_utc
+from app.services.yingyongbao_discovery_report import REPORT_FORMAT, parse_discovery_report
 
 HEADERS=('应用标识(package)','应用宝名称','应用宝最新版本号','应用宝URL','应用宝更新时间','华军id','华军软件名称','页面类型')
 
@@ -28,6 +29,10 @@ HEADERS=('应用标识(package)','应用宝名称','应用宝最新版本号','�
 def parse_discovery_workbook(content: bytes) -> DailyWorkbook:
     book=open_safe_workbook(content)
     try:
+        if '今日新软件' in book.sheetnames:
+            if any(n in book.sheetnames for n in ('新软件名单','发现新软件','新软件')):
+                raise ValueError('工作簿同时包含两种发现格式，请保留一种明确的发现名单')
+            return parse_discovery_report(book,content)
         name=next((n for n in ('新软件名单','发现新软件','新软件') if n in book.sheetnames),None)
         if name is None or '核对汇总' not in book.sheetnames:
             raise ValueError('请使用新软件名单模板，包含“新软件名单”和“核对汇总”，不要上传版本核对表')
@@ -104,36 +109,48 @@ async def import_discovery_workbook(session,workbook,filename):
     requested_ids=sorted({r['mapping']['huajun_id'] for r in workbook.rows
                           if r['mapping'] and r['mapping']['huajun_id'] not in reference})
     historical=defaultdict(set)
+    strict_historical=defaultdict(set)
+    def remember(hid,package,kind,metadata):
+        historical[hid].add((package,kind))
+        if (metadata or {}).get('source_format')!=REPORT_FORMAT:
+            strict_historical[hid].add((package,kind))
     for start in range(0,len(requested_ids),500):
         prior=await session.execute(select(YingyongbaoDiscoveryMapping.huajun_id,
-            YingyongbaoDiscovery.package_name,YingyongbaoDiscoveryMapping.page_type)
+            YingyongbaoDiscovery.package_name,YingyongbaoDiscoveryMapping.page_type,YingyongbaoDiscovery.source_metadata)
             .join(YingyongbaoDiscovery,YingyongbaoDiscovery.id==YingyongbaoDiscoveryMapping.discovery_id)
             .where(YingyongbaoDiscoveryMapping.huajun_id.in_(requested_ids[start:start+500])))
-        for hid,package,kind in prior:historical[hid].add((package,kind))
+        for hid,package,kind,metadata in prior:remember(hid,package,kind,metadata)
     # Older releases retained padded IDs verbatim. Preserve their original
     # evidence while considering the canonical ID for identity protection.
     if requested_ids:
         requested_set=set(requested_ids)
         legacy=await session.execute(select(YingyongbaoDiscoveryMapping.huajun_id,
-            YingyongbaoDiscovery.package_name,YingyongbaoDiscoveryMapping.page_type)
+            YingyongbaoDiscovery.package_name,YingyongbaoDiscoveryMapping.page_type,YingyongbaoDiscovery.source_metadata)
             .join(YingyongbaoDiscovery,YingyongbaoDiscovery.id==YingyongbaoDiscoveryMapping.discovery_id)
             .where(YingyongbaoDiscoveryMapping.huajun_id.like('0%')))
-        for hid,package,kind in legacy:
+        for hid,package,kind,metadata in legacy:
             if hid.isascii() and hid.isdigit() and str(int(hid)) in requested_set:
-                historical[str(int(hid))].add((package,kind))
+                remember(str(int(hid)),package,kind,metadata)
+    report_format=workbook.source_format==REPORT_FORMAT
+    type_overrides={}
     for r in workbook.rows:
         m=r['mapping']
         if m:
             hid=m['huajun_id'];pair=(r['package_name'],m['page_type'])
             expected=reference.get(hid)
             if expected is not None:
-                conflict=expected!=pair
+                conflict=expected[0]!=pair[0] or (not report_format and expected[1]!=pair[1])
+                previous_types={expected[1]}- {pair[1]}
             else:
                 known_type=page_type_for(hid)
+                previous_types=({known_type} if known_type!=UNKNOWN_PAGE_TYPE else set()) | {p[1] for p in historical[hid]}
+                previous_types.discard(pair[1])
                 conflict=(mapping_pair_valid(hid,r['package_name']) is False
-                    or (known_type!=UNKNOWN_PAGE_TYPE and known_type!=m['page_type'])
-                    or any(old!=pair for old in historical[hid]))
+                    or (not report_format and ((known_type!=UNKNOWN_PAGE_TYPE and known_type!=pair[1])
+                        or any(old[1]!=pair[1] for old in strict_historical[hid])))
+                    or any(old[0]!=pair[0] for old in historical[hid]))
             if conflict:raise ValueError(f'华军ID {hid} 与已核验映射冲突，请核对名单')
+            if report_format and previous_types:type_overrides[hid]=sorted(previous_types)
     grouped=defaultdict(list)
     for r in workbook.rows:grouped[r['package_name']].append(r)
     packages=list(grouped)
@@ -154,6 +171,7 @@ async def import_discovery_workbook(session,workbook,filename):
     created=0;new_listings=0;checks=[];maps=[]
     for package,records in grouped.items():
         first=records[0];listing=listings.get(package)
+        eligible=first.get('announcement_eligible',True)
         mappings={r['mapping']['huajun_id']:r['mapping'] for r in records if r['mapping']}
         if listing is None:
             listing=StoreListing(id=str(uuid4()),source='yingyongbao',store_item_id=package,
@@ -168,10 +186,11 @@ async def import_discovery_workbook(session,workbook,filename):
             meta['manual_daily_version_baseline']={'status':'baseline','version':first['version'],
                 'import_id':batch.id,'checked_at':workbook.checked_at.isoformat(),'source_sha256':workbook.sha256}
         meta['first_seen_announced']=True
-        meta.setdefault('manual_discovery',{'import_id':batch.id,'source_sha256':workbook.sha256})
+        marker='manual_discovery' if eligible else 'manual_discovery_baseline'
+        meta.setdefault(marker,{'import_id':batch.id,'source_sha256':workbook.sha256})
         listing.raw_metadata=meta
         event=None
-        if listing.id not in announced:
+        if eligible and listing.id not in announced:
             listing.is_active=True;listing.last_seen_at=now
             if not listing.detail_url:listing.detail_url=first['detail_url']
             # An explicit new-software list announces once, even if its catalog
@@ -182,11 +201,21 @@ async def import_discovery_workbook(session,workbook,filename):
             session.add(event);created+=1;announced.add(listing.id)
         row=YingyongbaoDiscovery(id=str(uuid4()),import_id=batch.id,package_name=package,listing_id=listing.id,
             event_id=event.id if event else None,app_name=first['app_name'],version=first['version'],
-            detail_url=first['detail_url'],upstream_updated_on=first['upstream_updated_on'],status='new' if event else 'already_announced')
+            detail_url=first['detail_url'],upstream_updated_on=first['upstream_updated_on'],
+            status='new' if event else ('already_announced' if eligible else 'baseline'),
+            source_metadata={**first.get('source_metadata',{}),**({'mapping_type_overrides':{
+                hid:previous for hid,previous in type_overrides.items() if hid in mappings}} if report_format else {})})
         checks.append(row)
         for m in mappings.values():maps.append(YingyongbaoDiscoveryMapping(id=str(uuid4()),discovery_id=row.id,**m))
     await session.flush();session.add_all(checks);await session.flush();session.add_all(maps)
     batch.summary={'import_kind':'discoveries','rows':len(workbook.rows),'packages':len(packages),
-        'events_created':created,'new_software_events_created':created,'already_announced':len(packages)-created,
+        'events_created':created,'new_software_events_created':created,
+        'already_announced':sum(rs[0].get('announcement_eligible',True) for rs in grouped.values())-created,
         'new_listings':new_listings,'mapping_rows':len(maps),'unmapped_packages':sum(not any(r['mapping'] for r in rs) for rs in grouped.values())}
+    if report_format:
+        eligible_count=sum(rs[0]['announcement_eligible'] for rs in grouped.values())
+        batch.summary={**batch.summary,'source_format':REPORT_FORMAT,'announcement_packages':eligible_count,
+            'baseline_packages':len(packages)-eligible_count,'mapping_type_overrides':len(type_overrides),
+            'source_status_counts':dict(Counter(rs[0]['source_metadata']['source_status'] for rs in grouped.values())),
+            'source_summary':workbook.source_summary}
     await session.flush();return batch,False

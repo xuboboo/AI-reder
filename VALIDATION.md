@@ -184,4 +184,4 @@ CreateWorkflow 编排的上线的全面审计完成：4 道确定性门禁（JS�
 
 ## 2026-11-02 华军映射订正的当前结构元数据
 
-当前Alembic head为 `20261104_0027`，共28个迁移、46张ORM表。新增冻结页面类型、同日排序时间及 yingyongbao_import_events 事件引用表。以上只同步结构事实；本次完整验收以 outputs/acceptance 本轮报告为准，历史测试与镜像数字保留。操作步骤见 docs/YINGYONGBAO_PAGE_TYPES_DEPLOY.md。
+当前Alembic head为 `20261104_0028`，共29个迁移、46张ORM表。新增冻结页面类型、同日排序时间及 yingyongbao_import_events 事件引用表。以上只同步结构事实；本次完整验收以 outputs/acceptance 本轮报告为准，历史测试与镜像数字保留。操作步骤见 docs/YINGYONGBAO_PAGE_TYPES_DEPLOY.md。

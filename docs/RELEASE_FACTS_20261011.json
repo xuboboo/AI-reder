@@ -4,8 +4,8 @@
   "pytest_passed": 1044,
   "pytest_failed": 0,
   "pytest_skipped": 0,
-  "alembic_head": "20261104_0027",
-  "migration_revisions": 28,
+  "alembic_head": "20261104_0028",
+  "migration_revisions": 29,
   "orm_tables": 46,
   "compose_services_total": 20,
   "compose_services_default": 18,
@@ -68,5 +68,5 @@
   "production_restart": false,
   "schema_source_metadata_refreshed_on": "2026-10-30",
   "measurement_note": "Schema/source fields reflect the current worktree. Existing dated test/image/smoke measurements remain historical; current verification is recorded separately in the deep audit report.",
-  "schema_metadata_as_of": "2026-11-02"
+  "schema_metadata_as_of": "2026-11-04"
 }

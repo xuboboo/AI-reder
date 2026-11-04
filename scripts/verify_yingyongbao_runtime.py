@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT))
 from app.services.yingyongbao_daily import HEADERS, parse_daily_workbook
 from app.services.yingyongbao_page_types import page_type_for
 from scripts.verify_yingyongbao_discoveries import verify_discoveries
+from scripts.verify_yingyongbao_discovery_report import verify_discovery_report
 
 
 def docker(*args, env=None, stdin=None, check=True, timeout=180):
@@ -94,6 +95,7 @@ def main():
     parser.add_argument('--image', default='ai-reader:runtime-audit-20261102')
     parser.add_argument('--workbook', type=Path)
     parser.add_argument('--legacy-workbook', type=Path)
+    parser.add_argument('--discovery-workbook', type=Path, help='Original operator Android discovery report for full HTTP reconciliation')
     parser.add_argument('--followup-workbook', type=Path, action='append', help='Actual subsequent complete export; repeat in chronological order')
     parser.add_argument('--legacy-image', default='ai-reader:page-types-20261102')
     parser.add_argument('--keep', action='store_true')
@@ -215,7 +217,7 @@ asyncio.run(main())
             expect('nginx_config_valid',docker('exec',prefix+'-proxy','nginx','-t',check=False).returncode==0)
             guide=owner.get('/soft/static/YINGYONGBAO_PAGE_TYPES_DEPLOY.md')
             expect('page_type_deployment_guide_is_shipped',guide.status_code==200
-                and 'rows=52918' in guide.text and '20261104_0027' in guide.text)
+                and 'rows=52918' in guide.text and '20261104_0028' in guide.text)
             expect('runtime_non_root',docker('exec',prefix+'-api','id','-u').stdout.strip()=='10001')
             hash_code="import pathlib,hashlib,json; root=pathlib.Path('/app/app'); print(json.dumps({p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix not in {'.pyc','.pyo'}}))"
             image_files=json.loads(docker('exec',prefix+'-api','python','-c',hash_code).stdout)
@@ -226,7 +228,7 @@ asyncio.run(main())
             report['image_id']=docker('inspect','--format','{{.Image}}',prefix+'-api').stdout.strip()
             expect('database_postgresql16','PostgreSQL 16' in sql('select version();'))
             if args.legacy_workbook:
-                expect('upgrade_to_current_head_preserves_legacy_rows',sql('select version_num from alembic_version;')=='20261104_0027'
+                expect('upgrade_to_current_head_preserves_legacy_rows',sql('select version_num from alembic_version;')=='20261104_0028'
                     and int(sql('select count(*) from yingyongbao_checks where page_type is null;'))==7)
             response=owner.post('/soft/api/v1/auth/login',json=credentials)
             expect('real_http_login',response.status_code==200,status=response.status_code)
@@ -557,6 +559,9 @@ asyncio.run(main())
                 report.setdefault('followups',[]).append(report['followup'])
             report['discoveries']=verify_discoveries(owner=owner,base=base,prefix=prefix,output=output,csrf=csrf,
                 read_headers=read_headers,viewer_password=viewer_password,tenant_password=tenant_password,expect=expect,sql=sql)
+            if args.discovery_workbook:
+                report['discovery_report']=verify_discovery_report(owner=owner,output=output,csrf=csrf,
+                    read_headers=read_headers,expect=expect,sql=sql,workbook_path=args.discovery_workbook)
             revoked=owner.delete('/soft/api/v1/api-keys/'+key['id'],headers=csrf)
             expect('key_revocation_takes_effect',revoked.status_code==200
                 and owner.get('/soft/api/v1/open/yingyongbao',headers=read_headers).status_code==401

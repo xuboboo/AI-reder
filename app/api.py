@@ -31,6 +31,7 @@ from app.models import (
     CrawlRun,
     CrawlStatus,
     DiscoveryEvent,
+    YingyongbaoDiscovery,
     EmailReportLog,
     EmailReportSettings,
     EventType,
@@ -662,7 +663,17 @@ async def list_events(
         statement = statement.where(DiscoveryEvent.created_at >= since)
     if until:
         statement = statement.where(DiscoveryEvent.created_at <= until)
-    for row in (await session.scalars(statement)).all():
+    event_rows=(await session.scalars(statement)).all()
+    source_metadata={}
+    manual_ids=[row.id for row in event_rows if row.listing.source=='yingyongbao' and row.manual_import_id]
+    for start in range(0,len(manual_ids),500):
+        for event_id,metadata in (await session.execute(select(YingyongbaoDiscovery.event_id,
+                YingyongbaoDiscovery.source_metadata).where(YingyongbaoDiscovery.event_id.in_(manual_ids[start:start+500])))).all():
+            if metadata:source_metadata[event_id]=metadata
+    for row in event_rows:
+        metadata=source_metadata.get(row.id)
+        source_fields={'source_status':metadata.get('source_status'),'source_page_type':metadata.get('page_type'),
+            'source_identifier_kind':metadata.get('identifier_kind'),'discovery_source_metadata':metadata} if metadata else {}
         store.append(
             {
                 "kind": "store",
@@ -673,6 +684,7 @@ async def list_events(
                 "changed_fields": row.changed_fields,
                 "manual_import_id": row.manual_import_id,
                 "created_at": row.created_at,
+                **source_fields,
                 "listing": {
                     "id": row.listing.id,
                     "name": row.listing.name,

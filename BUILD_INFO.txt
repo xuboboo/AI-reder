@@ -2,8 +2,8 @@ Product: PC Software Radar
 Version: 6.0.2
 Build date: 2026-10-11
 Architecture: FastAPI + PostgreSQL + NATS JetStream + distributed workers
-Alembic head: 20261104_0027
-Migration revisions: 28
+Alembic head: 20261104_0028
+Migration revisions: 29
 Database tables: 46
 Compose services: 20 total / 18 default
 Optional profiles: observability (prometheus), https (caddy)

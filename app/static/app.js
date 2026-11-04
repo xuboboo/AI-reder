@@ -561,7 +561,7 @@ function renderRecentEvents(events) {
     const item = isMonitor ? event.item : event.listing;
     const cls = EVENT_CLASS[event.event_type] || 'meta';
     const icon = event.event_type === 'store_first_seen' ? '+' : event.event_type === 'store_version_changed' ? '↗' : '≡';
-    const detail = event.event_type === 'store_version_changed' ? `${event.old_version || '—'} → ${event.new_version || '未知'}` : isMonitor ? '监控库更新' : `${SOURCE_NAMES[item.source] || item.source} · ${eventVersion(event) || '版本未知'}`;
+    const detail = event.event_type === 'store_version_changed' ? `${event.old_version || '—'} → ${event.new_version || '未知'}` : isMonitor ? '监控库更新' : `${SOURCE_NAMES[item.source] || item.source} · ${eventVersion(event) || '版本未知'}${event.source_status ? ` · ${event.source_status}` : ''}`;
     return `<div class="activity-item" data-event-id="${event.id}"><span class="event-icon ${cls}">${icon}</span><div class="activity-copy"><strong>${escapeHtml(item.name)}</strong><p>${escapeHtml(EVENT_NAMES[event.event_type])} · ${escapeHtml(detail)}</p></div><span class="activity-time">${escapeHtml(relativeTime(event.created_at))}</span></div>`;
   }).join('') : '<div class="empty-state">暂无动态。首次成功采集只建立基线，第二次开始才会产生事件。</div>';
   $$('.activity-item', $('#recent-events')).forEach((el,index) => {
@@ -667,8 +667,10 @@ async function importYingyongbaoDiscoveries(file) {
     const data = await api('/yingyongbao/discoveries/imports', {method:'POST', body:form});
     const summary = data.snapshot.summary;
     const created = data.duplicate ? 0 : summary.events_created;
-    const announced = data.duplicate ? summary.packages : (summary.already_announced || 0);
-    result.textContent = `${data.duplicate ? '此名单已导入，未重复发布' : '新软件名单导入完成'}：${summary.packages} 个应用，本次新增 ${created} 条新软件动态，${announced} 个应用此前已发布。确认日期：${formatDate(data.snapshot.checked_at)}。`;
+    const announced = data.duplicate ? (summary.announcement_packages ?? summary.packages) : (summary.already_announced || 0);
+    const baselineText = summary.baseline_packages ? `其中 ${summary.baseline_packages} 个存量应用仅建立基线，不发布新发现。` : '';
+    const typeText = summary.mapping_type_overrides ? `${summary.mapping_type_overrides} 项页面类型按本次原表保存。` : '';
+    result.textContent = `${data.duplicate ? '此名单已导入，未重复发布' : '新软件名单导入完成'}：${summary.packages} 个应用，本次新增 ${created} 条新软件动态，${announced} 个应用此前已发布。${baselineText}${typeText}确认日期：${formatDate(data.snapshot.checked_at)}。`;
     $('#events-source').value = 'yingyongbao';
     $('#events-type').value = 'store_first_seen';
     $('#events-important-only').checked = false;
@@ -748,7 +750,7 @@ async function loadVersionCandidates() {
 }
 function manualImportNote(event) {
   if (!event.manual_import_id) return '';
-  if (event.event_type === 'store_first_seen') return '新软件名单导入';
+  if (event.event_type === 'store_first_seen') return ['新软件名单导入',event.source_status,event.source_page_type].filter(Boolean).join(' · ');
   return event.event_type === 'store_metadata_changed' ? '每日核对表导入 · 版本未变，上游当日更新' : '每日核对表导入';
 }
 function eventVersion(event) {

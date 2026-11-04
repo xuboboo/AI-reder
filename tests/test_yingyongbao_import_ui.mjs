@@ -144,3 +144,11 @@ for (const initial of [null,'2.0']) {
   assert.match(overviewNodes.get('#recent-events').innerHTML,initial ? /2\.0/ : /版本未知/);
   assert.doesNotMatch(overviewNodes.get('#recent-events').innerHTML,/9\.0/);
 }
+
+const reportSummary={rows:389,packages:389,announcement_packages:5,baseline_packages:384,events_created:5,already_announced:0,mapping_type_overrides:1};
+const importedReport=await scenario({discovery:true,summary:reportSummary});
+assert.match(importedReport.message,/384.*存量/);
+const repeatedReport=await scenario({discovery:true,duplicate:true,summary:reportSummary});
+assert.match(repeatedReport.message,/5 个应用此前已发布/);
+assert.doesNotMatch(repeatedReport.message,/389 个应用此前已发布/);
+assert.match(noteContext.manualImportNote({manual_import_id:'report',event_type:'store_first_seen',source_status:'今日首次发现（库外·今日更新）',source_page_type:'Android软件'}),/今日首次发现（库外·今日更新）/);

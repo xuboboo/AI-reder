@@ -118,6 +118,7 @@ FIRST_SEEN_CONTROL_KEYS = (
     "manual_daily_check",
     "manual_daily_version_baseline",
     "manual_discovery",
+    "manual_discovery_baseline",
     "manual_huajun_mappings",
     "mapping_revision",
     "manual_mapping_status",
@@ -3407,7 +3408,7 @@ async def _upsert_item(
         corrected_controls = {
             key: value for key, value in current.items()
             if key in {'manual_huajun_mappings', 'mapping_revision', 'manual_mapping_status',
-                       'manual_daily_check', 'manual_daily_version_baseline', 'manual_version_baseline', 'manual_discovery', 'first_seen_announced'}
+                       'manual_daily_check', 'manual_daily_version_baseline', 'manual_version_baseline', 'manual_discovery', 'manual_discovery_baseline', 'first_seen_announced'}
         } if listing.source == 'yingyongbao' else {}
         listing.raw_metadata = {**current, **incoming_meta, **corrected_controls}
     # Verified delisting (microsoft flow): the canonical detail page answered
@@ -3815,7 +3816,7 @@ async def _upsert_item(
         listing.raw_metadata = {**listing.raw_metadata, **{
             key: value for key, value in preserved.items() if key in {
                 'manual_huajun_mappings', 'mapping_revision', 'manual_mapping_status',
-                'manual_daily_check', 'manual_daily_version_baseline', 'manual_version_baseline', 'manual_discovery', 'first_seen_announced',
+                'manual_daily_check', 'manual_daily_version_baseline', 'manual_version_baseline', 'manual_discovery', 'manual_discovery_baseline', 'first_seen_announced',
             }}}
     if item.raw_metadata.get(BACKOFF_MARKER) or item.raw_metadata.get("detail_verified"):
         _apply_detail_backoff(listing, item)
