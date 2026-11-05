@@ -172,8 +172,13 @@ def _parse_corrected_book(book,content,sheet_name):
     records=read(sheet_name)
     if not records:raise ValueError('订正版完整表为空')
     if len({r['huajun_id'] for r in records})!=len(records):raise ValueError('订正版存在重复华军ID')
-    count=declared.get('原表总行数',declared.get('原表行数'))
-    if isinstance(count,bool) or count!=len(records):raise ValueError('汇总原表总行数与订正版完整表不一致')
+    # Full exports may name the same row count differently. Require an
+    # explicit total and validate every supplied alias; never infer a missing
+    # total from the detail table or let a second label hide a contradiction.
+    totals=[declared[label] for label in ('原表总行数','原表行数',
+        '原表行数（明细保留全部行）','全部核对结果 明细行数') if label in declared]
+    if not totals or any(isinstance(count,bool) or count!=len(records) for count in totals):
+        raise ValueError('汇总原表总行数与订正版完整表不一致')
     packages={}
     for r in records:
         observation=tuple(r[k] for k in ('app_name','version','baseline_version','upstream_updated_on','status'))
@@ -182,8 +187,11 @@ def _parse_corrected_book(book,content,sheet_name):
     if '本次新增核对明细' not in book.sheetnames:
         counts=Counter(value[-1] for value in packages.values())
         expected={'去重后应用数':len(packages),
+                  '去重后应用数 / 本轮核对范围':len(packages),
+                  '成功抓取 / 在架（唯一包名）':sum(counts[status] for status in SUCCESS_STATUSES),
                   '本轮已核对':len(packages)-counts['pending'],
                   '本轮抓取失败':counts['failed'],
+                  **{label+'（唯一包名）':counts[status] for label,status in STATUSES.items()},
                   **{label:counts[status] for label,status in STATUSES.items()}}
         for label,value in expected.items():
             if label in declared and (isinstance(declared[label],bool) or declared[label]!=value):
