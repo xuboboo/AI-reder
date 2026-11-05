@@ -73,6 +73,41 @@ def test_conflicting_legacy_and_new_total_is_rejected():
         parse_daily_workbook(report_bytes(lambda w:w['核对汇总'].append(['原表总行数',6])))
 
 
+@pytest.mark.parametrize('label,expected',[
+    ('原表行数（明细保留全部行）',7),
+    ('今日有更新/升级（唯一包名）',1),
+    ('去重后应用数 / 本轮核对范围',6)])
+async def test_duplicate_conflicting_metric_cannot_replace_snapshot(harness,client,label,expected):
+    harness.application.include_router(router);harness.settings.bootstrap_workspace_slug='open-api'
+    headers=auth_header(await harness.seed_key(scopes=['full']))
+    async def upload(data):
+        return await client.post('/api/v1/yingyongbao/imports',headers=headers,
+            files={'file':('report.xlsx',data)})
+    first=await upload(report_bytes());assert first.status_code==200,first.text
+    def edit(w):
+        sheet=w['核对汇总']
+        for row in sheet:
+            if row[0].value==label:row[1].value=999
+        sheet.append([label,expected])
+    response=await upload(report_bytes(edit))
+    assert response.status_code==400,response.text
+    assert '重复' in response.text
+    snapshot=(await client.get('/api/v1/open/yingyongbao',headers=headers)).json()
+    assert snapshot['snapshot']['id']==first.json()['snapshot']['id']
+    async with harness.maker() as s:
+        assert await s.scalar(select(func.count()).select_from(YingyongbaoImport))==1
+        assert await s.scalar(select(func.count()).select_from(YingyongbaoCheck))==7
+
+
+def test_matching_repeated_metrics_and_unrelated_notes_remain_compatible():
+    def edit(w):
+        sheet=w['核对汇总']
+        for row in [('原表行数（明细保留全部行）',7),('今日有更新/升级',1),
+                ('今日有更新/升级（唯一包名）',1),('去重后应用数 / 本轮核对范围',6),
+                ('备注','第一段说明'),('备注','第二段说明')]:sheet.append(row)
+    assert len(parse_daily_workbook(report_bytes(edit)).rows)==7
+
+
 async def test_new_report_http_import_retry_and_invalid_followup_preserve_snapshot(harness,client):
     harness.application.include_router(router);harness.settings.bootstrap_workspace_slug='open-api'
     headers=auth_header(await harness.seed_key(scopes=['full']))

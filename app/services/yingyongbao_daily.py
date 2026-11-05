@@ -147,7 +147,18 @@ def _corrected_record(row):
 
 def _parse_corrected_book(book,content,sheet_name):
     summary=list(book['核对汇总'].iter_rows(max_row=100,max_col=2,values_only=True))
-    declared={r[0]:r[1] for r in summary if r and r[0] is not None}
+    row_total_labels=('原表总行数','原表行数','原表行数（明细保留全部行）','全部核对结果 明细行数')
+    count_labels=set(row_total_labels).union(
+        ('去重后应用数','去重后应用数 / 本轮核对范围','成功抓取 / 在架（唯一包名）',
+         '本轮已核对','本轮抓取失败','本次待核对行数','本次待核对唯一包名'),
+        STATUSES,(label+'（唯一包名）' for label in STATUSES))
+    declared={}
+    for key,count in summary:
+        if key is None:continue
+        if key in count_labels and key in declared and (
+                count!=declared[key] or isinstance(count,bool) or isinstance(declared[key],bool)):
+            raise ValueError(f'汇总“{key}”重复指标不一致')
+        declared[key]=count
     value=declared.get('核对基准日期')
     day=value.date() if isinstance(value,datetime) else datetime.strptime(str(value).replace('.','-'),'%Y-%m-%d').date()
     local=timezone(timedelta(hours=8));checked_at=datetime.combine(day,datetime.min.time(),local)
@@ -175,8 +186,7 @@ def _parse_corrected_book(book,content,sheet_name):
     # Full exports may name the same row count differently. Require an
     # explicit total and validate every supplied alias; never infer a missing
     # total from the detail table or let a second label hide a contradiction.
-    totals=[declared[label] for label in ('原表总行数','原表行数',
-        '原表行数（明细保留全部行）','全部核对结果 明细行数') if label in declared]
+    totals=[declared[label] for label in row_total_labels if label in declared]
     if not totals or any(isinstance(count,bool) or count!=len(records) for count in totals):
         raise ValueError('汇总原表总行数与订正版完整表不一致')
     packages={}
