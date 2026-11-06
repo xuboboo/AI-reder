@@ -203,15 +203,19 @@ def _corrected_summary_values(sheet,day,count_labels):
         yield key,row[selected] if len(row)>selected else None
 
 
-def _parse_corrected_book(book,content,sheet_name):
-    summary=[(row[0] if row else None,row[1] if len(row)>1 else None)
-        for row in _corrected_summary_rows(book['核对汇总'])]
+def _summary_report_day(summary):
     values=[row[1] for row in summary if isinstance(row[0],str) and row[0].strip()=='核对基准日期']
     try:days=[_summary_column_day(value) for value in values]
     except ValueError as exc:raise ValueError('汇总核对基准日期无效') from exc
     if not days or any(day is None for day in days):raise ValueError('汇总核对基准日期必须为有效日期')
     if len(set(days))!=1:raise ValueError('汇总核对基准日期重复且不一致')
-    day=days[0]
+    return days[0]
+
+
+def _parse_corrected_book(book,content,sheet_name):
+    summary=[(row[0] if row else None,row[1] if len(row)>1 else None)
+        for row in _corrected_summary_rows(book['核对汇总'])]
+    day=_summary_report_day(summary)
     row_total_labels=('原表总行数','原表行数','原表行数（明细保留全部行）','全部核对结果 明细行数')
     count_labels=set(row_total_labels).union(
         ('去重后应用数','去重后应用数 / 本轮核对范围','成功抓取 / 在架（唯一包名）','在架(有版本号)',
@@ -310,15 +314,9 @@ def parse_daily_workbook(content: bytes) -> DailyWorkbook:
             return _parse_corrected_book(book,content,corrected)
         if "全部核对结果" not in book.sheetnames or "核对汇总" not in book.sheetnames:
             raise ValueError("缺少“全部核对结果”或“核对汇总”工作表")
-        summary = list(book["核对汇总"].iter_rows(max_row=100, max_col=2, values_only=True))
-        date_value = next((r[1] for r in summary if r and r[0] == "核对基准日期"), None)
-        if isinstance(date_value, datetime):
-            day = date_value.date()
-        else:
-            try:
-                day = datetime.strptime(str(date_value).replace(".", "-"), "%Y-%m-%d").date()
-            except ValueError as exc:
-                raise ValueError("核对基准日期必须为YYYY.MM.DD") from exc
+        summary=[(row[0] if row else None,row[1] if len(row)>1 else None)
+            for row in _corrected_summary_rows(book['核对汇总'])]
+        day=_summary_report_day(summary)
         local = timezone(timedelta(hours=8))
         checked_at = datetime.combine(day, datetime.min.time(), local)
         # Use the explicitly recorded end of the source capture window, when available.
@@ -397,9 +395,15 @@ def parse_daily_workbook(content: bytes) -> DailyWorkbook:
         expected_counts = {"原表行数": len(parsed), "去重后应用数": len(packages),
                            "本轮抓取失败": package_statuses['failed'],
                            **{label: package_statuses[status] for label, status in STATUSES.items()}}
+        declared_counts={}
+        for label,count in _corrected_summary_values(book['核对汇总'],day,set(expected_counts)):
+            if label not in expected_counts:continue
+            if label in declared_counts and (count!=declared_counts[label]
+                    or isinstance(count,bool) or isinstance(declared_counts[label],bool)):
+                raise ValueError(f'汇总“{label}”重复指标不一致')
+            declared_counts[label]=count
         for label, expected in expected_counts.items():
-            declared = next((r[1] for r in summary if r and r[0] == label), None)
-            if declared is not None and (isinstance(declared, bool) or declared != expected):
+            if label in declared_counts and (isinstance(declared_counts[label],bool) or declared_counts[label]!=expected):
                 if label == "原表行数":
                     raise ValueError("汇总原表行数与全部核对结果行数不一致，请上传完整表")
                 raise ValueError(f"汇总“{label}”与按包名去重后的核对记录不一致，请上传完整表")

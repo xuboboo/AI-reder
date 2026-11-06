@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta, timezone
 import hashlib
 import re
 
-from app.services.yingyongbao_daily import DailyWorkbook, PACKAGE, _text, _version
+from app.services.yingyongbao_daily import DailyWorkbook, PACKAGE, _text, _version, _corrected_summary_rows
 from app.timeutil import utcnow
 
 REPORT_FORMAT = 'android_discovery_report_v1'
@@ -39,7 +39,8 @@ def parse_discovery_report(book, content):
     if '核对汇总' not in book.sheetnames or '全部核对结果' not in book.sheetnames:
         raise ValueError('发现报告须包含核对汇总、今日新软件、全部核对结果')
     summary = {}; notes = []
-    for key, value in book['核对汇总'].iter_rows(max_row=100, max_col=2, values_only=True):
+    for row in _corrected_summary_rows(book['核对汇总']):
+        key,value=(row[0] if row else None,row[1] if len(row)>1 else None)
         if key is None and value is None:
             continue
         key = _text(key, 2000, required=True)

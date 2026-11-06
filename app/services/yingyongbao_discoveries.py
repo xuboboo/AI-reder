@@ -17,7 +17,7 @@ from app.models import (YingyongbaoImport, YingyongbaoDiscovery, YingyongbaoDisc
                         StoreListing, DiscoveryEvent, EventType)
 from app.algorithms.versions import versions_equal
 from app.services.yingyongbao_daily import (DailyWorkbook, open_safe_workbook, _text, _version,
-    PACKAGE, latest_mapping_authority)
+    PACKAGE, latest_mapping_authority, _corrected_summary_rows, _summary_report_day)
 from app.services.yingyongbao_page_types import PAGE_TYPES, UNKNOWN_PAGE_TYPE, mapping_pair_valid, page_type_for
 from app.services.normalization import normalize_name, stable_fingerprint
 from app.timeutil import utcnow, ensure_utc
@@ -36,10 +36,17 @@ def parse_discovery_workbook(content: bytes) -> DailyWorkbook:
         name=next((n for n in ('新软件名单','发现新软件','新软件') if n in book.sheetnames),None)
         if name is None or '核对汇总' not in book.sheetnames:
             raise ValueError('请使用新软件名单模板，包含“新软件名单”和“核对汇总”，不要上传版本核对表')
-        summary=dict((r[0],r[1]) for r in book['核对汇总'].iter_rows(max_row=100,max_col=2,values_only=True) if r[0] is not None)
-        value=summary.get('核对基准日期')
-        try:day=value.date() if isinstance(value,datetime) else datetime.strptime(str(value).replace('.','-'),'%Y-%m-%d').date()
-        except ValueError as exc:raise ValueError('核对基准日期必须为YYYY.MM.DD') from exc
+        entries=[(r[0] if r else None,r[1] if len(r)>1 else None)
+            for r in _corrected_summary_rows(book['核对汇总'])]
+        day=_summary_report_day(entries)
+        summary={}
+        for key,value in entries:
+            if isinstance(key,str):key=key.strip()
+            if key is None or key=='':continue
+            if key in {'原表行数','去重后应用数'} and key in summary and (
+                    value!=summary[key] or isinstance(value,bool) or isinstance(summary[key],bool)):
+                raise ValueError(f'汇总“{key}”重复指标不一致')
+            summary[key]=value
         zone=timezone(timedelta(hours=8));checked_at=datetime.combine(day,datetime.min.time(),zone)
         if checked_at>utcnow().astimezone(zone)+timedelta(minutes=5):raise ValueError('核对时间不能在未来')
         sheet=book[name]
