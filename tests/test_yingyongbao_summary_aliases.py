@@ -1,5 +1,6 @@
 """Keep complete report metrics strict across the 2026-11-05 summary layout."""
 import io
+from datetime import datetime
 
 import pytest
 from openpyxl import Workbook, load_workbook
@@ -106,6 +107,106 @@ def test_matching_repeated_metrics_and_unrelated_notes_remain_compatible():
                 ('今日有更新/升级（唯一包名）',1),('去重后应用数 / 本轮核对范围',6),
                 ('备注','第一段说明'),('备注','第二段说明')]:sheet.append(row)
     assert len(parse_daily_workbook(report_bytes(edit)).rows)==7
+
+
+def dated_comparison_bytes(dates=('2026.10.27','2026.10.28','2026.10.29'), *, edit=None):
+    def build(w):
+        sheet=w['核对汇总']
+        start=next(row[0].row for row in sheet if str(row[0].value).startswith('与昨日对比'))
+        sheet.delete_rows(start,sheet.max_row-start+1)
+        sheet.append(['与前几日对比（均为唯一包名口径）',*dates,'本轮与上一轮差值'])
+        for label,count in [('今日有更新/升级',1),('在架(有版本号)',3),
+                ('应用宝未收录/已下架',1),('抓取失败(待重跑)',1),('新补核对(无昨日基线)',1)]:
+            values=[count if (d.date() if isinstance(d,datetime) else d) in
+                ('2026.10.29','2026-10-29',datetime(2026,10,29).date()) else 999 for d in dates]
+            sheet.append([label,*values,-998])
+        if edit:edit(w)
+    return report_bytes(build)
+
+
+@pytest.mark.parametrize('dates',[
+    ('2026.10.27','2026.10.28','2026.10.29'),
+    ('2026.10.29','2026.10.27','2026.10.28'),
+    ('2026.10.28','2026-10-29','2026.10.27'),
+    ('2026.10.28',datetime(2026,10,29),'2026.10.27')])
+def test_comparison_selects_report_date_not_historical_or_delta_columns(dates):
+    assert len(parse_daily_workbook(dated_comparison_bytes(dates)).rows)==7
+
+
+@pytest.mark.parametrize('dates',[
+    ('2026.10.27','2026.10.28','2026.10.30'),
+    ('2026.10.29','2026-10-29','2026.10.28'),
+    ('2026.02.30','2026.10.28','2026.10.29')])
+def test_ambiguous_missing_or_invalid_comparison_date_is_rejected(dates):
+    with pytest.raises(ValueError,match='对比'):
+        parse_daily_workbook(dated_comparison_bytes(dates))
+
+
+@pytest.mark.parametrize('value',[2,None,'=1+1'])
+@pytest.mark.parametrize('label',['今日有更新/升级','在架(有版本号)'])
+def test_invalid_current_comparison_value_is_not_replaced_by_history(value,label):
+    def change(w):
+        for row in w['核对汇总']:
+            if row[0].value==label:
+                row[1].value=1 if label=='今日有更新/升级' else 3
+                row[3].value=value
+    with pytest.raises(ValueError,match='汇总'):
+        parse_daily_workbook(dated_comparison_bytes(edit=change))
+
+
+def test_zero_current_comparison_value_and_following_notes_remain_valid():
+    def change(w):
+        for row in w['全部核对结果']:
+            if row[2].value=='com.compat.failed':row[9].value='本轮未覆盖(限流待补)'
+        for row in w['核对汇总']:
+            if row[0].value=='抓取失败(待重跑)（唯一包名）':row[1].value=0
+            if row[0].value=='本轮未覆盖(限流待补)（唯一包名）':row[1].value=2
+            if row[0].value=='抓取失败(待重跑)':row[3].value=0
+        w['核对汇总'].append(['口径说明'])
+        w['核对汇总'].append(['原表总行数',7])
+    assert len(parse_daily_workbook(dated_comparison_bytes(edit=change)).rows)==7
+
+
+@pytest.mark.parametrize('current',[1,2])
+def test_repeated_comparison_blocks_validate_current_values_only(current):
+    def change(w):
+        sheet=w['核对汇总']
+        sheet.append(['与另一历史范围对比','2026.10.29','2026.10.20'])
+        sheet.append(['今日有更新/升级',current,888])
+    content=dated_comparison_bytes(edit=change)
+    if current==1:assert len(parse_daily_workbook(content).rows)==7
+    else:
+        with pytest.raises(ValueError,match='重复'):
+            parse_daily_workbook(content)
+
+
+def test_undated_legacy_comparison_keeps_second_column():
+    def change(w):
+        for row in w['核对汇总']:
+            if str(row[0].value).startswith('与昨日对比'):
+                row[1].value='本轮';row[2].value='昨日'
+    assert len(parse_daily_workbook(report_bytes(change)).rows)==7
+
+
+async def test_multi_day_report_import_and_bad_current_count_preserve_snapshot(harness,client):
+    harness.application.include_router(router);harness.settings.bootstrap_workspace_slug='open-api'
+    headers=auth_header(await harness.seed_key(scopes=['full']))
+    async def upload(data):
+        return await client.post('/api/v1/yingyongbao/imports',headers=headers,
+            files={'file':('multi-day.xlsx',data)})
+    content=dated_comparison_bytes();first=await upload(content)
+    assert first.status_code==200,first.text
+    def corrupt(w):
+        for row in w['核对汇总']:
+            if row[0].value=='今日有更新/升级':row[3].value=2
+    rejected=await upload(dated_comparison_bytes(edit=corrupt))
+    assert rejected.status_code==400
+    retry=await upload(content);assert retry.status_code==200 and retry.json()['duplicate']
+    response=(await client.get('/api/v1/open/yingyongbao',headers=headers)).json()
+    assert response['snapshot']['id']==first.json()['snapshot']['id']
+    async with harness.maker() as s:
+        assert await s.scalar(select(func.count()).select_from(YingyongbaoImport))==1
+        assert await s.scalar(select(func.count()).select_from(YingyongbaoCheck))==7
 
 
 async def test_new_report_http_import_retry_and_invalid_followup_preserve_snapshot(harness,client):

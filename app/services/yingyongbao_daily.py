@@ -12,7 +12,7 @@ import zipfile
 import zlib
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 
 from defusedxml.common import DefusedXmlException
@@ -145,22 +145,56 @@ def _corrected_record(row):
         'status':status,'status_text':status_text,'package_valid':valid}
 
 
+def _summary_column_day(value):
+    if isinstance(value,datetime):return value.date()
+    if isinstance(value,date):return value
+    if isinstance(value,str) and re.fullmatch(r'\d{4}[.-]\d{1,2}[.-]\d{1,2}',value.strip()):
+        return datetime.strptime(value.strip().replace('.','-'),'%Y-%m-%d').date()
+    return None
+
+
+def _corrected_summary_values(sheet,day):
+    # Stream actual columns so stale dimensions or another historical day do
+    # not hide the reporting date. Only one row is held; the 100-row bound stays.
+    sheet.reset_dimensions()
+    column=1
+    for row in sheet.iter_rows(max_row=100,values_only=True):
+        key=row[0] if row else None
+        if isinstance(key,str) and key.startswith('与') and '对比' in key:
+            try:
+                dates=[(i,_summary_column_day(value)) for i,value in enumerate(row[1:],1)]
+            except ValueError as exc:
+                raise ValueError('汇总对比区存在无效日期列') from exc
+            if any(value is not None for _,value in dates):
+                matches=[i for i,value in dates if value==day]
+                if len(matches)!=1:
+                    raise ValueError(f'汇总对比区须包含唯一的核对日期列（{day.isoformat()}）')
+                column=matches[0]
+            else:
+                column=1  # Keep the undated legacy comparison layout.
+            continue
+        if not any(value is not None for value in row[1:]) or (key=='指标' and len(row)>1 and row[1]=='数值'):
+            column=1
+        selected=1 if key=='核对基准日期' else column
+        yield key,row[selected] if len(row)>selected else None
+
+
 def _parse_corrected_book(book,content,sheet_name):
     summary=list(book['核对汇总'].iter_rows(max_row=100,max_col=2,values_only=True))
+    value=next((row[1] for row in reversed(summary) if row and row[0]=='核对基准日期'),None)
+    day=value.date() if isinstance(value,datetime) else datetime.strptime(str(value).replace('.','-'),'%Y-%m-%d').date()
     row_total_labels=('原表总行数','原表行数','原表行数（明细保留全部行）','全部核对结果 明细行数')
     count_labels=set(row_total_labels).union(
-        ('去重后应用数','去重后应用数 / 本轮核对范围','成功抓取 / 在架（唯一包名）',
+        ('去重后应用数','去重后应用数 / 本轮核对范围','成功抓取 / 在架（唯一包名）','在架(有版本号)',
          '本轮已核对','本轮抓取失败','本次待核对行数','本次待核对唯一包名'),
         STATUSES,(label+'（唯一包名）' for label in STATUSES))
     declared={}
-    for key,count in summary:
+    for key,count in _corrected_summary_values(book['核对汇总'],day):
         if key is None:continue
         if key in count_labels and key in declared and (
                 count!=declared[key] or isinstance(count,bool) or isinstance(declared[key],bool)):
             raise ValueError(f'汇总“{key}”重复指标不一致')
         declared[key]=count
-    value=declared.get('核对基准日期')
-    day=value.date() if isinstance(value,datetime) else datetime.strptime(str(value).replace('.','-'),'%Y-%m-%d').date()
     local=timezone(timedelta(hours=8));checked_at=datetime.combine(day,datetime.min.time(),local)
     title=str(summary[0][0]) if summary else ''
     window=re.search(r'\b\d{1,2}:\d{2}\s*[-—~至]\s*(\d{1,2}):(\d{2})',title)
@@ -199,6 +233,7 @@ def _parse_corrected_book(book,content,sheet_name):
         expected={'去重后应用数':len(packages),
                   '去重后应用数 / 本轮核对范围':len(packages),
                   '成功抓取 / 在架（唯一包名）':sum(counts[status] for status in SUCCESS_STATUSES),
+                  '在架(有版本号)':sum(counts[status] for status in SUCCESS_STATUSES),
                   '本轮已核对':len(packages)-counts['pending'],
                   '本轮抓取失败':counts['failed'],
                   **{label+'（唯一包名）':counts[status] for label,status in STATUSES.items()},
