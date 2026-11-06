@@ -46,6 +46,7 @@ STATUSES = {"今日有更新/升级": "updated", "无更新（记录版本号）
 SUCCESS_STATUSES = frozenset({"updated", "unchanged", "baseline"})
 PACKAGE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 MAX_BYTES = 20 * 1024 * 1024
+MAX_SUMMARY_ROWS = 1000
 
 
 def daily_version(value):
@@ -148,48 +149,76 @@ def _corrected_record(row):
 def _summary_column_day(value):
     if isinstance(value,datetime):return value.date()
     if isinstance(value,date):return value
-    if isinstance(value,str) and re.fullmatch(r'\d{4}[.-]\d{1,2}[.-]\d{1,2}',value.strip()):
-        return datetime.strptime(value.strip().replace('.','-'),'%Y-%m-%d').date()
+    if isinstance(value,str):
+        text=value.strip()
+        match=re.fullmatch(r'(\d{4})[./-](\d{1,2})[./-](\d{1,2})',text)
+        if match is None:match=re.fullmatch(r'(\d{4})年(\d{1,2})月(\d{1,2})日',text)
+        if match:return date(*(int(part) for part in match.groups()))
     return None
 
 
-def _corrected_summary_values(sheet,day):
-    # Stream actual columns so stale dimensions or another historical day do
-    # not hide the reporting date. Only one row is held; the 100-row bound stays.
+def _corrected_summary_rows(sheet):
+    # Never silently truncate a summary: a later metric can contradict an
+    # earlier one. Bound logical rows, including sparse gaps, while streaming.
     sheet.reset_dimensions()
+    for number,row in enumerate(sheet.iter_rows(values_only=True),1):
+        if number>MAX_SUMMARY_ROWS:raise ValueError('核对汇总最多1000行，不能忽略超出范围的内容')
+        yield row
+
+
+def _corrected_summary_values(sheet,day,count_labels):
     column=1
-    for row in sheet.iter_rows(max_row=100,values_only=True):
+    current_labels={'本轮','本轮值','本轮数值','本次','本次值','本次数值','今日','今日值',
+                    '当日','当日值','本日','当前','当前值','数值'}
+    for row in _corrected_summary_rows(sheet):
         key=row[0] if row else None
-        if isinstance(key,str) and key.startswith('与') and '对比' in key:
+        if isinstance(key,str):key=key.strip()
+        if key is None or key=='':continue  # Visual spacers do not change a table's columns.
+        if isinstance(key,str) and '对比' in key:
             try:
                 dates=[(i,_summary_column_day(value)) for i,value in enumerate(row[1:],1)]
             except ValueError as exc:
                 raise ValueError('汇总对比区存在无效日期列') from exc
-            if any(value is not None for _,value in dates):
-                matches=[i for i,value in dates if value==day]
-                if len(matches)!=1:
-                    raise ValueError(f'汇总对比区须包含唯一的核对日期列（{day.isoformat()}）')
-                column=matches[0]
-            else:
-                column=1  # Keep the undated legacy comparison layout.
-            continue
-        if not any(value is not None for value in row[1:]) or (key=='指标' and len(row)>1 and row[1]=='数值'):
+            dated=any(value is not None for _,value in dates)
+            headings=[value for value in row[1:] if value is not None]
+            if key.startswith('与') or dated or len(headings)>1:
+                if dated:
+                    matches=[i for i,value in dates if value==day]
+                    if len(matches)!=1:
+                        raise ValueError(f'汇总对比区须包含唯一的核对日期列（{day.isoformat()}）')
+                    column=matches[0]
+                elif not headings:
+                    column=1  # A legacy title without column headings.
+                else:
+                    matches=[i for i,value in enumerate(row[1:],1)
+                        if isinstance(value,str) and value.strip() in current_labels]
+                    if len(matches)!=1:
+                        raise ValueError('汇总对比区未明确唯一的本轮日期或本轮列，不能回退到历史列')
+                    column=matches[0]
+                continue
+        if (key not in count_labels and not any(value is not None for value in row[1:])) or (
+                key=='指标' and len(row)>1 and isinstance(row[1],str) and row[1].strip()=='数值'):
             column=1
         selected=1 if key=='核对基准日期' else column
         yield key,row[selected] if len(row)>selected else None
 
 
 def _parse_corrected_book(book,content,sheet_name):
-    summary=list(book['核对汇总'].iter_rows(max_row=100,max_col=2,values_only=True))
-    value=next((row[1] for row in reversed(summary) if row and row[0]=='核对基准日期'),None)
-    day=value.date() if isinstance(value,datetime) else datetime.strptime(str(value).replace('.','-'),'%Y-%m-%d').date()
+    summary=[(row[0] if row else None,row[1] if len(row)>1 else None)
+        for row in _corrected_summary_rows(book['核对汇总'])]
+    values=[row[1] for row in summary if isinstance(row[0],str) and row[0].strip()=='核对基准日期']
+    try:days=[_summary_column_day(value) for value in values]
+    except ValueError as exc:raise ValueError('汇总核对基准日期无效') from exc
+    if not days or any(day is None for day in days):raise ValueError('汇总核对基准日期必须为有效日期')
+    if len(set(days))!=1:raise ValueError('汇总核对基准日期重复且不一致')
+    day=days[0]
     row_total_labels=('原表总行数','原表行数','原表行数（明细保留全部行）','全部核对结果 明细行数')
     count_labels=set(row_total_labels).union(
         ('去重后应用数','去重后应用数 / 本轮核对范围','成功抓取 / 在架（唯一包名）','在架(有版本号)',
          '本轮已核对','本轮抓取失败','本次待核对行数','本次待核对唯一包名'),
         STATUSES,(label+'（唯一包名）' for label in STATUSES))
     declared={}
-    for key,count in _corrected_summary_values(book['核对汇总'],day):
+    for key,count in _corrected_summary_values(book['核对汇总'],day,count_labels):
         if key is None:continue
         if key in count_labels and key in declared and (
                 count!=declared[key] or isinstance(count,bool) or isinstance(declared[key],bool)):
