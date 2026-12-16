@@ -659,27 +659,39 @@ class Qihoo360Collector(BaseCollector):
         return match.group(1) if match else None
 
     def parse_detail_page(self, html: str, detail_url: str, base: CollectedItem) -> CollectedItem:
-        """Extract labeled fields (版本/更新时间/大小) from a baoku show page.
+        """Extract labeled fields (版本/更新时间/大小) from a baoku detail page.
 
-        Baoku renders each attribute as a pair: <span class="type-name">版本</span>
-        followed by <span class="type-info">5.3.5</span>. Pages for dead appids
-        come back as soft-404 shells and are rejected outright.
+        Two layouts are supported:
+        - legacy: <span class="type-name">版本</span> + <span class="type-info">…</span>
+          and a .soft-name product block;
+        - 2026-12 redesign: .bk-hero-meta-item pairs (.bk-hero-meta-label /
+          .bk-hero-meta-value) and an h1 product name (no .soft-name, no
+          span.type-name).
+        Pages for dead appids come back as soft-404 shells and are rejected.
         """
         soup = BeautifulSoup(html, "lxml")
         title_node = soup.find("title")
         title_text = title_node.get_text(strip=True) if title_node else ""
         if not title_text or "404" in title_text[:12] or len(html) < 3000:
             raise CollectorError(f"soft-404 or empty baoku detail page: {detail_url}")
+        if "/404.html" in detail_url:
+            raise CollectorError(f"soft-404 baoku shell page: {detail_url}")
+        soft_node = soup.select_one(".soft-name") or soup.select_one("h1.soft-name")
+        hero_items = soup.select(".bk-hero-meta-item")
         # 360 下架的 appid 仍留在列表页，详情页会 302 到站点通用 404 壳页：
-        # 约 7.5KB、标题是站点通用标题、没有 .soft-name 商品区块、正文无“版本”。
-        # 不先判死链，这些行会被当作“已核验但无版本”长期占用详情轮换预算。
-        if "/404.html" in detail_url or soup.select_one(".soft-name") is None:
+        # 没有商品区块（旧 .soft-name / 新版 .bk-hero-meta-item）才是死链。
+        if soft_node is None and not hero_items:
             raise CollectorError(f"soft-404 baoku shell page: {detail_url}")
 
-        # Product name: the detail page carries .soft-name (fallback h1/title);
-        # backfill/audit rows arrive with an empty base.name, so adopt it here.
-        soft_node = soup.select_one(".soft-name") or soup.select_one("h1.soft-name")
-        detail_name = clean_text(soft_node.get_text(" ", strip=True)) if soft_node else None
+        # Product name: legacy pages carry .soft-name; the 2026 redesign shows
+        # it in the h1. backfill/audit rows may arrive with an empty base.name.
+        detail_name = None
+        if soft_node is not None:
+            detail_name = clean_text(soft_node.get_text(" ", strip=True))
+        else:
+            h1_node = soup.select_one("h1")
+            if h1_node is not None:
+                detail_name = clean_text(h1_node.get_text(" ", strip=True))
         if detail_name:
             base.name = detail_name
 
@@ -691,6 +703,16 @@ class Qihoo360Collector(BaseCollector):
                 continue
             value = clean_text(value_node.get_text(" ", strip=True))
             if value:
+                labeled[label] = value
+        # 2026-12 redesign: label/value pairs inside .bk-hero-meta.
+        for hero_item in hero_items:
+            label_node = hero_item.select_one(".bk-hero-meta-label")
+            value_node = hero_item.select_one(".bk-hero-meta-value")
+            if label_node is None or value_node is None:
+                continue
+            label = clean_text(label_node.get_text(strip=True))
+            value = clean_text(value_node.get_text(" ", strip=True))
+            if label and value and label not in labeled:
                 labeled[label] = value
 
         version = clean_text(labeled.get("版本") or "") or None

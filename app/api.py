@@ -606,6 +606,7 @@ async def list_events(
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     include_retired: bool = False,
+    include_dead: bool = False,
 ) -> list[dict[str, Any]]:
     # Store events (global discovery log) + monitor-library events (per-workspace),
     # merged into one timeline so the events page can filter and acknowledge both.
@@ -628,6 +629,17 @@ async def list_events(
         .order_by(desc(DiscoveryEvent.created_at), desc(DiscoveryEvent.id))
         .limit(window)
     )
+    if not include_dead:
+        # 详情已失效（detail_url_state == 'dead'）= detail_url 为空 且
+        # store_item_id 是 APPID 形态（曾验证 404 下架）。只藏这些；无公开
+        # 详情的占位条目（非 APPID）与正常条目保留。默认隐藏，传
+        # include_dead=true 可回看。
+        statement = statement.where(
+            or_(
+                and_(StoreListing.detail_url.is_not(None), StoreListing.detail_url != ""),
+                not_(StoreListing.store_item_id.regexp_match(r"^(?:[0-9a-f]{32}|[0-9]+)$")),
+            )
+        )
     if important_only:
         statement = statement.where(
             DiscoveryEvent.event_type.in_(

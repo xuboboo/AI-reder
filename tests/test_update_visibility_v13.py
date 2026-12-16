@@ -18,6 +18,7 @@ async def _listing(session, *, source: str, name: str, sid: str) -> StoreListing
         normalized_name=name.casefold(),
         version_claimed="1.0.0",
         content_fingerprint=(sid + "0" * 64)[:64],
+        detail_url=f"https://example.com/{sid}",
         is_active=True,
     )
     session.add(row)

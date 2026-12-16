@@ -74,3 +74,23 @@ def test_list_row_without_icon_does_not_crash_the_walk() -> None:
     assert items[0].store_item_id == "600003261"
     assert items[0].icon_url is None
     assert items[0].detail_url == "https://baoku.360.cn/xtgj/600003261.html"
+
+
+def test_2026_redesign_hero_meta_parses_version_and_date() -> None:
+    """360 baoku 2026-12 redesign: .bk-hero-meta-item label/value pairs, h1 name."""
+    html = (
+        '<html><head><title>打印机纸张自定义工具官方下载-360软件宝库</title></head><body>'
+        '<h1>打印机纸张自定义工具</h1>'
+        '<div class="bk-hero-meta">'
+        '<div class="bk-hero-meta-item"><div class="bk-hero-meta-label">版本</div>'
+        '<div class="bk-hero-meta-value">1.0.0.1</div></div>'
+        '<div class="bk-hero-meta-item"><div class="bk-hero-meta-label">更新时间</div>'
+        '<div class="bk-hero-meta-value">2017-05-09</div></div>'
+        '<div class="bk-hero-meta-item"><div class="bk-hero-meta-label">大小</div>'
+        '<div class="bk-hero-meta-value">1.59 MB</div></div>'
+        '</div>' + ('x' * 4000) + '</body></html>'
+    )
+    item = _parse(html)
+    assert item.version_claimed == "1.0.0.1"
+    assert item.name == "打印机纸张自定义工具"
+    assert item.store_date is not None and item.store_date.year == 2017

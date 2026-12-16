@@ -73,7 +73,7 @@ async def test_http_counts_filters_pagination_and_evidence(db_session):
     ]):
         row=StoreListing(source=source,store_item_id=str(n),name=f'软件{n}',normalized_name=f'app{n}',
                          content_fingerprint=str(n)*64,is_active=active,first_seen_at=now-timedelta(hours=hours),
-                         detail_verified_at=now-timedelta(minutes=2),version_claimed='2.0')
+                         detail_verified_at=now-timedelta(minutes=2),version_claimed='2.0',detail_url=f'https://example.com/{n}')
         db_session.add(row);await db_session.flush()
         db_session.add(DiscoveryEvent(listing_id=row.id,event_type=EventType.STORE_FIRST_SEEN,
                                       new_version='1.0',created_at=now-timedelta(hours=hours)))

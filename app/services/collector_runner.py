@@ -203,7 +203,19 @@ def _detail_poll_query(
     ).order_by(StoreListing.detail_verified_at.asc().nullsfirst(), StoreListing.first_seen_at.desc()).limit(max(1, min(100, limit // 10)))
     if excluded_ids:
         recent_candidates = recent_candidates.where(StoreListing.store_item_id.not_in(excluded_ids))
-    stmt = stmt.order_by(StoreListing.id.in_(recent_candidates).desc(), targeted_due.desc())
+    # Tencent strict mode: a pending version-change candidate waits on a
+    # second detail confirmation. Put those listings at the head of the detail
+    # rotation so they confirm in the next run instead of waiting out the full
+    # 39k-row FIFO rotation (~33h).
+    pending_candidates = select(VersionChangeCandidate.listing_id).where(
+        VersionChangeCandidate.source == source,
+        VersionChangeCandidate.status == "pending",
+    )
+    stmt = stmt.order_by(
+        StoreListing.id.in_(pending_candidates).desc(),
+        StoreListing.id.in_(recent_candidates).desc(),
+        targeted_due.desc(),
+    )
     auto_hot_match = StoreListing.store_item_id.in_(auto_hot_sids) if auto_hot_sids else None
     hot_match = StoreListing.name.in_(hot_names) if hot_names else None
     if auto_hot_match is not None:
