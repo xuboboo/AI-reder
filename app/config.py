@@ -517,13 +517,19 @@ class Settings(BaseSettings):
     # within the window.
     source_link_verify_interval_hours: int = 24
     source_link_verify_window_days: int = 7
-    source_link_verify_concurrency: int = 10
+    # Keep the daily sweep gentle: 10 concurrent probes at the 2026-12-16
+    # 07:36 UTC sweep coincided with thousands of live links looking dead.
+    source_link_verify_concurrency: int = 4
     source_link_verify_timeout_seconds: float = 10.0
+    # Suspected 404s are re-probed sequentially after this pause; only a
+    # second dead read may null detail_url (a single transient 404 must not).
+    source_link_verify_confirm_delay_seconds: float = 2.0
     # Dead-detail recovery: per interval, re-probe up to this many listings
     # whose detail URL was cleared, restoring it when the store page returns.
-    # Bounded so the ~6k dead links are re-checked over several rounds instead
-    # of hammering the source in one pass.
-    source_link_recover_batch: int = 500
+    # Bounded so the dead pool is re-checked over rounds instead of hammering
+    # the source in one pass. It runs independently of the daily verify sweep.
+    source_link_recover_batch: int = 1000
+    source_link_recover_interval_hours: int = 6
 
     import_max_bytes: int = 25 * 1024 * 1024
     import_max_rows: int = 200000

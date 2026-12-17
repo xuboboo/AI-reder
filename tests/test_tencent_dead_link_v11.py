@@ -167,12 +167,14 @@ async def test_fresh_verified_value_heals_stamp_on_changed_path(session) -> None
     assert listing.detail_url is None
 
     # The page is alive again: a detail-verified payload with a NEW value
-    # takes the changed path, whose wholesale raw_metadata replacement must
-    # drop the stale stamp. (detail_url restoration stays
-    # recover_dead_detail_links' job — the merged link stays None.)
+    # takes the changed path. A fresh live detail read must restore the
+    # cleared link immediately and drop the stale dead-detail/error stamps.
     await _persist_and_refresh(session, _healthy_item("1.2.0.9"))
     await session.refresh(listing)
+    assert listing.detail_url == DETAIL_URL
     assert "tencent_dead_detail" not in listing.raw_metadata
+    assert "detail_error" not in listing.raw_metadata
+    assert await _pipeline_events(session) == []
     assert listing.is_active is True
     # The value change enters the normal bump window: proof this really was
     # the changed path, not the fast path.

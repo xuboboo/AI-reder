@@ -72,6 +72,10 @@ async def seed_catalog(harness, count=3):
                     software_id=entity.id, name=f"={source} {index}", normalized_name=f"{source} {index}",
                     version_claimed="1.0", category=source, content_fingerprint="audit",
                     first_seen_at=now, last_seen_at=now,
+                    # The events feed hides rows whose detail_url was cleared
+                    # as a verified-dead link (2026-12-16 change). Seeded live
+                    # listings need a URL to represent healthy catalog rows.
+                    detail_url=f"https://example.test/{source}/{index}",
                     raw_metadata={"large_unused_blob": "x" * 1000},
                 )
                 session.add(listing)

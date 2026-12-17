@@ -3516,13 +3516,20 @@ async def _upsert_item(
             )
         if verified:
             listing.detail_verified_at = now
+            # A fresh live detail fetch proves a previously cleared store page
+            # is back. Heal the link here instead of leaving it for the daily
+            # recovery sweep: otherwise every successful verification of a
+            # cleared row still leaves detail_url=None in the API.
+            if not listing.detail_url and item.detail_url:
+                listing.detail_url = item.detail_url
             # 新鲜验证即证明旧戳过期：健康的验证轮必须抹掉历史 404/死链戳
-            # （microsoft/qihoo360/tencent），否则非连续的 404 会被误读为
-            # 连续两轮并触发错误下架。JSON 列原地 pop 不会被标记 dirty，
+            # （microsoft/qihoo360/tencent）以及上一轮的 detail_error，否则
+            # 非连续的 404 会被误读为连续两轮并触发错误下架，UI 也会一直
+            # 挂着过期的“详情页异常”。JSON 列原地 pop 不会被标记 dirty，
             # 必须整体重赋值才会落库。
             stale_dead_stamps = {
                 key
-                for key in ("msstore_404", "qihoo360_dead_link", "tencent_dead_detail")
+                for key in ("msstore_404", "qihoo360_dead_link", "tencent_dead_detail", "detail_error")
                 if listing.raw_metadata and key in listing.raw_metadata
             }
             if stale_dead_stamps:
@@ -3781,6 +3788,12 @@ async def _upsert_item(
             # link clickable while the page is still dead. Restoration is
             # recover_dead_detail_links' job once the page genuinely returns.
             if not stored_url and new_value:
+                if item.raw_metadata.get("detail_verified"):
+                    # A fresh detail fetch that actually rendered the product
+                    # page is the proof recovery used to wait for: restore the
+                    # link silently (no STORE_METADATA_CHANGED event) so the
+                    # API stops returning detail_url=None for live pages.
+                    listing.detail_url = new_value
                 continue
         if getattr(listing, field) != new_value:
             changed_fields.append(field)

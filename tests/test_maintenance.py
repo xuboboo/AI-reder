@@ -374,6 +374,66 @@ async def _fetch_detail_url(db_factory, sid: str) -> str | None:
         return row.detail_url
 
 
+class _SequenceProbeClient:
+    """Per-URL scripted probe replies; the last reply repeats forever."""
+
+    def __init__(self, sequences: dict[str, list[_FakeResponse]], **_: object) -> None:
+        self._sequences = {url: list(replies) for url, replies in sequences.items()}
+        self.probed: list[str] = []
+
+    async def get(self, url: str) -> _FakeResponse:
+        self.probed.append(url)
+        replies = self._sequences[url]
+        return replies.pop(0) if len(replies) > 1 else replies[0]
+
+    async def aclose(self) -> None:
+        return None
+
+
+def _verify_patches(db_factory, monkeypatch, client) -> None:
+    monkeypatch.setattr(maintenance.httpx, "AsyncClient", lambda **_: client)
+    monkeypatch.setattr(maintenance, "SessionLocal", db_factory)
+    monkeypatch.setattr(
+        maintenance,
+        "get_settings",
+        lambda: Settings(_env_file=None, source_link_verify_confirm_delay_seconds=0),
+    )
+
+
+@pytest.mark.asyncio
+async def test_verify_detail_links_single_transient_404_does_not_clear(db_factory, fixed_now, monkeypatch) -> None:
+    """The 2026-12-16 sweep cleared live 360 links on a single 404 read.
+    One transient 404.html redirect followed by a healthy second read must
+    keep detail_url intact."""
+    await _insert_qihoo_listing(db_factory, "600000268", "https://baoku.360.cn/xtgj/600000268.html")
+    url = "https://baoku.360.cn/xtgj/600000268.html"
+    client = _SequenceProbeClient({
+        url: [
+            _FakeResponse(200, "https://baoku.360.cn/404.html"),
+            _FakeResponse(200, url),
+        ]
+    })
+    _verify_patches(db_factory, monkeypatch, client)
+    cleared = await maintenance.verify_source_detail_links()
+    assert cleared == 0
+    assert client.probed == [url, url]
+    assert await _fetch_detail_url(db_factory, "600000268") == url
+
+
+@pytest.mark.asyncio
+async def test_verify_detail_links_needs_two_dead_reads_before_clearing(db_factory, fixed_now, monkeypatch) -> None:
+    await _insert_qihoo_listing(db_factory, "104699011", "https://baoku.360.cn/xtgj/104699011.html")
+    url = "https://baoku.360.cn/xtgj/104699011.html"
+    client = _SequenceProbeClient({
+        url: [_FakeResponse(200, "https://baoku.360.cn/404.html")]
+    })
+    _verify_patches(db_factory, monkeypatch, client)
+    cleared = await maintenance.verify_source_detail_links()
+    assert cleared == 1
+    assert client.probed == [url, url]
+    assert await _fetch_detail_url(db_factory, "104699011") is None
+
+
 @pytest.mark.asyncio
 async def test_recover_dead_detail_links_uses_live_xtgj_route(db_factory, fixed_now, monkeypatch) -> None:
     """recover_dead_detail_links must probe the live /xtgj route, not the

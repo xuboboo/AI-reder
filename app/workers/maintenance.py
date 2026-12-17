@@ -723,6 +723,7 @@ async def verify_source_detail_links() -> int:
         return 0
 
     sem = asyncio.Semaphore(settings.source_link_verify_concurrency)
+    suspects: list[tuple[str, str]] = []
     dead: list[str] = []
     client = httpx.AsyncClient(
         timeout=settings.source_link_verify_timeout_seconds,
@@ -736,29 +737,56 @@ async def verify_source_detail_links() -> int:
         ),
     )
 
+    async def probe(url: str) -> bool | None:
+        """True=confirmed dead, False=alive, None=inconclusive network error."""
+        try:
+            response = await client.get(url)
+        except Exception:
+            # Network failures (timeout, DNS, reset) are NOT evidence the
+            # link is dead — clearing on those would mass-kill healthy links
+            # during a source outage. Skip and re-probe next round.
+            return None
+        final = str(response.url)
+        if response.status_code == 404 or "404.html" in final or "404.htm" in final:
+            return True
+        return False
+
     async def check(rid: str, url: str) -> None:
         async with sem:
-            try:
-                response = await client.get(url)
-                final = str(response.url)
-                is_dead = response.status_code == 404 or "404.html" in final or "404.htm" in final
-            except Exception:
-                # Network failures (timeout, DNS, reset) are NOT evidence the
-                # link is dead — clearing on those would mass-kill healthy
-                # links during a source outage. Skip and re-probe next round.
-                return
-            if is_dead:
-                dead.append(rid)
+            if await probe(url) is True:
+                suspects.append((rid, url))
 
     try:
         await asyncio.gather(*(check(rid, url) for rid, url in rows))
+        # A single 404 read must not null a link: mobile/CDN shells and
+        # anti-crawl throttling intermittently redirect live pages to
+        # 404.html. The 2026-12-16 sweep cleared 6355 links in one pass and
+        # hundreds of them were verified live again the very next day. Confirm
+        # every suspect with a delayed second probe and clear only if BOTH
+        # reads say dead. One retry cannot hide a sustained outage of the
+        # store, and a still-running maintenance worker simply waits a little.
+        if suspects:
+            delay = float(settings.source_link_verify_confirm_delay_seconds)
+            if delay > 0:
+                await asyncio.sleep(delay)
+            confirm_sem = asyncio.Semaphore(max(1, min(2, settings.source_link_verify_concurrency)))
+
+            async def confirm(rid: str, url: str) -> None:
+                async with confirm_sem:
+                    if await probe(url) is True:
+                        dead.append(rid)
+
+            await asyncio.gather(*(confirm(rid, url) for rid, url in suspects))
     finally:
         await client.aclose()
     if dead:
         async with SessionLocal() as session:
             await session.execute(update(StoreListing).where(StoreListing.id.in_(dead)).values(detail_url=None))
             await session.commit()
-        logger.info("source link verify cleared %d dead detail urls (checked %d)", len(dead), len(rows))
+        logger.info(
+            "source link verify cleared %d dead detail urls (checked %d, suspects %d)",
+            len(dead), len(rows), len(suspects),
+        )
     return len(dead)
 
 
@@ -1010,6 +1038,7 @@ async def main() -> None:
         await init_db()
         logger.info("maintenance worker started")
         last_link_verify = datetime.min.replace(tzinfo=timezone.utc)
+        last_link_recover = datetime.min.replace(tzinfo=timezone.utc)
         last_dup_clean = datetime.min.replace(tzinfo=timezone.utc)
         last_observation_clean = datetime.min.replace(tzinfo=timezone.utc)
         last_file_clean = datetime.min.replace(tzinfo=timezone.utc)
@@ -1037,10 +1066,17 @@ async def main() -> None:
                         logger.info("maintenance targeted matching workspaces=%s", refreshed)
                     if now - last_link_verify >= timedelta(hours=settings.source_link_verify_interval_hours):
                         cleared = await verify_source_detail_links()
-                        restored = await recover_dead_detail_links()
                         last_link_verify = now
-                        if cleared or restored:
-                            logger.info("maintenance source link verify cleared=%s restored=%s", cleared, restored)
+                        if cleared:
+                            logger.info("maintenance source link verify cleared=%s", cleared)
+                    # Recovery is independent of the daily verify sweep and runs
+                    # much more often: a cleared-but-alive page must not sit
+                    # behind a 500-row/day queue for weeks.
+                    if now - last_link_recover >= timedelta(hours=settings.source_link_recover_interval_hours):
+                        restored = await recover_dead_detail_links()
+                        last_link_recover = now
+                        if restored:
+                            logger.info("maintenance source link recover restored=%s", restored)
                     # 每日压平一次重复副本（同源同名同版本纯副本只留最新一条活跃）。
                     # 采集器会如实反映商店状态，被复活的副本在次日再压平，保证目录/导出干净。
                     if now - last_dup_clean >= timedelta(hours=24):

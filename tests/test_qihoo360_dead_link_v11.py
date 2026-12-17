@@ -131,12 +131,15 @@ async def test_fresh_verified_value_heals_stamp_on_changed_path(session) -> None
     assert listing.detail_url is None
 
     # The page is alive again: a detail-verified payload with a NEW value
-    # takes the changed path, whose wholesale raw_metadata replacement must
-    # drop the stale stamp. (detail_url restoration stays
-    # recover_dead_detail_links' job — the merged link stays None.)
+    # takes the changed path. A fresh live detail read must restore the
+    # cleared link immediately (not wait for the daily recovery sweep) and
+    # drop the stale dead-link / detail_error stamps.
     await _persist_and_refresh(session, _healthy_item("5.3.6"))
     await session.refresh(listing)
+    assert listing.detail_url == DETAIL_URL
     assert "qihoo360_dead_link" not in listing.raw_metadata
+    assert "detail_error" not in listing.raw_metadata
+    assert await _pipeline_events(session) == []
     assert listing.is_active is True
     # The value change enters the normal bump window: proof this really was
     # the changed path, not the fast path.
@@ -156,5 +159,29 @@ async def test_fresh_verified_same_value_heals_stamp_on_fast_path(session) -> No
     await _persist_and_refresh(session, _healthy_item("5.3.5"))
     await session.refresh(listing)
     assert "qihoo360_dead_link" not in listing.raw_metadata
+    assert "detail_error" not in listing.raw_metadata
     assert listing.detail_url == DETAIL_URL  # single stamp round: never nulled
+    assert await _pipeline_events(session) == []
+
+
+async def test_fresh_verified_after_cleared_restores_link_silently(session) -> None:
+    # Production regression 2026-12-17: thousands of live 360 pages had been
+    # nulled by the bulk link verifier; later detail-verified passes kept
+    # detail_url=None in the API and left stale detail_error/dead stamps.
+    await _persist_and_refresh(session, _healthy_item("5.3.5"))
+    listing = await session.scalar(select(StoreListing))
+    await _persist_and_refresh(session, _dead_item())
+    await _persist_and_refresh(session, _dead_item())
+    await session.refresh(listing)
+    assert listing.detail_url is None
+    assert listing.raw_metadata.get("detail_error")
+
+    # Same version + fresh detail proof: restore the link without emitting a
+    # metadata-change event and without leaving stale error stamps behind.
+    await _persist_and_refresh(session, _healthy_item("5.3.5"))
+    await session.refresh(listing)
+    assert listing.detail_url == DETAIL_URL
+    assert listing.is_active is True
+    assert "qihoo360_dead_link" not in listing.raw_metadata
+    assert "detail_error" not in listing.raw_metadata
     assert await _pipeline_events(session) == []
