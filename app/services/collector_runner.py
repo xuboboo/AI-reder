@@ -2417,6 +2417,23 @@ def _first_build_reveal(item: CollectedItem, listing: StoreListing) -> bool:
     )
 
 
+# Shared WeChat mini-game shell runtime versions in Tencent's c16 category.
+# These are the mini-game container's build numbers (e.g. 1.8.85.127,
+# 2.8.88.127), not the individual game's release: a store-side runtime
+# backfill flipped ~2k shells from "2.8" to "2.8.88.127" in one day, which
+# strict mode confirmed as real upgrades. See
+# settings.events_suppress_tencent_minigame_versions.
+_TENCENT_MINIGAME_RUNTIME_VERSIONS = frozenset({
+    "1.8.85.127",
+    "2.8.88.127",
+    "2.8",
+})
+
+
+def _is_tencent_minigame_runtime_version(version: str | None) -> bool:
+    return clean_version(version) in _TENCENT_MINIGAME_RUNTIME_VERSIONS
+
+
 def _precision_extended(old: str | None, new: str | None) -> bool:
     """True when new is the SAME release spelled with more dotted segments.
 
@@ -4072,6 +4089,22 @@ async def _upsert_item(
         getattr(settings, "events_suppress_detailurl_only", False)
         and not version_changed
         and changed_fields == ["detail_url"]
+    ):
+        await session.flush()
+        return UpsertOutcome("changed")
+    # Tencent WeChat mini-game runtime shells: the shared runtime version is
+    # adopted silently, never announced as a product release. Scoped to c16
+    # and only when at least one side is one of the known runtime strings, so
+    # real game releases in c16 (e.g. 1.0.4395.123) still announce normally.
+    if (
+        getattr(settings, "events_suppress_tencent_minigame_versions", True)
+        and item.source == "tencent"
+        and listing.category == "16"
+        and version_changed
+        and (
+            _is_tencent_minigame_runtime_version(listing.version_claimed)
+            or _is_tencent_minigame_runtime_version(old_version)
+        )
     ):
         await session.flush()
         return UpsertOutcome("changed")

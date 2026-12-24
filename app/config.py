@@ -437,6 +437,14 @@ class Settings(BaseSettings):
     # 事件（09-28 源头批量改写一天 7,336 条）。列值照常更新；置 True 抑制
     # 事件（动态流不再被纯描述噪声灌满）。
     events_suppress_description_only: bool = False
+    # 2026-12-24: Tencent's c16 game catalog carries ~29k WeChat mini-game
+    # shell entries whose version string is the SHARED runtime build
+    # (1.8.85.127 / 2.8.88.127 / 2.8), not the product's own release. When
+    # Tencent backfills that runtime version across ~2k shells at once, strict
+    # mode confirms and floods the feed with fake "version updates". Adopt the
+    # version silently and suppress only these runtime-shell version events;
+    # real games in c16 and every other category still announce normally.
+    events_suppress_tencent_minigame_versions: bool = True
     # 审计 D7（2026-10-09）：下架事件通知曾硬编码关闭（疑似下架是死功能）。
     # 配置化后默认仍关（消息量可控后再开），与 D5 下架检测配套。
     notify_disappeared: bool = False
