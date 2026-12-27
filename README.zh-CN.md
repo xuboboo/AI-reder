@@ -295,7 +295,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe scripts\check_acceptance.py
 ```
 
-最近一次在 Windows 快照上运行的完整验收（2026-12-24）为 **1,452 项测试通过、0 失败、0 错误、0 跳过**。仅限 Windows 的进程句柄与 PowerShell 守护测试在 Linux 上会被跳过，属预期；[验证记录](VALIDATION.md)保留了更早的测量值及其适用范围。
+本修订在 Windows 快照上运行的完整验收（2026-12-27）为 **1,456 项测试通过、0 失败、0 错误、0 跳过**。仅限 Windows 的进程句柄与 PowerShell 守护测试在 Linux 上会被跳过，属预期；[验证记录](VALIDATION.md)保留了更早的测量值及其适用范围。
 
 | 目录 | 职责 |
 | --- | --- |

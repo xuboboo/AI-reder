@@ -20,6 +20,28 @@ for (const selector of ['source-cards', 'runtime-grid']) {
 assert.match(styles, /\.dashboard-grid > \*[^{}]*\{\s*min-width: 0/);
 assert.match(styles, /\.alert-banner button \{[^}]*white-space: nowrap/);
 
+// Login radar: orbiting scan ring, hub ripples, blips and app tiles are wired
+// to real motion, and reduced motion rests them in the original static pose.
+for (const markup of [
+  'class="radar-orbit-ring"',
+  'class="radar-hub-glow"',
+  'class="radar-ripple radar-ripple-1"',
+  'class="radar-ripple radar-ripple-2"',
+  'class="radar-blip radar-blip-1"',
+  'class="radar-blip radar-blip-5"',
+  'class="radar-app radar-app-chrome"',
+  'class="radar-app radar-app-wechat"',
+  'class="radar-app radar-app-video"',
+]) {
+  assert(login.includes(markup), markup + ' missing from login radar');
+}
+for (const name of ['radar-orbit', 'radar-hub', 'radar-ripple', 'radar-blip', 'radar-float']) {
+  assert.match(styles, new RegExp('@keyframes ' + name + ' \\{'), name + ' keyframes missing');
+}
+assert.match(styles, /\.radar-illustration \.radar-orbit-ring \{ transform-box: view-box; transform-origin: 260px 154px; animation: radar-orbit 22s linear infinite;/);
+assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.radar-orbit-ring,[\s\S]*?animation: none !important;/);
+assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.radar-ripple \{ opacity: 0; transform: none; \}/);
+
 let disposed = 0, initialized = 0, empty;
 const node = {
   replaceChildren() { this.textContent = ''; },

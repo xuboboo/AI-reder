@@ -1802,6 +1802,54 @@ html .page .search-lab { padding: var(--pad); }
 .huajun-logo.login-symbol { display: none; }
 .radar-illustration { width: min(100%, 520px); margin: 24px auto; color: var(--hj-blue); }
 .radar-illustration svg { display: block; width: 100%; height: auto; max-height: 36vh; }
+/* Radar motion: dotted scan ring orbits the hub, echo rings ripple outward,
+   detecting blips breathe and the app tiles float without leaving the orbit.
+   The whole set rests as the original static illustration when reduced motion
+   is requested. */
+.radar-illustration .radar-orbit-ring { transform-box: view-box; transform-origin: 260px 154px; animation: radar-orbit 22s linear infinite; }
+.radar-illustration .radar-hub-glow { transform-box: fill-box; transform-origin: center; animation: radar-hub 3.6s ease-in-out infinite; }
+.radar-illustration .radar-ripple { transform-box: fill-box; transform-origin: center; animation: radar-ripple 3.2s ease-out infinite; }
+.radar-illustration .radar-ripple-2 { animation-delay: -1.6s; }
+.radar-illustration .radar-blip { transform-box: fill-box; transform-origin: center; animation: radar-blip 3.2s ease-in-out infinite; }
+.radar-illustration .radar-blip-1 { animation-delay: -.2s; }
+.radar-illustration .radar-blip-2 { animation-delay: -1.3s; }
+.radar-illustration .radar-blip-3 { animation-delay: -2.4s; }
+.radar-illustration .radar-blip-4 { animation-delay: -.9s; }
+.radar-illustration .radar-blip-5 { animation-delay: -.5s; }
+.radar-illustration .radar-app { animation: radar-float 5s ease-in-out infinite; }
+.radar-illustration .radar-app-chrome { animation-delay: -.8s; }
+.radar-illustration .radar-app-wechat { animation-delay: -2.5s; animation-duration: 5.8s; }
+.radar-illustration .radar-app-video { animation-delay: -3.6s; animation-duration: 4.6s; }
+@keyframes radar-orbit { to { transform: rotate(360deg); } }
+@keyframes radar-hub {
+  0%, 100% { opacity: .06; transform: scale(.9); }
+  50% { opacity: .15; transform: scale(1.12); }
+}
+@keyframes radar-ripple {
+  0% { opacity: .42; transform: scale(1); }
+  70% { opacity: .1; }
+  100% { opacity: 0; transform: scale(2.3); }
+}
+@keyframes radar-blip {
+  0%, 100% { opacity: .55; transform: scale(.8); }
+  35% { opacity: 1; transform: scale(1.28); }
+  60% { opacity: .78; transform: scale(1); }
+}
+@keyframes radar-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .radar-illustration .radar-orbit-ring,
+  .radar-illustration .radar-hub-glow,
+  .radar-illustration .radar-ripple,
+  .radar-illustration .radar-blip,
+  .radar-illustration .radar-app { animation: none !important; }
+  .radar-illustration .radar-ripple { opacity: 0; transform: none; }
+  .radar-illustration .radar-hub-glow { opacity: .09; transform: none; }
+  .radar-illustration .radar-blip,
+  .radar-illustration .radar-app { opacity: 1; transform: none; }
+}
 @media (max-width: 880px) {
   .login-card .login-symbol { display: block; width: 132px; margin-bottom: 12px; }
   .login-card input { font-size: 16px; }

@@ -295,7 +295,7 @@ For the complete local stack use the Compose quick start above rather than start
 .\.venv\Scripts\python.exe scripts\check_acceptance.py
 ```
 
-The most recent complete acceptance on a Windows snapshot (2026-12-24) reported **1,452 tests passed, 0 failed, 0 errors, 0 skipped**. Windows-only process and PowerShell guard tests skip on Linux by design; the [validation record](VALIDATION.md) keeps older measurements and their scope.
+The complete acceptance on a Windows snapshot run for this revision (2026-12-27) reported **1,456 tests passed, 0 failed, 0 errors, 0 skipped**. Windows-only process and PowerShell guard tests skip on Linux by design; the [validation record](VALIDATION.md) keeps older measurements and their scope.
 
 | Directory | Responsibility |
 | --- | --- |

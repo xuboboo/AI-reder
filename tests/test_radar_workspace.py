@@ -143,6 +143,39 @@ def test_login_spinner_and_retry():
             browser.close()
 
 
+def test_login_radar_motion_and_reduced_motion():
+    root = Path(__file__).resolve().parents[1] / 'app'
+    html = (root / 'templates/login.html').read_text(encoding='utf-8')
+    html = re.sub(r'<link\b[^>]*>|<script\b[^>]*>.*?</script>', '', html, flags=re.S)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            page = browser.new_page(viewport={'width': 1440, 'height': 960}, reduced_motion='no-preference')
+            page.set_content(html)
+            page.add_style_tag(path=str(root / 'static/styles.css'))
+            assert page.locator('.radar-orbit-ring').evaluate("el => getComputedStyle(el).animationName") == 'radar-orbit'
+            assert page.locator('.radar-hub-glow').evaluate("el => getComputedStyle(el).animationName") == 'radar-hub'
+            assert page.locator('.radar-ripple-1').evaluate("el => getComputedStyle(el).animationName") == 'radar-ripple'
+            assert page.locator('.radar-blip-1').evaluate("el => getComputedStyle(el).animationName") == 'radar-blip'
+            assert page.locator('.radar-app-chrome').evaluate("el => getComputedStyle(el).animationName") == 'radar-float'
+            orbit1 = page.locator('.radar-orbit-ring').evaluate("el => getComputedStyle(el).transform")
+            float1 = page.locator('.radar-app-chrome').evaluate("el => getComputedStyle(el).transform")
+            page.wait_for_timeout(900)
+            orbit2 = page.locator('.radar-orbit-ring').evaluate("el => getComputedStyle(el).transform")
+            float2 = page.locator('.radar-app-chrome').evaluate("el => getComputedStyle(el).transform")
+            assert orbit1 != orbit2, 'radar scan ring should orbit over time'
+            assert float1 != float2, 'app tiles should float over time'
+            # Reduced motion stops every radar animation and leaves the original static illustration.
+            page.emulate_media(reduced_motion='reduce')
+            for selector in ('.radar-orbit-ring', '.radar-hub-glow', '.radar-ripple-1', '.radar-blip-1', '.radar-app-chrome'):
+                assert page.locator(selector).evaluate("el => getComputedStyle(el).animationName") == 'none', selector
+            assert page.locator('.radar-ripple-1').evaluate("el => getComputedStyle(el).opacity") == '0'
+            assert page.locator('.radar-hub-glow').evaluate("el => getComputedStyle(el).opacity") == '0.09'
+            assert not page.evaluate("document.documentElement.scrollWidth > innerWidth")
+        finally:
+            browser.close()
+
+
 def test_brand_footer_rolls_over_at_beijing_midnight():
     from datetime import datetime, timezone
 

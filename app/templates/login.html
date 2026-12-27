@@ -31,7 +31,7 @@
             </linearGradient>
           </defs>
           <g stroke-width="1" stroke-opacity=".32">
-            <circle cx="260" cy="154" r="146" stroke-dasharray="2 6"/>
+            <circle class="radar-orbit-ring" cx="260" cy="154" r="146" stroke-dasharray="2 6"/>
             <circle cx="260" cy="154" r="122"/>
             <circle cx="260" cy="154" r="88"/>
             <path d="M260 4V304M34 154H486" stroke-dasharray="3 6"/>
@@ -40,33 +40,41 @@
           <g transform="rotate(19 260 154)" stroke="url(#orbit)">
             <path stroke-width="3" d="M35 154a225 68 0 0 1 450 0"/>
           </g>
-          <circle cx="260" cy="154" r="71" fill="currentColor" opacity=".09"/>
+          <circle class="radar-hub-glow" cx="260" cy="154" r="71" fill="currentColor" opacity=".09"/>
+          <circle class="radar-ripple radar-ripple-1" cx="260" cy="154" r="58" fill="none" stroke="currentColor" stroke-width="1.2" opacity="0"/>
+          <circle class="radar-ripple radar-ripple-2" cx="260" cy="154" r="58" fill="none" stroke="currentColor" stroke-width="1.2" opacity="0"/>
           <circle cx="260" cy="154" r="58" fill="url(#hub)" stroke="none"/>
           <path fill="white" stroke="none" d="M227 158v-6a33 33 0 0 1 66 0v9h-16v-9a17 17 0 0 0-34 0v6h16l-24 27-24-27z"/>
           <path transform="rotate(19 260 154)" stroke="url(#orbit)" stroke-width="4" d="M35 154a225 68 0 0 0 450 0"/>
           <g fill="currentColor" stroke="none">
-            <circle cx="365" cy="92" r="5"/><circle cx="148" cy="248" r="4"/><circle cx="68" cy="225" r="3"/>
+            <circle class="radar-blip radar-blip-1" cx="365" cy="92" r="5"/><circle class="radar-blip radar-blip-2" cx="148" cy="248" r="4"/><circle class="radar-blip radar-blip-3" cx="68" cy="225" r="3"/>
           </g>
-          <g fill="#ffa213" stroke="none"><circle cx="180" cy="55" r="4"/><circle cx="391" cy="217" r="6"/></g>
-          <g transform="translate(116 116) rotate(-10)">
-            <clipPath id="clip-chrome"><rect width="52" height="52" rx="12"/></clipPath>
-            <g transform="translate(-26 -26)">
-              <image href="{{ request.scope.get('root_path', '') }}/static/chrome.jpg" width="52" height="52" clip-path="url(#clip-chrome)"/>
-              <rect width="52" height="52" rx="12" stroke-opacity=".15" stroke-width="1"/>
+          <g fill="#ffa213" stroke="none"><circle class="radar-blip radar-blip-4" cx="180" cy="55" r="4"/><circle class="radar-blip radar-blip-5" cx="391" cy="217" r="6"/></g>
+          <g class="radar-app radar-app-chrome">
+            <g transform="translate(116 116) rotate(-10)">
+              <clipPath id="clip-chrome"><rect width="52" height="52" rx="12"/></clipPath>
+              <g transform="translate(-26 -26)">
+                <image href="{{ request.scope.get('root_path', '') }}/static/chrome.jpg" width="52" height="52" clip-path="url(#clip-chrome)"/>
+                <rect width="52" height="52" rx="12" stroke-opacity=".15" stroke-width="1"/>
+              </g>
             </g>
           </g>
-          <g transform="translate(418 88) rotate(9)">
-            <clipPath id="clip-wechat"><rect width="46" height="46" rx="12"/></clipPath>
-            <g transform="translate(-23 -23)">
-              <image href="{{ request.scope.get('root_path', '') }}/static/wechat.jpg" width="46" height="46" clip-path="url(#clip-wechat)"/>
-              <rect width="46" height="46" rx="12" stroke-opacity=".15" stroke-width="1"/>
+          <g class="radar-app radar-app-wechat">
+            <g transform="translate(418 88) rotate(9)">
+              <clipPath id="clip-wechat"><rect width="46" height="46" rx="12"/></clipPath>
+              <g transform="translate(-23 -23)">
+                <image href="{{ request.scope.get('root_path', '') }}/static/wechat.jpg" width="46" height="46" clip-path="url(#clip-wechat)"/>
+                <rect width="46" height="46" rx="12" stroke-opacity=".15" stroke-width="1"/>
+              </g>
             </g>
           </g>
-          <g transform="translate(340 253) rotate(8)">
-            <clipPath id="clip-video"><rect width="48" height="48" rx="12"/></clipPath>
-            <g transform="translate(-24 -24)">
-              <image href="{{ request.scope.get('root_path', '') }}/static/tencent-video.png" width="48" height="48" clip-path="url(#clip-video)"/>
-              <rect width="48" height="48" rx="12" stroke-opacity=".15" stroke-width="1"/>
+          <g class="radar-app radar-app-video">
+            <g transform="translate(340 253) rotate(8)">
+              <clipPath id="clip-video"><rect width="48" height="48" rx="12"/></clipPath>
+              <g transform="translate(-24 -24)">
+                <image href="{{ request.scope.get('root_path', '') }}/static/tencent-video.png" width="48" height="48" clip-path="url(#clip-video)"/>
+                <rect width="48" height="48" rx="12" stroke-opacity=".15" stroke-width="1"/>
+              </g>
             </g>
           </g>
         </svg>
