@@ -152,3 +152,4 @@ const repeatedReport=await scenario({discovery:true,duplicate:true,summary:repor
 assert.match(repeatedReport.message,/5 个应用此前已发布/);
 assert.doesNotMatch(repeatedReport.message,/389 个应用此前已发布/);
 assert.match(noteContext.manualImportNote({manual_import_id:'report',event_type:'store_first_seen',source_status:'今日首次发现（库外·今日更新）',source_page_type:'Android软件'}),/今日首次发现（库外·今日更新）/);
+await import('./test_radar_ui.mjs');

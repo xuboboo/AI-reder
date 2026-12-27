@@ -9,7 +9,7 @@ ROOT=Path(__file__).resolve().parents[1]
 def render():
     source=(ROOT/'docs/OPEN_API_GUIDE.md').read_text(encoding='utf-8')
     body=markdown.markdown(source,extensions=['tables','fenced_code','toc'],output_format='html')
-    return '<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>开放 API 接入文档</title><link rel="stylesheet" href="api-guide.css"></head><body><nav><a href="../#apiconsole">返回开放 API 管控</a> · <a href="../docs">Swagger</a> · <a href="../openapi.json">OpenAPI JSON</a> · <a href="api-guide.md" download>下载 Markdown</a></nav><main>'+body+'</main></body></html>\n'
+    return '<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>开放 API 接入文档 · 华军软件园</title><link rel="icon" href="huajun.ico"><link rel="stylesheet" href="api-guide.css"></head><body><nav><a href="../#apiconsole">返回开放 API 管控</a> · <a href="../docs">Swagger</a> · <a href="../openapi.json">OpenAPI JSON</a> · <a href="api-guide.md" download>下载 Markdown</a></nav><main>'+body+'</main></body></html>\n'
 
 if __name__=='__main__':
     manifest=json.loads((ROOT/'app/business_operations.json').read_text(encoding='utf-8'))

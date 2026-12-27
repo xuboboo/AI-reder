@@ -6,6 +6,7 @@ import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import json
@@ -122,6 +123,17 @@ app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 
 
+def _brand_context() -> dict:
+    name = settings.app_name if settings.app_name != "PC Software Radar" else "软件雷达"
+    return {
+        "product_name": name,
+        "copyright_year": datetime.now(timezone(timedelta(hours=8))).year,
+        "brand_version": asset_version("huajun.ico"),
+        "css_version": asset_version("styles.css"),
+        "theme_version": asset_version("theme-init.js"),
+    }
+
+
 @app.middleware("http")
 async def security_and_observability(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
@@ -189,9 +201,8 @@ async def dashboard(request: Request):
             "app_version": settings.app_version,
             # Cache-busting key derived from file mtime so browsers pick up
             # CSS/JS changes even when APP_VERSION is pinned by the runtime env.
-            "css_version": asset_version("styles.css"),
+            **_brand_context(),
             "js_version": asset_version("app.js"),
-            "theme_version": asset_version("theme-init.js"),
         },
     )
 
@@ -204,7 +215,7 @@ async def login_page(request: Request):
     return templates.TemplateResponse(
         request=request,
         name="login.html",
-        context={"app_name": settings.app_name, "default_email": settings.bootstrap_admin_email},
+        context={**_brand_context(), "app_name": settings.app_name, "default_email": settings.bootstrap_admin_email},
     )
 
 
@@ -212,8 +223,8 @@ async def login_page(request: Request):
 async def favicon():
     # Browsers often request /favicon.ico directly; serve the same brand mark.
     return Response(
-        content=(BASE_DIR / "static" / "favicon.svg").read_bytes(),
-        media_type="image/svg+xml",
+        content=(BASE_DIR / "static" / "huajun.ico").read_bytes(),
+        media_type="image/x-icon",
         headers={"Cache-Control": "public, max-age=86400"},
     )
 

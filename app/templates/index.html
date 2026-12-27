@@ -5,11 +5,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" id="meta-theme-color" content="#f5f5f7">
-  <title>{{ app_name }}</title>
-  <link rel="icon" href="{{ request.scope.get('root_path', '') }}/static/favicon.svg?v={{ app_version }}" type="image/svg+xml">
-  <link rel="shortcut icon" href="{{ request.scope.get('root_path', '') }}/favicon.ico">
-  <link rel="apple-touch-icon" href="{{ request.scope.get('root_path', '') }}/static/favicon.svg?v={{ app_version }}">
+  <meta name="theme-color" id="meta-theme-color" content="#f5f5f5">
+  <title>{{ product_name }} · 华军软件园</title>
+  <link rel="icon" href="{{ request.scope.get('root_path', '') }}/static/huajun.ico?v={{ brand_version }}" type="image/x-icon">
+  <link rel="apple-touch-icon" href="{{ request.scope.get('root_path', '') }}/static/huajun.png?v={{ brand_version }}">
   <link rel="stylesheet" href="{{ request.scope.get('root_path', '') }}/static/styles.css?v={{ css_version }}">
   <script src="{{ request.scope.get('root_path', '') }}/static/theme-init.js?v={{ theme_version }}"></script>
 </head>
@@ -17,19 +16,28 @@
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
       <div class="brand">
-        <div class="traffic-lights" aria-hidden="true"><i></i><i></i><i></i></div>
         <div class="brand-row">
-          <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
-          <div class="brand-copy"><strong>{{ app_name }}</strong><small>华军软件园 · 自托管</small></div>
+          <img class="huajun-logo" src="{{ request.scope.get('root_path', '') }}/static/huajun.png?v={{ brand_version }}" width="180" height="75" alt="华军软件园">
+          <div class="brand-copy"><strong>{{ product_name }}</strong></div>
           <button type="button" class="brand-collapse" id="nav-collapse" title="收起侧边栏" aria-label="收起侧边栏">
             <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9.5 4v16"/></svg>
           </button>
         </div>
       </div>
+      <nav class="rail" aria-label="快捷入口">
+        <button type="button" data-page="overview" aria-label="总览" title="总览"><svg viewBox="0 0 24 24"><path d="M4 13h6V4H4v9Zm0 7h6v-5H4v5Zm10 0h6v-9h-6v9Zm0-16v5h6V4h-6Z"/></svg></button>
+        <button type="button" data-page="events" aria-label="软件动态" title="软件动态"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
+        <button type="button" data-page="catalog" aria-label="软件目录" title="软件目录"><svg viewBox="0 0 24 24"><path d="m4 5 8-3 8 3-8 3-8-3Zm0 6 8 3 8-3M4 17l8 3 8-3M4 5v12m16-12v12"/></svg></button>
+        <button type="button" data-page="sources" aria-label="数据源" title="数据源"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></button>
+        <button type="button" data-page="library" aria-label="自定义监控库" title="自定义监控库"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM8 8h8M8 12h8M8 16h5"/></svg></button>
+        <button type="button" data-page="tasks" aria-label="任务中心" title="任务中心"><svg viewBox="0 0 24 24"><path d="M9 11l2 2 4-4M5 4h14v16H5zM8 17h8"/></svg></button>
+        <button type="button" data-page="notifications" aria-label="通知与订阅" title="通知与订阅"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg></button>
+        <button type="button" data-page="settings" aria-label="系统设置" title="系统设置"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17m10-10 2.1-2.1"/></svg></button>
+      </nav>
       <nav class="nav" aria-label="主导航">
         <button class="nav-item" data-page="overview" title="总览">
           <svg viewBox="0 0 24 24"><path d="M4 13h6V4H4v9Zm0 7h6v-5H4v5Zm10 0h6v-9h-6v9Zm0-16v5h6V4h-6Z"/></svg>
-          <span>总览<small>实时动态一站总览</small></span>
+          <span>总览</span>
         </button>
 
         <div class="nav-group-label" id="nav-label-intel">
@@ -120,21 +128,22 @@
 
     <div class="main-column">
       <header class="topbar">
-        <button class="icon-button mobile-menu" id="mobile-menu" aria-label="打开菜单">
+        <button class="icon-button mobile-menu" id="mobile-menu" aria-controls="sidebar" aria-label="打开菜单">
           <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
         </button>
+        <div class="trail"><button data-page="overview" id="workspace-title">工作区</button><span aria-hidden="true">›</span><strong id="current-view">总览</strong></div>
         <div class="global-search">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
           <input id="global-search" autocomplete="off" placeholder="搜索软件、厂商或版本…" aria-label="全局搜索">
-          <kbd>⌘ K</kbd>
+          <kbd>Ctrl K</kbd>
           <div class="search-results" id="search-results" hidden></div>
         </div>
         <div class="topbar-actions">
-          <button class="button subtle" id="refresh-current">
+          <button class="button subtle" id="refresh-current" title="刷新当前页" aria-label="刷新">
             <svg viewBox="0 0 24 24"><path d="M20 6v6h-6M4 18v-6h6M18.5 9A7 7 0 0 0 6 6.5L4 9m2 6a7 7 0 0 0 12.5 2.5L20 15"/></svg><span>刷新</span>
           </button>
-          <button class="button primary admin-only" id="quick-crawl">
-            <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14"/></svg><span>立即采集</span>
+          <button class="button primary admin-only" id="quick-crawl" title="立即采集" aria-label="立即采集">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M12 4a8 8 0 1 0 8 8M12 8a4 4 0 1 0 4 4M13.5 10.5 20 4"/></svg><span>立即采集</span>
           </button>
           <div class="seg" id="theme-seg" role="group" aria-label="界面主题">
             <button type="button" data-theme-option="light" title="浅色主题" aria-label="浅色主题">
@@ -162,25 +171,30 @@
       <main class="content">
         <section class="page is-active" data-page-panel="overview">
           <div class="page-heading">
-            <div><span class="eyebrow">软件更新追踪</span><h1><span id="greeting-word">早上好</span>，<span id="greeting-name">管理员</span></h1><p>关注软件商店首次收录与版本变化，重要动态会自动推送到你的通知渠道。</p></div>
-            <div class="live-indicator"><span></span>系统运行中</div>
+            <div><h1>软件雷达</h1><p><span id="greeting-word">早上好</span>，<span id="greeting-name">管理员</span>。这里汇总了今日新增软件和版本变化。</p></div>
+            <button class="button subtle" data-page="tasks">查看任务 <span aria-hidden="true">↗</span></button>
           </div>
           <div class="alert-banner warning" id="config-warning" hidden><svg viewBox="0 0 24 24"><path d="M12 9v4m0 4h.01M10.3 4.2 2.7 17.5A1.7 1.7 0 0 0 4.2 20h15.6a1.7 1.7 0 0 0 1.5-2.5L13.7 4.2a2 2 0 0 0-3.4 0Z"/></svg><div><strong>上线前还有配置项需要处理</strong><p id="config-warning-text"></p></div><button data-page="settings">查看配置</button></div>
+          <div class="overview-board">
           <div class="metric-grid" id="overview-metrics"></div>
           <div class="dashboard-grid">
             <article class="card chart-card span-2 trend-card">
-              <div class="card-header trend-header"><div><h2>14 天动态趋势</h2><p>新软件与版本更新的数量统计</p></div><div class="legend"><span><i class="legend-new"></i>新软件</span><span><i class="legend-update"></i>版本更新</span></div></div>
+              <div class="card-header trend-header"><div><h2>发现趋势</h2><p id="trend-summary">过去 14 天</p></div><div class="legend"><span><i class="legend-new"></i>新软件</span><span><i class="legend-update"></i>版本更新</span></div></div>
               <div class="chart" id="trend-chart"><div class="skeleton chart-skeleton"></div></div>
-              <div class="trend-footnote">统计过去 14 天内每天新软件的数量和版本更新的数量</div>
             </article>
             <article class="card">
               <div class="card-header"><div><h2>来源覆盖</h2><p>当前目录条目分布</p></div></div>
-              <div class="donut-wrap"><div class="donut" id="source-donut"><span>—</span></div><div class="donut-legend" id="source-legend"></div></div>
+              <div class="donut-wrap"><div class="source-arc" id="source-donut"><span>—</span></div><div class="donut-legend" id="source-legend"></div></div>
             </article>
           </div>
           <div class="dashboard-grid lower-grid">
             <article class="card span-2">
-              <div class="card-header"><div><h2>最新动态</h2><p>最近检测到的新收录和版本变化</p></div><button class="text-button" data-page="events">查看全部 <span>→</span></button></div>
+              <div class="card-header"><div><h2>最新动态</h2><p>最近 8 条重要动态</p></div><button class="text-button" data-page="events">查看全部 <span>→</span></button></div>
+              <div class="activity-tabs" role="group" aria-label="筛选最近动态">
+                <button data-recent="all" aria-pressed="true">全部</button>
+                <button data-recent="store_first_seen" aria-pressed="false">新软件</button>
+                <button data-recent="store_version_changed" aria-pressed="false">版本更新</button>
+              </div>
               <div class="activity-list" id="recent-events"><div class="skeleton-list"></div></div>
             </article>
             <article class="card">
@@ -188,17 +202,20 @@
               <div class="source-health-list" id="overview-sources"><div class="skeleton-list"></div></div>
             </article>
           </div>
+          </div>
         </section>
 
         <section class="page" data-page-panel="events">
           <div class="page-heading compact"><div><span class="eyebrow">动态追踪</span><h1>软件动态</h1><p>优先查看新软件和版本更新；其他目录变动可切换查看。</p></div><div class="heading-actions owner-only"><button class="button primary" id="yingyongbao-import">导入应用宝核对表</button><input type="file" id="yingyongbao-file" accept=".xlsx" hidden><button class="button" id="yingyongbao-discovery-import">导入应用宝新软件名单</button><input type="file" id="yingyongbao-discovery-file" accept=".xlsx" hidden></div></div>
+          <details class="import-notes owner-only"><summary>应用宝导入说明与模板</summary>
           <p class="data-note owner-only" id="yingyongbao-import-result" aria-live="polite">每日上传全量核对表，导入后显示版本升级和同版本上游更新。独立接口：/api/v1/open/yingyongbao</p>
           <p class="data-note owner-only"><span id="yingyongbao-discovery-result" aria-live="polite">支持“今日新软件＋全部核对结果”十列发现报告；仅今日候选发布，存量只建基线。也兼容手填名单，无华军ID可留空。</span> <a href="{{ request.scope.get('root_path', '') }}/api/v1/yingyongbao/discoveries/template?format=report">下载新软件名单模板</a> · 接口：/api/v1/open/yingyongbao/discoveries</p>
-          <article class="card table-card discovery-card"><div class="card-header"><div><h2>新软件发现</h2><p id="discovery-summary" aria-live="polite">正在检查发现时效…</p></div><button class="button primary" id="discovery-only-new">只看新软件</button></div><div class="table-wrap"><table><thead><tr><th>来源</th><th>发现链路</th><th>最近完整巡检</th><th>周期 / 本轮耗时</th><th>近 24 小时新发现</th><th>等待核验 / 公告</th></tr></thead><tbody id="discovery-sources"></tbody></table></div><p class="discovery-note" id="discovery-delivery" aria-live="polite"></p><p class="discovery-note">首次发现表示首次进入雷达，不等于全球首发。完整巡检与详情核验均会耗时；无新增不代表采集停滞。详情核验仅证明当时页面可解析，不保证安装包可用。</p></article>
+          </details>
+          <article class="card table-card discovery-card"><div class="card-header"><div><h2>新软件发现</h2><p id="discovery-summary" aria-live="polite">正在检查发现时效…</p></div><button class="button primary" id="discovery-only-new">只看新软件</button></div><details class="discovery-detail"><summary>各来源巡检与核验详情</summary><div class="table-wrap"><table><thead><tr><th>来源</th><th>发现链路</th><th>最近完整巡检</th><th>周期 / 本轮耗时</th><th>近 24 小时新发现</th><th>等待核验 / 公告</th></tr></thead><tbody id="discovery-sources"></tbody></table></div></details><p class="discovery-note" id="discovery-delivery" aria-live="polite"></p><p class="discovery-note">首次发现表示首次进入雷达，不等于全球首发。完整巡检与详情核验均会耗时；无新增不代表采集停滞。详情核验仅证明当时页面可解析，不保证安装包可用。</p></article>
           <div class="filter-bar">
             <div class="search-input"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="events-query" placeholder="搜索软件名称"></div>
-            <select id="events-source" class="card-select"><option value="">全部来源</option></select>
-            <select id="events-type"><option value="">全部事件</option><option value="store_first_seen">新软件</option><option value="store_version_changed">版本更新</option><option value="store_metadata_changed">信息变化</option><option value="library_version_changed">监控库更新</option><option value="library_check_failed">监控失败</option><option value="library_check_recovered">监控恢复</option></select>
+            <select aria-label="动态来源" id="events-source" class="card-select"><option value="">全部来源</option></select>
+            <select aria-label="动态类型" id="events-type"><option value="">全部事件</option><option value="store_first_seen">新软件</option><option value="store_version_changed">版本更新</option><option value="store_metadata_changed">信息变化</option><option value="library_version_changed">监控库更新</option><option value="library_check_failed">监控失败</option><option value="library_check_recovered">监控恢复</option></select>
             <select id="events-range" aria-label="检测时间范围"><option value="">全部时间</option><option value="24">近 24 小时</option><option value="168">近 7 天</option><option value="720">近 30 天</option></select>
             <label class="check-row"><input id="events-important-only" type="checkbox" checked>仅重要更新</label>
             <button class="button subtle" id="events-refresh">刷新</button>
@@ -210,7 +227,7 @@
 
         <section class="page" data-page-panel="catalog">
           <div class="page-heading compact"><div><span class="eyebrow">软件目录</span><h1>软件目录</h1><p>跨来源聚合的软件条目和最近版本信息。</p></div></div>
-          <div class="filter-bar"><div class="search-input grow"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="catalog-query" placeholder="搜索软件或开发商"></div><select id="catalog-source"><option value="">全部来源</option></select><select id="catalog-active"><option value="">全部状态</option><option value="true">活跃</option><option value="false">疑似下架</option></select><select id="catalog-detail"><option value="">全部详情</option><option value="live">有详情地址</option><option value="dead">详情页已失效</option><option value="placeholder">占位条目</option></select><button class="button subtle" id="catalog-export">导出 CSV</button><button class="button subtle" id="catalog-refresh">刷新</button></div>
+          <div class="filter-bar"><div class="search-input grow"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="catalog-query" placeholder="搜索软件或开发商"></div><select aria-label="目录来源" id="catalog-source"><option value="">全部来源</option></select><select id="catalog-active"><option value="">全部状态</option><option value="true">活跃</option><option value="false">疑似下架</option></select><select id="catalog-detail"><option value="">全部详情</option><option value="live">有详情地址</option><option value="dead">详情页已失效</option><option value="placeholder">占位条目</option></select><button class="button subtle" id="catalog-export">导出 CSV</button><button class="button subtle" id="catalog-refresh">刷新</button></div>
           <article class="card table-card"><div class="table-meta"><span id="catalog-meta">正在加载…</span><span>“版本校验”表示详情页最后一次成功核对版本；点击软件查看证据</span></div><div class="table-wrap"><table><thead><tr><th>软件</th><th>版本</th><th>来源</th><th>分类</th><th>商店日期</th><th>版本校验</th><th>最近见到</th><th>状态</th><th>详情</th></tr></thead><tbody id="catalog-table"></tbody></table></div></article>
         </section>
 
@@ -224,7 +241,7 @@
 
         <section class="page" data-page-panel="search">
           <div class="page-heading compact"><div><span class="eyebrow">版本溯源搜索</span><h1>版本溯源搜索</h1><p>输入软件名称；提供官方仓库、更新端点或包 ID 时，准确率和官方性会更高。</p></div></div>
-          <article class="card search-lab"><form id="version-search-form" class="resolver-form"><div class="resolver-main"><label>软件名称<input name="query" required placeholder="例如：Visual Studio Code"></label><label>发布者（可选）<input name="publisher" placeholder="Microsoft"></label><label>官方网站（可选）<input name="official_url" placeholder="https://code.visualstudio.com"></label></div><div class="resolver-advanced"><label>解析来源<select name="source_type" id="search-source-type"><option value="auto">自动识别</option><option value="catalog">现有软件目录</option><option value="github">GitHub Releases</option><option value="winget">WinGet</option><option value="appcast">Appcast / Sparkle</option><option value="json">官方 JSON 端点</option><option value="html">HTML 版本页面</option></select></label><label>来源标识<input name="source_ref" placeholder="microsoft/vscode、Package ID 或 Feed URL"></label><label>JSON 版本路径<input name="version_path" placeholder="latest.version"></label><label>CSS 选择器<input name="css_selector" placeholder=".current-version"></label><label>版本正则<input name="version_regex" placeholder="(?i)version\s*([0-9.]+)"></label><button class="button primary" type="submit" id="run-version-search">开始溯源</button></div></form></article>
+          <article class="card search-lab"><form id="version-search-form" class="resolver-form"><div class="resolver-main"><h2>软件信息</h2><label>软件名称<input name="query" required placeholder="例如：Visual Studio Code"></label><label>发布者（可选）<input name="publisher" placeholder="Microsoft"></label><label>官方网站（可选）<input name="official_url" placeholder="https://code.visualstudio.com"></label></div><div class="resolver-advanced"><h2>版本来源</h2><label>解析来源<select name="source_type" id="search-source-type"><option value="auto">自动识别</option><option value="catalog">现有软件目录</option><option value="github">GitHub Releases</option><option value="winget">WinGet</option><option value="appcast">Appcast / Sparkle</option><option value="json">官方 JSON 端点</option><option value="html">HTML 版本页面</option></select></label><label>来源标识<input name="source_ref" placeholder="microsoft/vscode、Package ID 或 Feed URL"></label><details class="parser-options"><summary>自定义解析规则</summary><label>JSON 版本路径<input name="version_path" placeholder="latest.version"></label><label>CSS 选择器<input name="css_selector" placeholder=".current-version"></label><label>版本正则<input name="version_regex" placeholder="(?i)version\s*([0-9.]+)"></label></details><button class="button primary" type="submit" id="run-version-search">开始溯源</button></div></form></article>
           <div id="search-progress" class="search-progress" hidden><span class="pulse-ring"></span><div><strong>正在并行查询可用来源</strong><small>任务已进入分布式解析队列，页面可安全刷新。</small></div></div>
           <div id="version-search-result" class="search-result-panel"><div class="empty-hero"><span>⌕</span><strong>等待搜索</strong><p>结果会展示最终版本、证据来源、可信度构成和候选冲突。</p></div></div>
         </section>
@@ -237,7 +254,7 @@
 
         <section class="page" data-page-panel="tasks">
           <div class="page-heading compact"><div><span class="eyebrow">任务中心</span><h1>任务中心</h1><p>查看导入、搜索和版本检查任务；失败任务可人工重试。</p></div></div>
-          <div class="filter-bar"><select id="tasks-type"><option value="">全部任务</option><option value="library.import">Excel 导入</option><option value="monitor.check">版本检查</option><option value="software.search">版本搜索</option></select><select id="tasks-status"><option value="">全部状态</option><option value="queued">排队</option><option value="dispatched">已分发</option><option value="running">运行中</option><option value="retry">等待重试</option><option value="succeeded">成功</option><option value="failed">失败</option></select><label><input type="checkbox" id="tasks-include-hidden"> 仅看已隐藏</label><button class="button subtle" id="tasks-refresh">刷新</button></div>
+          <div class="filter-bar"><select id="tasks-type" aria-label="任务类型"><option value="">全部任务</option><option value="library.import">Excel 导入</option><option value="monitor.check">版本检查</option><option value="software.search">版本搜索</option></select><select aria-label="任务状态" id="tasks-status"><option value="">全部状态</option><option value="queued">排队</option><option value="dispatched">已分发</option><option value="running">运行中</option><option value="retry">等待重试</option><option value="succeeded">成功</option><option value="failed">失败</option></select><label><input type="checkbox" id="tasks-include-hidden"> 仅看已隐藏</label><button class="button subtle" id="tasks-refresh">刷新</button></div>
           <article class="card table-card"><div class="table-wrap"><table><thead><tr><th>任务</th><th>状态</th><th>优先级</th><th>尝试</th><th>创建时间</th><th>耗时</th><th>结果/错误</th><th></th></tr></thead><tbody id="tasks-table"></tbody></table></div><div class="table-foot"><button class="button subtle" id="tasks-prev" type="button">上一页</button><span id="tasks-page">第 1 页</span><button class="button subtle" id="tasks-next" type="button">下一页</button></div></article>
         </section>
 
@@ -411,7 +428,7 @@
           </div>
         </section>
       </main>
-      <footer class="app-footer"><span>PC 软件雷达 · 跨商店软件更新追踪</span><span>Copyright©2026 华军软件园. All Rights Reserved</span></footer>
+      <footer class="app-footer"><span>{{ product_name }} · 跨商店软件更新追踪</span><span>© <time data-copyright-year>{{ copyright_year }}</time> 华军软件园</span></footer>
     </div>
   </div>
 

@@ -999,9 +999,9 @@ def _install_docs(app, settings: Settings) -> None:
         return HTMLResponse(
             '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<title>'+html.escape(settings.app_name)+' 开放 API 文档</title>'
+            '<title>'+html.escape(settings.app_name)+' 开放 API 文档 · 华军软件园</title>'
             '<link rel="stylesheet" href="'+root+'/static/vendor/swagger-ui/swagger-ui.css">'
-            '<link rel="icon" href="'+root+'/static/favicon.svg"></head><body>'
+            '<link rel="icon" href="'+root+'/static/huajun.ico"></head><body>'
             '<div id="swagger-ui" data-openapi-url="'+root+html.escape(app.openapi_url,quote=True)+'"></div>'
             '<script src="'+root+'/static/vendor/swagger-ui/swagger-ui-bundle.js"></script>'
             '<script src="'+root+'/static/swagger-init.js"></script></body></html>'

@@ -5,56 +5,58 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#eef0fc">
-  <title>登录 · {{ app_name }}</title>
-  <link rel="icon" href="{{ request.scope.get('root_path', '') }}/static/favicon.svg" type="image/svg+xml">
-  <link rel="shortcut icon" href="{{ request.scope.get('root_path', '') }}/favicon.ico">
-  <link rel="apple-touch-icon" href="{{ request.scope.get('root_path', '') }}/static/favicon.svg">
-  <link rel="stylesheet" href="{{ request.scope.get('root_path', '') }}/static/styles.css">
-  <script src="{{ request.scope.get('root_path', '') }}/static/theme-init.js"></script>
+  <meta name="theme-color" id="meta-theme-color" content="#f5f5f5">
+  <title>登录 · {{ product_name }} · 华军软件园</title>
+  <link rel="icon" href="{{ request.scope.get('root_path', '') }}/static/huajun.ico?v={{ brand_version }}" type="image/x-icon">
+  <link rel="apple-touch-icon" href="{{ request.scope.get('root_path', '') }}/static/huajun.png?v={{ brand_version }}">
+  <link rel="stylesheet" href="{{ request.scope.get('root_path', '') }}/static/styles.css?v={{ css_version }}">
+  <script src="{{ request.scope.get('root_path', '') }}/static/theme-init.js?v={{ theme_version }}"></script>
 </head>
 <body class="login-body">
   <main class="login-shell">
     <section class="login-visual">
-      <div class="login-brand"><div class="brand-mark"><span></span><span></span><span></span></div><strong>{{ app_name }}</strong></div>
+      <div class="login-brand"><img class="huajun-logo" src="{{ request.scope.get('root_path', '') }}/static/huajun.png?v={{ brand_version }}" width="180" height="75" alt="华军软件园"><strong>{{ product_name }}</strong></div>
       <div class="login-hero">
-        <h1>软件更新<span class="accent">雷达</span><svg class="sparkle" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c.8 5.6 4.4 9.2 10 10-5.6.8-9.2 4.4-10 10-.8-5.6-4.4-9.2-10-10 5.6-.8 9.2-4.4 10-10z"/></svg></h1>
-        <p>不错过任何一款新软件和版本更新。</p>
+        <h1>软件更新<span class="accent">雷达</span></h1>
+        <p>追踪新收录、版本变化和来源状态。</p>
       </div>
-      <div class="feature-cards">
-        <article>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
-          <h3>新软件发现</h3><p>跨软件商店持续巡检，第一时间收录新上架应用。</p>
-        </article>
-        <article>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
-          <h3>版本变化追踪</h3><p>增量对比与证据留存，每个版本变化都可追溯。</p>
-        </article>
-        <article>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 10-12 0c0 7-2 8-2 8h16s-2-1-2-8"/><path d="M10.3 21a2 2 0 003.4 0"/></svg>
-          <h3>可靠通知</h3><p>多渠道推送变更提醒，重要更新不漏接。</p>
-        </article>
-        <article>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z"/><path d="M9.5 12l2 2 3.5-3.5"/></svg>
-          <h3>审计追踪</h3><p>全流程审计留痕，健康与巡检状态可回查。</p>
-        </article>
+      <div class="radar-illustration" aria-hidden="true">
+        <svg viewBox="0 0 460 210">
+          <g stroke="currentColor" stroke-opacity=".2" stroke-width="1">
+            <circle cx="230" cy="195" r="172"/><circle cx="230" cy="195" r="125"/>
+            <circle cx="230" cy="195" r="78"/><circle cx="230" cy="195" r="32"/>
+            <path d="M10 195H450M230 6V195M92 57L230 195L368 57"/>
+          </g>
+          <path fill="currentColor" fill-opacity=".11" stroke="none" d="M230 195V23A172 172 0 0 1 379 109Z"/>
+          <path stroke="currentColor" d="M230 195L379 109"/>
+          <g fill="currentColor" stroke="none"><circle cx="230" cy="195" r="5"/><circle cx="144" cy="104" r="4"/><circle cx="273" cy="130" r="4"/><circle cx="336" cy="86" r="5"/></g>
+          <circle cx="336" cy="86" r="13" stroke="currentColor" opacity=".45"/>
+        </svg>
       </div>
-      <footer>Copyright©2026 华军软件园. All Rights Reserved</footer>
+      <div class="login-capabilities">
+        <span>跨商店发现</span><span>版本溯源</span><span>更新通知</span><span>审计记录</span>
+      </div>
+      <footer>© <time data-copyright-year>{{ copyright_year }}</time> 华军软件园</footer>
     </section>
     <section class="login-panel">
       <form class="login-card" id="login-form">
-        <h2 class="login-welcome">欢迎来到{{ app_name }}</h2>
-        <div class="login-tabs"><span class="active">账号登录</span></div>
-        <input type="email" name="email" value="{{ default_email }}" placeholder="请输入邮箱" aria-label="邮箱" autocomplete="username" required>
+        <img class="huajun-logo login-symbol" src="{{ request.scope.get('root_path', '') }}/static/huajun.png?v={{ brand_version }}" width="180" height="75" alt="华军软件园">
+        <header class="login-heading">
+          <h2 class="login-welcome">登录工作区</h2>
+          <p>使用华军软件园{{ product_name }}账号继续</p>
+        </header>
+        <label for="login-email">邮箱</label>
+        <input id="login-email" type="email" name="email" value="{{ default_email }}" placeholder="请输入邮箱" aria-label="邮箱" autocomplete="username" required>
+        <label for="login-password">密码</label>
         <div class="password-field">
-          <input type="password" name="password" placeholder="请输入登录密码" aria-label="密码" autocomplete="current-password" required minlength="8">
+          <input id="login-password" type="password" name="password" placeholder="请输入登录密码" aria-label="密码" autocomplete="current-password" required minlength="8">
           <button type="button" id="toggle-password" aria-label="显示密码">
             <svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg>
             <svg class="eye-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 4l16 16"/></svg>
           </button>
         </div>
-        <div class="login-error" id="login-error" hidden></div>
-        <button class="button primary login-submit" type="submit"><span>登录</span><i></i></button>
+        <div class="login-error" id="login-error" role="alert" hidden></div>
+        <button class="button primary login-submit" type="submit"><span>登录</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
       </form>
     </section>
   </main>
