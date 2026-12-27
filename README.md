@@ -129,12 +129,12 @@ Open `http://127.0.0.1:8000/soft` and sign in with the bootstrap owner. Bootstra
 
 ### First run checklist
 
-Once the stack is healthy and you are signed in:
+Sign in as a workspace owner or administrator for these checks. See the [workspace guide in Chinese](docs/WORKSPACE.md) for page names, roles, keyboard shortcuts and troubleshooting.
 
 1. Open **运行监控** and confirm heartbeats for the API, dispatcher, schedulers, workers and notifier.
-2. Open **来源健康** and let the collectors finish a first complete walk. That baseline is deliberately silent — historical items are not announced.
+2. Open **数据源** and let the collectors finish a first complete walk. That baseline is deliberately silent — historical items are not announced.
 3. Import a small `.xlsx`/`.csv` in **批量导入**, or download the template from `/api/v1/library/import-template.xlsx`, then check a few items.
-4. Create an API Key in **API 管控** and call `GET /soft/api/v1/open/sources` with it to confirm external access.
+4. Create an API Key in **开放 API 管控** and call `GET /api/v1/open/sources` (use `GET /soft/api/v1/open/sources` under `/soft`) with it to confirm external access.
 5. Add a notification channel, send a test, and then configure watch rules for the events you care about.
 
 ## Open API

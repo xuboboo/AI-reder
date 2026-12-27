@@ -17,33 +17,70 @@
     <section class="login-visual">
       <div class="login-brand"><img class="huajun-logo" src="{{ request.scope.get('root_path', '') }}/static/huajun.png?v={{ brand_version }}" width="180" height="75" alt="华军软件园"><strong>{{ product_name }}</strong></div>
       <div class="login-hero">
-        <h1>软件更新<span class="accent">雷达</span></h1>
-        <p>追踪新收录、版本变化和来源状态。</p>
+        <h1>软件更新，<span>有迹可循</span></h1>
+        <p>从首次收录到版本变更，追踪每一次更新。</p>
       </div>
       <div class="radar-illustration" aria-hidden="true">
-        <svg viewBox="0 0 460 210">
-          <g stroke="currentColor" stroke-opacity=".2" stroke-width="1">
-            <circle cx="230" cy="195" r="172"/><circle cx="230" cy="195" r="125"/>
-            <circle cx="230" cy="195" r="78"/><circle cx="230" cy="195" r="32"/>
-            <path d="M10 195H450M230 6V195M92 57L230 195L368 57"/>
+        <svg viewBox="0 0 520 308" stroke-width="1">
+          <defs>
+            <linearGradient id="orbit" x2="1" y2="0">
+              <stop stop-color="#ff8a00"/><stop offset="1" stop-color="#ffc500"/>
+            </linearGradient>
+            <linearGradient id="hub" x2=".3" y2="1">
+              <stop stop-color="#629eff"/><stop offset="1" stop-color="#215ce4"/>
+            </linearGradient>
+          </defs>
+          <g stroke-width="1" stroke-opacity=".32">
+            <circle cx="260" cy="154" r="146" stroke-dasharray="2 6"/>
+            <circle cx="260" cy="154" r="122"/>
+            <circle cx="260" cy="154" r="88"/>
+            <path d="M260 4V304M34 154H486" stroke-dasharray="3 6"/>
+            <ellipse cx="260" cy="154" rx="225" ry="66" transform="rotate(-19 260 154)"/>
           </g>
-          <path fill="currentColor" fill-opacity=".11" stroke="none" d="M230 195V23A172 172 0 0 1 379 109Z"/>
-          <path stroke="currentColor" d="M230 195L379 109"/>
-          <g fill="currentColor" stroke="none"><circle cx="230" cy="195" r="5"/><circle cx="144" cy="104" r="4"/><circle cx="273" cy="130" r="4"/><circle cx="336" cy="86" r="5"/></g>
-          <circle cx="336" cy="86" r="13" stroke="currentColor" opacity=".45"/>
+          <g transform="rotate(19 260 154)" stroke="url(#orbit)">
+            <path stroke-width="3" d="M35 154a225 68 0 0 1 450 0"/>
+          </g>
+          <circle cx="260" cy="154" r="71" fill="currentColor" opacity=".09"/>
+          <circle cx="260" cy="154" r="58" fill="url(#hub)" stroke="none"/>
+          <path fill="white" stroke="none" d="M227 158v-6a33 33 0 0 1 66 0v9h-16v-9a17 17 0 0 0-34 0v6h16l-24 27-24-27z"/>
+          <path transform="rotate(19 260 154)" stroke="url(#orbit)" stroke-width="4" d="M35 154a225 68 0 0 0 450 0"/>
+          <g fill="currentColor" stroke="none">
+            <circle cx="365" cy="92" r="5"/><circle cx="148" cy="248" r="4"/><circle cx="68" cy="225" r="3"/>
+          </g>
+          <g fill="#ffa213" stroke="none"><circle cx="180" cy="55" r="4"/><circle cx="391" cy="217" r="6"/></g>
+          <g transform="translate(116 116) rotate(-10)">
+            <clipPath id="clip-chrome"><rect width="52" height="52" rx="12"/></clipPath>
+            <g transform="translate(-26 -26)">
+              <image href="{{ request.scope.get('root_path', '') }}/static/chrome.jpg" width="52" height="52" clip-path="url(#clip-chrome)"/>
+              <rect width="52" height="52" rx="12" stroke-opacity=".15" stroke-width="1"/>
+            </g>
+          </g>
+          <g transform="translate(418 88) rotate(9)">
+            <clipPath id="clip-wechat"><rect width="46" height="46" rx="12"/></clipPath>
+            <g transform="translate(-23 -23)">
+              <image href="{{ request.scope.get('root_path', '') }}/static/wechat.jpg" width="46" height="46" clip-path="url(#clip-wechat)"/>
+              <rect width="46" height="46" rx="12" stroke-opacity=".15" stroke-width="1"/>
+            </g>
+          </g>
+          <g transform="translate(340 253) rotate(8)">
+            <clipPath id="clip-video"><rect width="48" height="48" rx="12"/></clipPath>
+            <g transform="translate(-24 -24)">
+              <image href="{{ request.scope.get('root_path', '') }}/static/tencent-video.png" width="48" height="48" clip-path="url(#clip-video)"/>
+              <rect width="48" height="48" rx="12" stroke-opacity=".15" stroke-width="1"/>
+            </g>
+          </g>
         </svg>
       </div>
       <div class="login-capabilities">
         <span>跨商店发现</span><span>版本溯源</span><span>更新通知</span><span>审计记录</span>
       </div>
-      <footer>© <time data-copyright-year>{{ copyright_year }}</time> 华军软件园</footer>
     </section>
     <section class="login-panel">
       <form class="login-card" id="login-form">
         <img class="huajun-logo login-symbol" src="{{ request.scope.get('root_path', '') }}/static/huajun.png?v={{ brand_version }}" width="180" height="75" alt="华军软件园">
         <header class="login-heading">
           <h2 class="login-welcome">登录工作区</h2>
-          <p>使用华军软件园{{ product_name }}账号继续</p>
+          <p>使用{{ product_name }}工作区账号继续</p>
         </header>
         <label for="login-email">邮箱</label>
         <input id="login-email" type="email" name="email" value="{{ default_email }}" placeholder="请输入邮箱" aria-label="邮箱" autocomplete="username" required>
@@ -59,6 +96,10 @@
         <button class="button primary login-submit" type="submit"><span>登录</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
       </form>
     </section>
+    <footer class="login-footer">
+      <span>© <time data-copyright-year>{{ copyright_year }}</time> 华军软件园</span>
+      <a href="https://www.onlinedown.net/" target="_blank" rel="noopener noreferrer">访问官网 <span aria-hidden="true">↗</span></a>
+    </footer>
   </main>
   <script src="{{ request.scope.get('root_path', '') }}/static/login.js"></script>
 </body>

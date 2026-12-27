@@ -129,12 +129,12 @@ curl --fail http://127.0.0.1:8000/soft/api/v1/ready
 
 ### 首次运行清单
 
-整套服务健康并登录后，按顺序确认：
+首次验收请使用工作区所有者或管理员账号。登录后可先查阅[工作台使用指南](docs/WORKSPACE.md)，了解 16 个页面的入口、权限、快捷键和常见问题。
 
 1. 打开 **运行监控**，确认 API、Dispatcher、调度器、各 Worker 与 Notifier 的心跳。
-2. 打开 **来源健康**，等待采集器完成一次完整巡检；基线是静默建立的，不会把历史软件播报成新软件。
+2. 打开 **数据源**，等待采集器完成一次完整巡检；基线是静默建立的，不会把历史软件播报成新软件。
 3. 在 **批量导入** 上传一个小型 `.xlsx`/`.csv`，或从 `/api/v1/library/import-template.xlsx` 下载模板，然后检查几款软件。
-4. 在 **API 管控** 创建一个 API Key，调用 `GET /soft/api/v1/open/sources` 验证外部访问。
+4. 在 **开放 API 管控** 创建一个 API Key，调用 `GET /api/v1/open/sources`（部署在 `/soft` 下时使用 `GET /soft/api/v1/open/sources`） 验证外部访问。
 5. 添加一个通知渠道并发送测试消息，然后按你关心的事件配置关注规则。
 
 ## 开放 API

@@ -133,6 +133,10 @@ def test_login_spinner_and_retry():
             assert button.evaluate("el => el.getAnimations({subtree:true}).filter(a => a.animationName === 'spin').length") == 1
             page.evaluate('window.failLogin()')
             assert page.inner_text('#login-error') == 'Invalid login'
+            footer = page.locator('.login-footer')
+            assert footer.is_visible()
+            assert footer.locator('a').get_attribute('href') == 'https://www.onlinedown.net/'
+            assert footer.bounding_box()['y'] > button.bounding_box()['y'] + button.bounding_box()['height']
             assert button.is_enabled() and button.locator('svg').is_visible()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         finally:

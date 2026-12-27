@@ -7,6 +7,7 @@
 | 要做什么 | 从这里开始 | 继续阅读 |
 |---|---|---|
 | 了解项目与开发入口 | [项目说明](../README.zh-CN.md) | [English](../README.md)、[架构](ARCHITECTURE.md) |
+| 登录后查软件、看动态、排查权限与导航 | [工作台使用指南](WORKSPACE.md) | [来源健康](SOURCE_HEALTH.md)、[统一验收](ACCEPTANCE_GATE.md) |
 | 从零安装 Docker / Windows | [部署手册](DEPLOYMENT.md) | [公网 HTTPS](PUBLIC_DEPLOYMENT.md) |
 | 从空白 Linux 云服务器上线 | [服务器部署完整步骤](SERVER_DEPLOYMENT.md) | [运维备份与回滚](OPERATIONS.md) |
 | 上线应用宝每日Excel导入 | [应用宝部署与使用](YINGYONGBAO_DEPLOYMENT.md) | [独立接口与原表格式](YINGYONGBAO_DAILY_API.md) |
