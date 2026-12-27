@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-label="PC Software Radar — Every version leaves a trace.">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#06111d"/>
+      <stop offset="0.55" stop-color="#0a2233"/>
+      <stop offset="1" stop-color="#0b3341"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.78" cy="0.45" r="0.55">
+      <stop offset="0" stop-color="#4bdcf3" stop-opacity="0.28"/>
+      <stop offset="0.55" stop-color="#4bdcf3" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#4bdcf3" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sweep" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7defff" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#7defff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#68ecff"/>
+      <stop offset="1" stop-color="#66e3b7"/>
+    </linearGradient>
+    <linearGradient id="label" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#cdebf7"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#a8e6ff" stroke-opacity="0.05"/>
+    </pattern>
+    <clipPath id="card"><rect width="1280" height="360" rx="24"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#card)">
+    <rect width="1280" height="360" fill="url(#bg)"/>
+    <rect width="1280" height="360" fill="url(#glow)"/>
+    <rect width="1280" height="360" fill="url(#grid)"/>
+
+    <!-- radar -->
+    <g>
+      <circle cx="1000" cy="178" r="104" fill="none" stroke="#7fe9ff" stroke-opacity="0.32" stroke-width="1.5"/>
+      <circle cx="1000" cy="178" r="70" fill="none" stroke="#7fe9ff" stroke-opacity="0.24" stroke-width="1.2"/>
+      <circle cx="1000" cy="178" r="36" fill="none" stroke="#7fe9ff" stroke-opacity="0.2" stroke-width="1"/>
+      <path d="M896 178H1104M1000 74V282" stroke="#7fe9ff" stroke-opacity="0.16" stroke-width="1"/>
+      <path d="M1000 178L1000 74A104 104 0 0 1 1097.7 142.4Z" fill="url(#sweep)"/>
+      <path d="M1000 178L1097.7 142.4" stroke="#8eeeff" stroke-width="2" stroke-linecap="round" opacity="0.95"/>
+      <path d="M926.5 104.5A104 104 0 0 1 1073.5 104.5" fill="none" stroke="#7fe9ff" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="3 7" stroke-linecap="round"/>
+      <circle cx="945" cy="128" r="4.2" fill="#ffbe7a"/>
+      <circle cx="945" cy="128" r="11" fill="none" stroke="#ffbe7a" stroke-opacity="0.35" stroke-width="1.3"/>
+      <circle cx="1052" cy="218" r="3.6" fill="#62f0b8"/>
+      <circle cx="1052" cy="218" r="10" fill="none" stroke="#62f0b8" stroke-opacity="0.3" stroke-width="1.2"/>
+      <circle cx="962" cy="232" r="3" fill="#8eeeff"/>
+      <circle cx="1000" cy="178" r="4" fill="#eafcff"/>
+
+      <g font-family="'Segoe UI','PingFang SC','Microsoft YaHei',Arial,sans-serif" font-size="12.5" font-weight="600">
+        <rect x="877" y="42" width="86" height="28" rx="14" fill="#0c293b" stroke="#2f6c86" stroke-opacity="0.9"/>
+        <text x="920" y="60" text-anchor="middle" fill="#c3f1ff">Tencent</text>
+        <rect x="1104" y="176" width="64" height="28" rx="14" fill="#0c293b" stroke="#2f6c86" stroke-opacity="0.9"/>
+        <text x="1136" y="194" text-anchor="middle" fill="#c3f1ff">Lenovo</text>
+        <rect x="906" y="292" width="52" height="28" rx="14" fill="#0c293b" stroke="#2f6c86" stroke-opacity="0.9"/>
+        <text x="932" y="310" text-anchor="middle" fill="#c3f1ff">360</text>
+      </g>
+    </g>
+
+    <!-- brand -->
+    <g>
+      <circle cx="88" cy="66" r="19" fill="none" stroke="#72e9ff" stroke-opacity="0.65" stroke-width="1.5"/>
+      <circle cx="88" cy="66" r="10" fill="none" stroke="#72e9ff" stroke-opacity="0.5" stroke-width="1.2"/>
+      <path d="M88 66L101 55" stroke="#8eeeff" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="96" cy="58" r="2.2" fill="#ffbe7a"/>
+      <text x="122" y="72" font-family="'Segoe UI','PingFang SC','Microsoft YaHei',Arial,sans-serif" font-size="15" font-weight="700" letter-spacing="3.5" fill="#82e9ff">PC SOFTWARE RADAR</text>
+    </g>
+
+    <!-- headline -->
+    <text x="68" y="172" font-family="'Segoe UI','PingFang SC','Microsoft YaHei',Arial,sans-serif" font-size="62" font-weight="800" letter-spacing="-1.6" fill="url(#label)">Every version</text>
+    <text x="68" y="238" font-family="'Segoe UI','PingFang SC','Microsoft YaHei',Arial,sans-serif" font-size="62" font-weight="800" letter-spacing="-1.6" fill="url(#label)"><tspan fill="url(#accent)">leaves a trace</tspan>.</text>
+    <text x="70" y="276" font-family="'Segoe UI','PingFang SC','Microsoft YaHei',Arial,sans-serif" font-size="17.5" font-weight="400" fill="#b2d2e2">Self-hosted PC software discovery, version monitoring, evidence and notifications.</text>
+
+    <!-- meta pills -->
+    <g font-family="'Segoe UI','PingFang SC','Microsoft YaHei',Arial,sans-serif" font-size="12.5" font-weight="600" letter-spacing="0.4">
+      <rect x="70" y="306" width="72" height="28" rx="14" fill="#ffffff" fill-opacity="0.07" stroke="#8adfff" stroke-opacity="0.28"/>
+      <text x="106" y="324.5" text-anchor="middle" fill="#c4ebf7">v6.0.2</text>
+      <rect x="152" y="306" width="82" height="28" rx="14" fill="#ffffff" fill-opacity="0.07" stroke="#8adfff" stroke-opacity="0.28"/>
+      <text x="193" y="324.5" text-anchor="middle" fill="#c4ebf7">FastAPI</text>
+      <rect x="244" y="306" width="112" height="28" rx="14" fill="#ffffff" fill-opacity="0.07" stroke="#8adfff" stroke-opacity="0.28"/>
+      <text x="300" y="324.5" text-anchor="middle" fill="#c4ebf7">PostgreSQL</text>
+      <rect x="366" y="306" width="140" height="28" rx="14" fill="#ffffff" fill-opacity="0.07" stroke="#8adfff" stroke-opacity="0.28"/>
+      <text x="436" y="324.5" text-anchor="middle" fill="#c4ebf7">NATS JetStream</text>
+      <rect x="516" y="306" width="56" height="28" rx="14" fill="#ffffff" fill-opacity="0.07" stroke="#8adfff" stroke-opacity="0.28"/>
+      <text x="544" y="324.5" text-anchor="middle" fill="#c4ebf7">MIT</text>
+    </g>
+  </g>
+  <rect x="1" y="1" width="1278" height="358" rx="23" fill="none" stroke="#8adfff" stroke-opacity="0.16"/>
+</svg>
